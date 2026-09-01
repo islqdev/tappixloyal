@@ -30,6 +30,10 @@ const CONTRAST_PAIRS = [
   ["--text", "--surface"], ["--text", "--app-bg"], ["--text", "--surface-subtle"],
   ["--text-muted", "--surface"], ["--text-muted", "--app-bg"], ["--text-muted", "--surface-subtle"],
   ["--accent", "--surface"], ["--success", "--surface"], ["--warning", "--surface"], ["--danger", "--surface"],
+  // --text-tertiary в MASTER.md нет, но в коде он используется как текст, а не
+  // только как графика. Без этих пар #64748b прошёл бы молча — тот самый
+  // оттенок, который MASTER.md отверг за 4.34:1 на --surface-subtle.
+  ["--text-tertiary", "--surface"], ["--text-tertiary", "--app-bg"], ["--text-tertiary", "--surface-subtle"],
 ];
 const AA = 4.5;
 
@@ -100,6 +104,27 @@ for (const [, name, value] of tokensCss.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;}]+)/
 }
 for (const token of REQUIRED) {
   if (!declared.has(token)) problems.push(`app/${TOKENS}: нет токена ${token} из MASTER.md.`);
+}
+
+// 3b. Значения совпадают с каноном, а не только имена. Раньше проверялось лишь
+// наличие токенов и их контраст, поэтому реализация год держала тёплую гамму
+// (#825720 вместо #6352ee, #f3f1ec вместо #f8fafc), а комментарий в tokens.css
+// утверждал обратное. Ни одна проверка этого не видела.
+const master = path.join(ROOT, "design-system/tappix/MASTER.md");
+if (fs.existsSync(master)) {
+  const block = /:root\s*\{([\s\S]*?)\}/.exec(fs.readFileSync(master, "utf8"));
+  if (block) {
+    for (const [, name, value] of block[1].matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/gi)) {
+      const canon = value.trim().toLowerCase();
+      const actual = (declared.get(name.trim()) || "").trim().toLowerCase();
+      // --text-muted расходится намеренно: канонический #64748b даёт 4.34:1 на
+      // --surface-subtle и нарушает требование AA из того же документа.
+      if (name.trim() === "--text-muted") continue;
+      if (actual && actual !== canon) {
+        problems.push(`app/${TOKENS}: ${name.trim()} = ${actual}, канон MASTER.md требует ${canon}.`);
+      }
+    }
+  }
 }
 
 // 4. Контраст — MASTER.md требует AA 4.5:1 для обычного текста.
