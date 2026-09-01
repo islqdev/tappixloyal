@@ -162,6 +162,7 @@ func startWorkersWhenSchemaReady(ctx context.Context, db *pgxpool.Pool, secret s
 			httpapi.StartAnalyticsProjectionWorker(ctx, db)
 			httpapi.StartReportWorker(ctx, db, secret)
 			httpapi.StartRewardExpiryWorker(ctx, db)
+			httpapi.StartBonusExpiryWorker(ctx, db)
 			go httpapi.StartSubscriptionLifecycleWorker(ctx, db)
 			httpapi.MarkWorkersReady()
 			slog.Info("background workers started after schema became ready")
