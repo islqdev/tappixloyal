@@ -3,10 +3,16 @@ import { FormEvent, useEffect, useState } from "react";
 import { Bell, Cake, Gift, Nfc, Plus, QrCode, UserX, TrendingUp } from "lucide-react";
 import { RewardBuilder } from "./reward-builder";
 import { ProgramMechanics } from "./program-mechanics";
+import { LoyaltyMetrics } from "./loyalty-metrics";
 import { api } from "@/lib/api";
 import { SectionShell } from "./section-shell";
 import Link from "next/link";
 import { Loyalty, Notice } from "./management-shared";
+
+// Порядок экрана повторяет порядок решений владельца: включена ли программа,
+// какой сценарий выбран, как он настроен, что он приносит. Всё, что нужно реже
+// одного раза за настройку — дополнительные награды и автоматические правила —
+// убрано под раскрытие, чтобы не соревноваться за внимание с главным решением.
 
 export function LoyaltyPage() {
   const [value, setValue] = useState<Loyalty>({
@@ -99,22 +105,27 @@ export function LoyaltyPage() {
       className="loyalty-page-v11"
     >
       <Notice text={msg} />
-      <header className="loyalty-workspace-header">
-        <div className="loyalty-workspace-heading">
-          <small>КОНСТРУКТОР ПРОГРАММЫ</small>
-          <h2>За что клиент будет возвращаться?</h2>
-          <p>Выберите один сценарий, настройте награду и сразу проверьте результат глазами клиента.</p>
-        </div>
-        <span className="loyalty-state-pill">Черновик</span>
-      </header>
-      <section className="loyalty-editor-rail"><span><b>1</b><strong>Механика</strong><small>За что начисляем прогресс</small></span><span><b>2</b><strong>Награда</strong><small>Что получит клиент</small></span><span><b>3</b><strong>Запуск</strong><small>QR, сотрудники и публикация</small></span></section>
-      <div className="loyalty-config-layout"><div className="loyalty-workspace-panel"><ProgramMechanics />
-        <section className="loyalty-launch-path"><header><div><small>ПОСЛЕ ПУБЛИКАЦИИ</small><h2>Три шага до первых результатов</h2></div></header><div className="loyalty-next-actions">
+
+      <ProgramMechanics />
+
+      <div className="apple-loyalty">
+        <LoyaltyMetrics days={30} />
+      </div>
+
+      <section className="loyalty-launch-path">
+        <header>
+          <div>
+            <small>ПОСЛЕ ПУБЛИКАЦИИ</small>
+            <h2>Три шага до первых результатов</h2>
+          </div>
+        </header>
+        <div className="loyalty-next-actions">
           <Link href="/devices"><b>1</b><QrCode/><span><strong>Разместите QR или NFC</strong><small>Клиент откроет и сохранит карту</small></span></Link>
           <Link href="/scanner"><b>2</b><Nfc/><span><strong>Отмечайте покупки</strong><small>Сотрудник сканирует карту гостя</small></span></Link>
           <Link href="/analytics"><b>3</b><TrendingUp/><span><strong>Следите за возвратом</strong><small>Увидите повторные визиты и выручку</small></span></Link>
-        </div></section>
-      </div><aside className="loyalty-live-preview"><small>КАК ЭТО УВИДИТ КЛИЕНТ</small><div className="loyalty-preview-card"><span className="preview-mark">T</span><strong>Ваша карта лояльности</strong><p>Посещения и награды в одном месте</p><div><b>1 из 6</b><span>до подарка</span></div><em>Показать карту на кассе</em></div><p className="preview-note">Изменения появятся на карте после публикации.</p></aside></div>
+        </div>
+      </section>
+
       <details className="loyalty-secondary-section"><summary><Gift/><span><strong>Дополнительные награды</strong><small>Скидки, услуги и подарки поверх основной программы</small></span><Plus/></summary><div><RewardBuilder /></div></details>
       <details className="loyalty-secondary-section"><summary><Bell/><span><strong>Дополнительные правила</strong><small>Приветственный бонус, день рождения и возврат клиентов</small></span><Plus/></summary><div><div className="workspace-explainer"><Bell/><div><small>АВТОМАТИЧЕСКИЕ ДЕЙСТВИЯ</small><h2>Система действует в нужный момент</h2><p>Нулевое значение отключает соответствующее начисление.</p></div></div>
       <form className="settings-card" onSubmit={save}>
