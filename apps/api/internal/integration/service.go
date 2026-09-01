@@ -646,8 +646,25 @@ func appendLoyaltyEvent(ctx context.Context, tx pgx.Tx, in CanonicalTransaction,
 }
 
 func IssueBonusLot(ctx context.Context, tx pgx.Tx, companyID, customerID, creditLedgerID, transactionID string, amount int) error {
-	_, err := tx.Exec(ctx, `INSERT INTO bonus_lots(company_id,customer_id,source_ledger_id,source_transaction_id,issued_amount,remaining_amount,monetary_value,issued_at,activates_at,status)
-		VALUES($1,$2,$3,nullif($4,'')::uuid,$5::integer,$5::integer,$5::numeric,now(),now(),'active')`, companyID, customerID, creditLedgerID, transactionID, amount)
+	// Срок жизни берётся из настроек программы. Раньше expires_at не заполнялся
+	// вовсе, поэтому лоты были бессрочными: экран настроек показывал «180 дней»,
+	// а баллы не сгорали никогда. Остальная механика была на месте —
+	// ConsumeBonusLots уже отказывался тратить просроченный лот, а
+	// expireBonusLots уже умел списывать баланс и писать в ledger; не хватало
+	// только самой даты.
+	//
+	// Значение читается подзапросом, а не параметром: так подпись функции и оба
+	// её вызова остаются прежними, а лишнего обращения к базе не появляется.
+	// Нецифровой мусор в jsonb отсекается regexp_replace — branding свободный,
+	// и прямой ::int уронил бы вставку чека. Ноль и отсутствие настройки дают
+	// NULL, то есть прежнее поведение «не сгорают».
+	_, err := tx.Exec(ctx, `INSERT INTO bonus_lots(company_id,customer_id,source_ledger_id,source_transaction_id,issued_amount,remaining_amount,monetary_value,issued_at,activates_at,expires_at,status)
+		VALUES($1,$2,$3,nullif($4,'')::uuid,$5::integer,$5::integer,$5::numeric,now(),now(),
+			(SELECT now()+make_interval(days=>s.days) FROM (
+				SELECT nullif(regexp_replace(coalesce(cs.branding->'guestPortal'->>'pointsLifetimeDays',''),'\D','','g'),'')::integer days
+				FROM company_settings cs WHERE cs.company_id=$1
+			) s WHERE s.days>0),
+			'active')`, companyID, customerID, creditLedgerID, transactionID, amount)
 	return err
 }
 

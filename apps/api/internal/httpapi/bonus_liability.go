@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -43,6 +44,45 @@ func expireBonusLots(ctx context.Context, db *pgxpool.Pool, tenant string) (int6
 	WHERE status IN('pending','active') AND remaining_amount>0 AND expires_at<=now() AND ($1='' OR company_id=$1::uuid)`
 	tag, err := db.Exec(ctx, query, tenant)
 	return tag.RowsAffected(), err
+}
+
+// bonusExpiryInterval — как часто сгорание доводится до баланса. Тратить
+// просроченные баллы нельзя и без этой зачистки: ConsumeBonusLots отсеивает их
+// по expires_at при списании. Интервал ограничивает лишь то, насколько долго
+// показанный баланс и лента операций отстают от факта, поэтому час достаточен —
+// сроки жизни измеряются днями.
+const bonusExpiryInterval = time.Hour
+
+// StartBonusExpiryWorker доводит сгорание баллов до баланса клиента.
+//
+// Зачистка expireBonusLots существовала и раньше, но вызывалась только вручную
+// через POST /analytics/bonus-liability/expire. Вместе с тем, что IssueBonusLot
+// не проставлял expires_at, это означало, что срок жизни баллов из настроек
+// программы не действовал вовсе.
+func StartBonusExpiryWorker(ctx context.Context, db *pgxpool.Pool) {
+	run := func() {
+		expired, err := expireBonusLots(ctx, db, "")
+		if err != nil {
+			slog.Error("bonus expiry worker failed", "error", err)
+			return
+		}
+		if expired > 0 {
+			slog.Info("bonus expiry worker swept", "lots", expired)
+		}
+	}
+	go func() {
+		run()
+		ticker := time.NewTicker(bonusExpiryInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				run()
+			}
+		}
+	}()
 }
 
 func (a *api) expireBonusLotsNow(w http.ResponseWriter, r *http.Request) {
