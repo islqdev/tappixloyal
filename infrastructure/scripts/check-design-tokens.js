@@ -67,6 +67,31 @@ for (const file of sources) {
   }
 }
 
+// 2b. Приёмы, которые MASTER.md запрещает поимённо: «Никакого glassmorphism,
+// декоративного шума и нефункциональных градиентов». Правило было записано с
+// самого начала, но ничем не проверялось — и нарушалось молча: backdrop-filter
+// оказался в 21 таблице, включая две новые, прошедшие ревью.
+//
+// Проверка работает храповиком. Файлы ниже — зафиксированный долг: они уже
+// нарушают канон, и валить на них CI бессмысленно, пока их не переписали.
+// Любой файл вне списка обязан быть чистым, поэтому долг может только
+// уменьшаться. Убрали стекло из файла — удалите его отсюда, и вернуть его
+// обратно уже не получится.
+const GLASS_DEBT = new Set([
+  "app-shell-v4.css", "dashboard-v2.css", "design-system-v3.css", "experience-v4.css",
+  "globals.css", "guest-isolation.css", "guest-portal.css", "loyalty-workbench-v5.css",
+  "marketing.css", "modal.css", "modules-v4.css", "nfc-manager.css", "platform-v2.css",
+  "premium-v12.css", "premium-wallet.css", "product-redesign-v11.css", "product-shell.css",
+  "provisioning-wizard.css", "reward-builder.css", "scanner.css", "staff-mode-v8.css",
+]);
+for (const file of walk(APP, [".css"])) {
+  const name = path.basename(file);
+  if (GLASS_DEBT.has(name)) continue;
+  if (/backdrop-filter\s*:/i.test(fs.readFileSync(file, "utf8"))) {
+    problems.push(`${relative(file)}: backdrop-filter — glassmorphism запрещён (MASTER.md, Product principles).`);
+  }
+}
+
 // 3. Палитра MASTER.md реализована, и значения читаются.
 const tokensCss = fs.readFileSync(path.join(APP, TOKENS), "utf8");
 const declared = new Map();
