@@ -12,11 +12,11 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 .product-shell{grid-template-columns:276px minmax(0,1fr);background:var(--app-bg)}
 .product-sidebar{padding:18px 14px;background:#171914;border-right:1px solid rgba(255,255,255,.08)}
 .product-brand{height:54px;padding:0 10px 14px;margin-bottom:10px;border-bottom:1px solid rgba(255,255,255,.09)}
-.product-brand strong{font-family:Georgia,"Times New Roman",serif;font-size:22px;font-weight:600;letter-spacing:.01em}
+.product-brand strong{font-size:22px;font-weight:600;letter-spacing:.01em}
 .product-brand .product-mark{filter:saturate(.35) sepia(.28)}
 .workspace-control>button{min-height:66px;padding:10px 11px;border-color:#36392f;border-radius:15px;background:#21231d}
 .workspace-control>button:hover{border-color:#625840;background:#292b24}
-.workspace-logo{width:38px;height:38px;border-radius:12px;background:linear-gradient(145deg,#c69b5c,#8e6428);box-shadow:inset 0 1px rgba(255,255,255,.3);font-family:Georgia,serif}
+.workspace-logo{width:38px;height:38px;border-radius:12px;background:linear-gradient(145deg,#c69b5c,#8e6428);box-shadow:inset 0 1px rgba(255,255,255,.3)}
 .workspace-control small,.workspace-menu small{color:#a9aa9f}
 .product-sidebar nav{gap:14px;margin-top:24px}
 .product-nav-group{display:grid;gap:6px}
@@ -31,7 +31,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 .product-main{background:radial-gradient(circle at 80% -20%,rgba(198,155,92,.12),transparent 30%),var(--app-bg)}
 .product-main>header{position:sticky;top:0;z-index:18;min-height:108px;padding:22px clamp(24px,3vw,52px);border-bottom:1px solid rgba(200,193,180,.8);background:rgba(243,241,236,.88);backdrop-filter:blur(18px) saturate(1.2)}
 .product-eyebrow{color:#8d672f;font-size:10px;letter-spacing:.14em}
-.product-main h1{margin:5px 0 2px;font-family:Georgia,"Times New Roman",serif;font-size:34px;font-weight:500;letter-spacing:-.025em}
+.product-main h1{margin:5px 0 2px;font-size:34px;font-weight:500;letter-spacing:-.025em}
 .product-main>section{max-width:1540px;padding:34px clamp(24px,3vw,52px) 64px}
 .product-command,.header-scanner{min-height:46px!important;border-color:var(--border-strong)!important;border-radius:14px!important;background:rgba(255,253,248,.72)!important;color:var(--text)!important;box-shadow:0 1px rgba(255,255,255,.8)}
 .product-command:hover,.header-scanner:hover{background:var(--surface)!important;border-color:#ad9a7b!important}
@@ -56,13 +56,13 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 .owner-pulse{gap:12px}
 .owner-pulse article{position:relative;overflow:hidden;border:1px solid var(--border)!important;border-radius:18px!important;background:var(--surface)!important;box-shadow:var(--shadow-sm)!important}
 .owner-pulse article:after{content:"";position:absolute;right:-24px;bottom:-32px;width:90px;height:90px;border-radius:50%;background:rgba(154,109,47,.06)}
-.owner-pulse strong{font-family:Georgia,serif;font-weight:500!important;color:var(--text)!important}
+.owner-pulse strong{font-weight:500!important;color:var(--text)!important}
 .owner-trend-bars i{background:linear-gradient(180deg,#b78948,#775222)!important}
 
 /* Branches: own destination, premium location cards. */
 .product-main:has(.card-grid .entity-card) .card-grid{gap:16px}
 .product-main:has(.card-grid .entity-card) .entity-card{min-height:174px;padding:24px}
-.product-main:has(.card-grid .entity-card) .entity-card h2{font-family:Georgia,serif;font-size:22px;font-weight:500}
+.product-main:has(.card-grid .entity-card) .entity-card h2{font-size:22px;font-weight:500}
 .product-main:has(.card-grid .entity-card) .entity-card p{margin:7px 0;color:var(--text-muted)}
 
 /* Analytics: one reading order — result, signal, action, detail. */
@@ -70,7 +70,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 .analytics-workspace-header{position:relative;overflow:hidden;min-height:160px;padding:30px 34px;border:0!important;border-radius:24px!important;background:linear-gradient(120deg,#1d201b 0%,#30332b 68%,#58472e 100%)!important;color:#fffdf8;box-shadow:0 20px 45px rgba(28,29,24,.14)!important}
 .analytics-workspace-header:after{content:"";position:absolute;right:18%;top:-110px;width:260px;height:260px;border:1px solid rgba(222,190,139,.22);border-radius:50%}
 .analytics-workspace-header small{color:#d4ad70!important}
-.analytics-workspace-header h2{font-family:Georgia,serif;font-size:34px;font-weight:500;letter-spacing:-.025em}
+.analytics-workspace-header h2{font-size:34px;font-weight:500;letter-spacing:-.025em}
 .analytics-workspace-header p{max-width:680px;color:#c7c9c0!important;font-size:15px}
 .analytics-primary-link{position:relative;z-index:1;min-height:48px;padding:0 17px;border:1px solid rgba(255,255,255,.22);border-radius:13px;background:rgba(255,255,255,.08);color:#fffdf8!important;text-decoration:none}
 .analytics-primary-link:hover{background:rgba(255,255,255,.15)}
@@ -81,17 +81,17 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 .analytics-page-v11 .toolbar{margin-bottom:18px}
 .business-outcomes>header{min-height:118px;padding:25px 28px;background:#fbf7ef}
 .business-outcomes>header small{color:#896124!important}
-.business-outcomes>header h2{font-family:Georgia,serif;font-size:27px;font-weight:500}
+.business-outcomes>header h2{font-size:27px;font-weight:500}
 .business-outcomes>header p{font-size:14px}
 .business-outcomes>header>svg{color:#9a6d2f!important}
 .business-outcomes article{min-height:142px;padding:24px 28px}
 .business-outcomes article>span{width:42px;height:42px;border-radius:13px;background:#eee4d3!important;color:#855d25!important}
-.business-outcomes article strong{font-family:Georgia,serif;font-size:22px!important;font-weight:500;color:var(--text)!important}
+.business-outcomes article strong{font-size:22px!important;font-weight:500;color:var(--text)!important}
 .business-outcomes article small,.business-outcomes article p{color:var(--text-muted)!important}
 .insight-metrics{gap:12px!important}
 .insight-metrics article{min-height:144px;padding:22px!important;border:1px solid var(--border)!important;border-radius:18px!important;background:var(--surface)!important;box-shadow:var(--shadow-sm)!important}
 .insight-metrics article>svg{color:#93682c!important}
-.insight-metrics article>strong{font-family:Georgia,serif;font-size:32px!important;font-weight:500}
+.insight-metrics article>strong{font-size:32px!important;font-weight:500}
 .analytics-answer{background:linear-gradient(120deg,#efe5d4,#f8f3e9)!important;border-color:#d8c7aa!important}
 .analytics-answer>svg{color:#805821!important}
 .analytics-answer span,.analytics-recommendations header span,.loyalty-economy header span,.analytics-segments header span,.analytics-top header span{color:#825b25!important}
@@ -112,7 +112,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 /* Subscription and commercial consistency. */
 .current-plan-card{position:relative;overflow:hidden;padding:30px!important}
 .current-plan-card:before{content:"";position:absolute;inset:0 auto 0 0;width:6px;background:linear-gradient(#c69b5c,#7d5723)}
-.current-plan-card>h2{font-family:Georgia,serif;font-size:40px!important;font-weight:500}
+.current-plan-card>h2{font-size:40px!important;font-weight:500}
 .current-plan-card>strong{font-variant-numeric:tabular-nums;color:#79511e!important}
 .subscription-live-state{background:var(--success-soft)!important;border-color:#bdd4c5!important}
 .pricing-heading>span,.subscription-capabilities>header span{color:#855d25!important}

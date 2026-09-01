@@ -237,7 +237,7 @@ export function SectionShell({
       </aside>
       <main className={`product-main ${className || ""}`.trim()}>
         <PageHeader eyebrow={current?.name || "Рабочее пространство"} title={title} subtitle={subtitle} leading={<button className="product-menu-toggle" aria-label="Открыть меню" onClick={() => setNavOpen(true)}><Menu/></button>} actions={<div className="product-user">
-            <button ref={commandTrigger} className="product-command" onClick={() => setCommandOpen(true)}><Search/><span>Найти</span><kbd>⌘ K</kbd></button>
+            <button ref={commandTrigger} className="product-command" aria-label="Найти раздел" onClick={() => setCommandOpen(true)}><Search/><span>Найти</span><kbd>⌘ K</kbd></button>
             <Link className="header-scanner" href="/scanner"><Camera/>Сканер</Link>
             {identity && <><span>{fullName.slice(0, 1)}</span>
             <div>
