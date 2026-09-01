@@ -76,7 +76,10 @@
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", system-ui, sans-serif;
   font-weight: 600;
   letter-spacing: -.018em;
-  color: var(--text);
+  /* Цвет намеренно не задаётся. Правило применяется ко всем заголовкам
+   * оболочки, включая те, что лежат на тёмных карточках: навязанный
+   * var(--text) давал там 1.01:1. Типографика отвечает за шрифт и начертание,
+   * цвет приходит из контейнера. */
 }
 .product-shell h1 {
   font-weight: 700;
