@@ -192,6 +192,7 @@ func New(db *pgxpool.Pool, redisClient *redis.Client, jwtSecret string) http.Han
 	protected.Handle("GET /api/v1/analytics/outcomes", a.requirePermission("analytics.read", http.HandlerFunc(a.businessOutcomes)))
 	protected.Handle("GET /api/v1/analytics/bonus-liability", a.requirePermission("bonus_liability.read", http.HandlerFunc(a.bonusLiability)))
 	protected.Handle("GET /api/v1/analytics/retention", a.requirePermission("analytics.read", http.HandlerFunc(a.retentionCohorts)))
+	protected.Handle("GET /api/v1/analytics/loyalty-performance", a.requirePermission("analytics.read", http.HandlerFunc(a.loyaltyPerformance)))
 	protected.Handle("POST /api/v1/analytics/refresh", a.requireRoles(http.HandlerFunc(a.refreshAnalytics), "company_owner"))
 	protected.Handle("GET /api/v1/reports/schedules", a.requirePermission("analytics.read", http.HandlerFunc(a.listReportSchedules)))
 	protected.Handle("POST /api/v1/reports/schedules", a.requireRoles(http.HandlerFunc(a.createReportSchedule), "company_owner"))

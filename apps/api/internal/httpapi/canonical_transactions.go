@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -68,14 +69,18 @@ func (a *api) canonicalTransactionQuote(w http.ResponseWriter, r *http.Request) 
 		fail(w, 422, "TENANT_REFERENCE_INVALID", err.Error())
 		return
 	}
-	points := a.pointsForEvent(r.Context(), tenant, "visit_created", 20)
+	// Котировка обязана считать по тем же правилам, что и закрытие чека. Иначе
+	// касса показывает «можно списать 5000», а POST /transactions отвечает
+	// BONUS_LIMIT_EXCEEDED — расхождение всплыло бы уже у клиента на кассе.
+	economics := a.loyaltyEconomicsFor(r.Context(), tenant)
+	points := economics.EarnedFor(in.NetAmount, a.pointsForEvent(r.Context(), tenant, "visit_created", 20))
 	balance := 0
 	if in.CustomerID != "" {
 		_ = a.db.QueryRow(r.Context(), `SELECT total_points FROM customers WHERE company_id=$1 AND id=$2 AND deleted_at IS NULL`, tenant, in.CustomerID).Scan(&balance)
 	}
 	maxSpend := balance
-	if float64(maxSpend) > in.NetAmount {
-		maxSpend = int(in.NetAmount)
+	if limit := economics.RedeemLimitFor(in.NetAmount); float64(maxSpend) > limit {
+		maxSpend = int(limit)
 	}
 	requested := in.BonusSpent
 	if requested > maxSpend {
@@ -111,11 +116,19 @@ func (a *api) canonicalTransactionCreate(w http.ResponseWriter, r *http.Request)
 		fail(w, 422, "TRANSACTION_STATUS_INVALID", "Endpoint закрытия принимает только completed-чек")
 		return
 	}
-	in.BonusEarned = a.pointsForEvent(r.Context(), tenant, "visit_created", 20)
+	economics := a.loyaltyEconomicsFor(r.Context(), tenant)
+	in.BonusEarned = economics.EarnedFor(in.NetAmount, a.pointsForEvent(r.Context(), tenant, "visit_created", 20))
 	if in.CustomerID != "" && in.BonusSpent > 0 {
 		var balance int
 		if err := a.db.QueryRow(r.Context(), `SELECT total_points FROM customers WHERE company_id=$1 AND id=$2 AND deleted_at IS NULL`, tenant, in.CustomerID).Scan(&balance); err != nil || in.BonusSpent > balance || float64(in.BonusSpent) > in.NetAmount {
 			fail(w, 409, "BONUS_SPEND_INVALID", "Запрошенное списание превышает баланс или сумму чека")
+			return
+		}
+		// Потолок оплаты бонусами из настроек программы. Проверяется отдельным
+		// сообщением: «превышает баланс» здесь было бы неправдой — баланса
+		// хватает, ограничивает правило компании.
+		if limit := economics.RedeemLimitFor(in.NetAmount); float64(in.BonusSpent) > limit {
+			fail(w, 409, "BONUS_LIMIT_EXCEEDED", fmt.Sprintf("Бонусами можно оплатить не более %d %% чека", economics.MaxRedeemPercent))
 			return
 		}
 	}

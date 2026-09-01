@@ -1,0 +1,955 @@
+/* Экран программы лояльности в системе Apple HIG.
+ *
+ * Значения цветов берутся из tokens.css — здесь нет ни одного нового hex, кроме
+ * прозрачных наложений, которые в токенах не выражаются. Второй :root запрещён
+ * (infrastructure/scripts/check-design-tokens.js), поэтому локальные переменные
+ * объявлены на .apple-loyalty: они наследуются вниз по дереву и не протекают в
+ * остальные 57 таблиц, которые импортируются раньше.
+ *
+ * Всё правило начинается с .apple-loyalty намеренно. Лист подключается последним
+ * в layout.tsx, и без этой привязки он переопределял бы соседние экраны.
+ */
+
+.apple-loyalty {
+  /* Шкала HIG: крупный заголовок, затем шаги примерно в 1.25. Отрицательный
+   * трекинг на крупных кеглях — то, что отличает набор Apple от браузерного. */
+  --al-title: clamp(28px, 3.4vw, 38px);
+  --al-heading: 22px;
+  --al-body: 15px;
+  --al-caption: 13px;
+  --al-micro: 11px;
+
+  /* Радиусы HIG: контролы 12, карточки 20, секции 28. */
+  --al-radius-control: 12px;
+  --al-radius-card: 20px;
+  --al-radius-section: 28px;
+
+  /* Стекло. Полупрозрачная подложка + размытие — то, ради чего в HIG существует
+   * материал: сквозь него читается фон страницы, а не плоская заливка. */
+  --al-glass: color-mix(in srgb, var(--surface) 72%, transparent);
+  --al-glass-strong: color-mix(in srgb, var(--surface) 88%, transparent);
+  --al-blur: saturate(180%) blur(20px);
+
+  /* Волосяная граница. В HIG разделитель тоньше пикселя на плотных экранах. */
+  --al-hairline: color-mix(in srgb, var(--text) 10%, transparent);
+  --al-hairline-soft: color-mix(in srgb, var(--text) 6%, transparent);
+
+  --al-shadow-card: 0 1px 2px rgba(23, 25, 22, .04), 0 8px 24px rgba(23, 25, 22, .05);
+  --al-shadow-raised: 0 1px 3px rgba(23, 25, 22, .08), 0 12px 32px rgba(23, 25, 22, .09);
+  --al-spring: 420ms cubic-bezier(.32, .72, 0, 1);
+
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", system-ui, sans-serif;
+  font-size: var(--al-body);
+  color: var(--text);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Уважение к системной настройке движения. Все переходы ниже — украшение;
+ * ни один не несёт информации, которая пропала бы при их отключении. */
+@media (prefers-reduced-motion: reduce) {
+  .apple-loyalty *,
+  .apple-loyalty *::before,
+  .apple-loyalty *::after {
+    animation-duration: .01ms !important;
+    transition-duration: .01ms !important;
+  }
+}
+
+/* ─────────────────────────  Шапка  ───────────────────────── */
+
+.apple-loyalty-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 28px 30px;
+  background: var(--al-glass);
+  backdrop-filter: var(--al-blur);
+  -webkit-backdrop-filter: var(--al-blur);
+  border: 1px solid var(--al-hairline);
+  border-radius: var(--al-radius-section);
+  box-shadow: var(--al-shadow-card);
+}
+
+/* Ведущая строка панели. Заголовок раздела живёт в общей шапке SectionShell,
+ * поэтому здесь роль первой строки играет состояние программы. */
+.apple-loyalty-status.is-lead {
+  margin: 0;
+  font-size: var(--al-heading);
+  font-weight: 600;
+  letter-spacing: -.018em;
+  color: var(--text);
+}
+
+.apple-loyalty-status.is-lead i {
+  width: 9px;
+  height: 9px;
+}
+
+.apple-loyalty-lede {
+  margin: 8px 0 0;
+  max-width: 46ch;
+  font-size: var(--al-caption);
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+/* Строка статуса: точка, состояние, разделитель, синхронизация. */
+.apple-loyalty-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0 0;
+  font-size: var(--al-caption);
+  color: var(--text-muted);
+  letter-spacing: -.006em;
+}
+
+.apple-loyalty-status i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--success);
+  flex: none;
+}
+
+.apple-loyalty-status.is-paused i {
+  background: var(--text-tertiary);
+}
+
+.apple-loyalty-status span {
+  color: color-mix(in srgb, var(--text-muted) 60%, transparent);
+}
+
+/* ─────────────────  Переключатель iOS  ───────────────── */
+
+.apple-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  flex: none;
+}
+
+.apple-switch label {
+  font-size: var(--al-caption);
+  font-weight: 500;
+  color: var(--text-muted);
+  letter-spacing: -.006em;
+}
+
+/* Размеры взяты из HIG: дорожка 51×31, шайба 27. Сам переключатель ниже
+ * рекомендованных 44pt, поэтому область нажатия расширяется псевдоэлементом:
+ * палец попадает в 44px, а рисунок остаётся тонким. */
+.apple-switch button {
+  position: relative;
+  width: 51px;
+  height: 31px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 16%, transparent);
+  cursor: pointer;
+  transition: background var(--al-spring);
+  flex: none;
+}
+
+.apple-switch button::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 100%;
+  height: 44px;
+  transform: translate(-50%, -50%);
+}
+
+.apple-switch button::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 27px;
+  height: 27px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 3px 8px rgba(23, 25, 22, .15), 0 1px 1px rgba(23, 25, 22, .16);
+  transition: transform var(--al-spring);
+}
+
+.apple-switch button[aria-checked="true"] {
+  background: var(--success);
+}
+
+.apple-switch button[aria-checked="true"]::after {
+  transform: translateX(20px);
+}
+
+.apple-switch button:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* ────────────  Segmented control — главное решение  ──────────── */
+
+.apple-mode {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  padding: 32px 30px 30px;
+  background: var(--al-glass);
+  backdrop-filter: var(--al-blur);
+  -webkit-backdrop-filter: var(--al-blur);
+  border: 1px solid var(--al-hairline);
+  border-radius: var(--al-radius-section);
+  box-shadow: var(--al-shadow-card);
+}
+
+/* --text-tertiary даёт на этом фоне 4.25:1 — ниже AA для обычного текста.
+ * Для надписей берётся --text-muted; третичный оттенок остаётся только там,
+ * где он рисует графику, а не текст (порог 3:1). */
+.apple-mode > small {
+  font-size: var(--al-micro);
+  font-weight: 600;
+  letter-spacing: .07em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.apple-mode h3 {
+  margin: 0;
+  font-size: var(--al-heading);
+  font-weight: 600;
+  letter-spacing: -.018em;
+  text-align: center;
+  color: var(--text);
+}
+
+/* Дорожка сегментов. fieldset не имеет собственного вида — рамка снята,
+ * роль radiogroup остаётся у него, а не у div, чтобы стрелки работали. */
+.apple-segmented {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 4px;
+  width: 100%;
+  max-width: 640px;
+  margin: 0;
+  padding: 4px;
+  border: none;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+}
+
+.apple-segmented button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-height: 52px;
+  padding: 10px 14px;
+  border: none;
+  border-radius: 13px;
+  background: transparent;
+  font-family: inherit;
+  font-size: var(--al-body);
+  font-weight: 500;
+  letter-spacing: -.01em;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background var(--al-spring), color var(--al-spring), box-shadow var(--al-spring);
+}
+
+.apple-segmented button svg {
+  width: 19px;
+  height: 19px;
+  flex: none;
+}
+
+/* Выбранный сегмент — приподнятая белая «таблетка» поверх утопленной дорожки. */
+.apple-segmented button[aria-checked="true"] {
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: var(--al-shadow-card);
+}
+
+.apple-segmented button:hover:not([aria-checked="true"]) {
+  color: var(--text);
+}
+
+.apple-segmented button:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* Подсказка под переключателем. Меняется вместе с режимом. */
+.apple-mode-hint {
+  max-width: 560px;
+  margin: 0;
+  font-size: var(--al-caption);
+  line-height: 1.5;
+  text-align: center;
+  color: var(--text-muted);
+  letter-spacing: -.004em;
+}
+
+/* ─────────────────  Карточка конфигурации  ───────────────── */
+
+.apple-config {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0;
+  background: var(--al-glass-strong);
+  backdrop-filter: var(--al-blur);
+  -webkit-backdrop-filter: var(--al-blur);
+  border: 1px solid var(--al-hairline);
+  border-radius: var(--al-radius-section);
+  box-shadow: var(--al-shadow-card);
+  overflow: hidden;
+}
+
+.apple-config > header {
+  padding: 24px 28px 18px;
+  border-bottom: 1px solid var(--al-hairline-soft);
+}
+
+.apple-config > header h3 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -.014em;
+  color: var(--text);
+}
+
+.apple-config > header p {
+  margin: 5px 0 0;
+  font-size: var(--al-caption);
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+/* Строка настройки в стиле «Настройки iOS»: подпись слева, контрол справа,
+ * разделитель начинается от текста, а не от края карточки. */
+.apple-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 17px 28px;
+  border-bottom: 1px solid var(--al-hairline-soft);
+}
+
+.apple-row:last-child {
+  border-bottom: none;
+}
+
+.apple-row > div {
+  min-width: 0;
+}
+
+.apple-row strong {
+  display: block;
+  font-size: var(--al-body);
+  font-weight: 500;
+  letter-spacing: -.01em;
+  color: var(--text);
+}
+
+.apple-row small {
+  display: block;
+  margin-top: 3px;
+  font-size: var(--al-caption);
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+/* Поле с единицей измерения. Цифры — табличные, чтобы значение не «прыгало». */
+/* Отступы живут на самом input, а не на обёртке: иначе цель нажатия равна
+ * высоте текста (24px), а не полю целиком. */
+.apple-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 14px;
+  border: 1px solid var(--al-hairline);
+  border-radius: var(--al-radius-control);
+  background: var(--surface);
+  transition: border-color var(--al-spring), box-shadow var(--al-spring);
+  flex: none;
+}
+
+.apple-field:focus-within {
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
+}
+
+.apple-field input {
+  width: 74px;
+  min-height: 44px;
+  padding: 0;
+  box-sizing: border-box;
+  border: none;
+  background: none;
+  font-family: inherit;
+  font-size: 17px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -.01em;
+  color: var(--text);
+  text-align: right;
+}
+
+.apple-field input:focus {
+  outline: none;
+}
+
+.apple-field span {
+  font-size: var(--al-body);
+  font-weight: 500;
+  color: var(--text-muted);
+  flex: none;
+}
+
+/* Широкое поле — для сумм, которым не хватает 74px. */
+.apple-field.is-wide input {
+  width: 128px;
+}
+
+/* Ползунок. Дорожка и шайба нарисованы вручную: системный вид ползунка
+ * различается между движками сильнее, чем любой другой контрол. */
+.apple-slider {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex: none;
+  min-width: 260px;
+}
+
+/* Высота задаётся самому input, а дорожка рисуется псевдоэлементом. Если
+ * оставить высоту равной дорожке, тянуть ползунок придётся за полосу в 4px —
+ * на сенсорном экране в неё почти невозможно попасть. */
+.apple-slider input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 44px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.apple-slider input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 12%, transparent);
+}
+
+.apple-slider input[type="range"]::-moz-range-track {
+  height: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 12%, transparent);
+}
+
+.apple-slider input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 24px;
+  height: 24px;
+  /* (высота дорожки − высота шайбы) / 2 — центрирует шайбу на дорожке. */
+  margin-top: -10px;
+  border-radius: 50%;
+  background: #fff;
+  border: .5px solid var(--al-hairline);
+  box-shadow: 0 3px 8px rgba(23, 25, 22, .15), 0 1px 1px rgba(23, 25, 22, .16);
+  cursor: pointer;
+}
+
+.apple-slider input[type="range"]::-moz-range-thumb {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #fff;
+  border: .5px solid var(--al-hairline);
+  box-shadow: 0 3px 8px rgba(23, 25, 22, .15), 0 1px 1px rgba(23, 25, 22, .16);
+  cursor: pointer;
+}
+
+.apple-slider input[type="range"]:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.apple-slider output {
+  min-width: 62px;
+  font-size: 17px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -.01em;
+  color: var(--text);
+  text-align: right;
+  flex: none;
+}
+
+/* Текстовое поле во всю ширину строки — для названия награды. */
+.apple-row.is-stacked {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+}
+
+.apple-row.is-stacked input[type="text"] {
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--al-hairline);
+  border-radius: var(--al-radius-control);
+  background: var(--surface);
+  font-family: inherit;
+  font-size: var(--al-body);
+  color: var(--text);
+  transition: border-color var(--al-spring), box-shadow var(--al-spring);
+}
+
+.apple-row.is-stacked input[type="text"]:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
+}
+
+/* Сноска под группой полей — то, чего настройка стоит бизнесу. */
+.apple-config-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0;
+  padding: 16px 28px 22px;
+  font-size: var(--al-caption);
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.apple-config-note svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  margin-top: 1px;
+  color: var(--accent);
+}
+
+/* ─────────────────  Панель действий  ───────────────── */
+
+.apple-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 18px 28px;
+  border-top: 1px solid var(--al-hairline-soft);
+  background: color-mix(in srgb, var(--surface-subtle) 45%, transparent);
+}
+
+.apple-actions > span {
+  margin-right: auto;
+  font-size: var(--al-caption);
+  color: var(--text-muted);
+}
+
+/* 44px — минимальная цель нажатия по HIG. */
+.apple-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 20px;
+  border-radius: 999px;
+  border: 1px solid var(--al-hairline);
+  background: var(--surface);
+  font-family: inherit;
+  font-size: var(--al-body);
+  font-weight: 500;
+  letter-spacing: -.01em;
+  color: var(--text);
+  cursor: pointer;
+  transition: transform var(--al-spring), background var(--al-spring), box-shadow var(--al-spring);
+}
+
+.apple-actions button svg {
+  width: 16px;
+  height: 16px;
+}
+
+.apple-actions button.is-primary {
+  border-color: transparent;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+  box-shadow: var(--al-shadow-card);
+}
+
+.apple-actions button.is-primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+/* Нажатие даёт лёгкую усадку — тактильный отклик кнопки в HIG. */
+.apple-actions button:active:not(:disabled) {
+  transform: scale(.97);
+}
+
+.apple-actions button:disabled {
+  opacity: .4;
+  cursor: not-allowed;
+}
+
+.apple-actions button:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* ─────────────────  Дашборд метрик  ───────────────── */
+
+.apple-metrics {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.apple-metrics-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.apple-metrics-head h3 {
+  margin: 0;
+  font-size: var(--al-heading);
+  font-weight: 600;
+  letter-spacing: -.018em;
+  color: var(--text);
+}
+
+.apple-metrics-head p {
+  margin: 4px 0 0;
+  font-size: var(--al-caption);
+  color: var(--text-muted);
+}
+
+.apple-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(212px, 1fr));
+  gap: 14px;
+}
+
+.apple-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 20px 22px;
+  background: var(--al-glass);
+  backdrop-filter: var(--al-blur);
+  -webkit-backdrop-filter: var(--al-blur);
+  border: 1px solid var(--al-hairline);
+  border-radius: var(--al-radius-card);
+  box-shadow: var(--al-shadow-card);
+  transition: transform var(--al-spring), box-shadow var(--al-spring);
+}
+
+.apple-metric:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--al-shadow-raised);
+}
+
+.apple-metric > small {
+  font-size: var(--al-caption);
+  font-weight: 500;
+  color: var(--text-muted);
+  letter-spacing: -.004em;
+}
+
+.apple-metric > strong {
+  font-size: 29px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -.024em;
+  line-height: 1.1;
+  color: var(--text);
+}
+
+/* Дельта. Знак и слово несут значение сами по себе — цвет только усиливает,
+ * поэтому показатель остаётся читаемым без различения цветов. */
+.apple-delta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--al-caption);
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.apple-delta svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+.apple-delta.is-up {
+  color: var(--success);
+}
+
+.apple-delta.is-down {
+  color: var(--danger);
+}
+
+/* Сравнение среднего чека: две дорожки одна над другой. */
+.apple-compare {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin-top: 2px;
+}
+
+.apple-compare > div {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.apple-compare span {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: var(--al-micro);
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.apple-compare b {
+  font-size: var(--al-caption);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.apple-compare i {
+  display: block;
+  height: 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+  overflow: hidden;
+}
+
+/* Дорожка заполняется через scaleX, а не через width: ширина пересчитывает
+ * раскладку на каждом кадре, трансформация живёт на композиторе. Полоса
+ * рисуется во всю длину и поджимается к левому краю. */
+.apple-compare i::after {
+  content: "";
+  display: block;
+  height: 100%;
+  width: 100%;
+  border-radius: 999px;
+  background: var(--text-tertiary);
+  transform: scaleX(var(--al-fill, 0));
+  transform-origin: left center;
+  transition: transform var(--al-spring);
+}
+
+.apple-compare > div.is-member i::after {
+  background: var(--accent);
+}
+
+/* ─────────────────  Спарклайн  ───────────────── */
+
+.apple-sparkline {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 22px 24px;
+  background: var(--al-glass);
+  backdrop-filter: var(--al-blur);
+  -webkit-backdrop-filter: var(--al-blur);
+  border: 1px solid var(--al-hairline);
+  border-radius: var(--al-radius-card);
+  box-shadow: var(--al-shadow-card);
+}
+
+.apple-sparkline header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.apple-sparkline header strong {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -.012em;
+  color: var(--text);
+}
+
+.apple-sparkline header small {
+  font-size: var(--al-caption);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.apple-sparkline svg {
+  display: block;
+  width: 100%;
+  height: 88px;
+  overflow: visible;
+}
+
+.apple-sparkline-line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.apple-sparkline-area {
+  fill: url(#apple-sparkline-fill);
+  stroke: none;
+}
+
+.apple-sparkline-peak {
+  fill: var(--accent);
+  stroke: var(--surface);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+
+.apple-sparkline footer {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--al-micro);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ─────────────────  Пустое состояние  ───────────────── */
+
+.apple-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 44px 28px;
+  text-align: center;
+  background: var(--al-glass);
+  backdrop-filter: var(--al-blur);
+  -webkit-backdrop-filter: var(--al-blur);
+  border: 1px solid var(--al-hairline);
+  border-radius: var(--al-radius-card);
+}
+
+.apple-empty svg {
+  width: 26px;
+  height: 26px;
+  color: var(--text-tertiary);
+  margin-bottom: 4px;
+}
+
+.apple-empty strong {
+  font-size: var(--al-body);
+  font-weight: 600;
+  letter-spacing: -.012em;
+  color: var(--text);
+}
+
+.apple-empty p {
+  margin: 0;
+  max-width: 380px;
+  font-size: var(--al-caption);
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+/* Скелет загрузки: пульсация вместо скачка от пустоты к числам. */
+.apple-metric.is-loading strong,
+.apple-metric.is-loading small {
+  color: transparent;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  border-radius: 6px;
+  animation: apple-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes apple-pulse {
+  50% { opacity: .45; }
+}
+
+/* ─────────────────  Адаптив  ───────────────── */
+
+@media (max-width: 860px) {
+  .apple-loyalty-header {
+    flex-direction: column;
+    gap: 20px;
+    padding: 24px 22px;
+  }
+
+  .apple-switch {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  /* Сегменты на узком экране встают в столбец: три подписи в строку
+   * на 375px обрезаются до нечитаемого состояния. */
+  .apple-segmented {
+    grid-auto-flow: row;
+  }
+
+  .apple-segmented button {
+    justify-content: flex-start;
+  }
+
+  .apple-mode,
+  .apple-config > header,
+  .apple-row,
+  .apple-actions,
+  .apple-config-note {
+    padding-left: 22px;
+    padding-right: 22px;
+  }
+
+  /* Контрол уходит под подпись, иначе на 375px остаётся ~90px на поле. */
+  .apple-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+
+  .apple-field,
+  .apple-slider {
+    align-self: flex-start;
+    min-width: 0;
+    width: 100%;
+  }
+
+  .apple-field input {
+    width: 100%;
+    text-align: left;
+  }
+
+  .apple-actions {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+
+  .apple-actions > span {
+    margin-right: 0;
+    text-align: center;
+  }
+
+  .apple-actions button {
+    justify-content: center;
+  }
+}

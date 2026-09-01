@@ -233,6 +233,15 @@ func (a *api) updateGuestPortalSettings(w http.ResponseWriter, r *http.Request) 
 		fail(w, 422, "VALIDATION_ERROR", "Укажите награду и порог от 2 до 30 посещений")
 		return
 	}
+	// Границы настроек, которые управляют деньгами. branding — свободный jsonb,
+	// поэтому без этой проверки в него попадает любое число из запроса: кэшбэк
+	// 1000 % или списание 100 % чека прошли бы молча и начали бы раздавать
+	// баланс на следующем же чеке. Верхние пределы выбраны так, чтобы отсечь
+	// опечатку и явную ошибку, не мешая нормальным значениям.
+	if message := validateLoyaltyEconomics(in, mode); message != "" {
+		fail(w, 422, "VALIDATION_ERROR", message)
+		return
+	}
 	tx, err := a.db.Begin(r.Context())
 	if err != nil {
 		fail(w, 500, "DATABASE_ERROR", "Не удалось начать публикацию")
