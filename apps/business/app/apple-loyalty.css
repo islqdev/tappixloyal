@@ -24,11 +24,10 @@
   --al-radius-card: 20px;
   --al-radius-section: 28px;
 
-  /* Стекло. Полупрозрачная подложка + размытие — то, ради чего в HIG существует
-   * материал: сквозь него читается фон страницы, а не плоская заливка. */
-  --al-glass: color-mix(in srgb, var(--surface) 72%, transparent);
-  --al-glass-strong: color-mix(in srgb, var(--surface) 88%, transparent);
-  --al-blur: saturate(180%) blur(20px);
+  /* Канон (MASTER.md) запрещает glassmorphism: поверхности сплошные,
+   * глубину даёт граница и тень. */
+  --al-glass: var(--surface);
+  --al-glass-strong: var(--surface);
 
   /* Волосяная граница. В HIG разделитель тоньше пикселя на плотных экранах. */
   --al-hairline: color-mix(in srgb, var(--text) 10%, transparent);
@@ -67,8 +66,6 @@
   gap: 24px;
   padding: 28px 30px;
   background: var(--al-glass);
-  backdrop-filter: var(--al-blur);
-  -webkit-backdrop-filter: var(--al-blur);
   border: 1px solid var(--al-hairline);
   border-radius: var(--al-radius-section);
   box-shadow: var(--al-shadow-card);
@@ -202,8 +199,6 @@
   gap: 18px;
   padding: 32px 30px 30px;
   background: var(--al-glass);
-  backdrop-filter: var(--al-blur);
-  -webkit-backdrop-filter: var(--al-blur);
   border: 1px solid var(--al-hairline);
   border-radius: var(--al-radius-section);
   box-shadow: var(--al-shadow-card);
@@ -306,8 +301,6 @@
   gap: 4px;
   padding: 0;
   background: var(--al-glass-strong);
-  backdrop-filter: var(--al-blur);
-  -webkit-backdrop-filter: var(--al-blur);
   border: 1px solid var(--al-hairline);
   border-radius: var(--al-radius-section);
   box-shadow: var(--al-shadow-card);
@@ -652,8 +645,6 @@
   gap: 8px;
   padding: 20px 22px;
   background: var(--al-glass);
-  backdrop-filter: var(--al-blur);
-  -webkit-backdrop-filter: var(--al-blur);
   border: 1px solid var(--al-hairline);
   border-radius: var(--al-radius-card);
   box-shadow: var(--al-shadow-card);
@@ -772,8 +763,6 @@
   gap: 14px;
   padding: 22px 24px;
   background: var(--al-glass);
-  backdrop-filter: var(--al-blur);
-  -webkit-backdrop-filter: var(--al-blur);
   border: 1px solid var(--al-hairline);
   border-radius: var(--al-radius-card);
   box-shadow: var(--al-shadow-card);
@@ -846,8 +835,6 @@
   padding: 44px 28px;
   text-align: center;
   background: var(--al-glass);
-  backdrop-filter: var(--al-blur);
-  -webkit-backdrop-filter: var(--al-blur);
   border: 1px solid var(--al-hairline);
   border-radius: var(--al-radius-card);
 }

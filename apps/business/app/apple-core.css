@@ -29,17 +29,16 @@
   --ap-radius-card: 18px;
   --ap-radius-section: 24px;
 
-  /* Материал: полупрозрачная подложка плюс размытие. Сквозь неё читается фон
-   * страницы — ради этого материал в HIG и существует. */
-  --ap-glass: color-mix(in srgb, var(--surface) 72%, transparent);
-  --ap-glass-strong: color-mix(in srgb, var(--surface) 88%, transparent);
-  --ap-blur: saturate(180%) blur(20px);
+  /* Канон (MASTER.md) запрещает glassmorphism, поэтому поверхности сплошные.
+   * Глубина держится на волосяной границе и двухслойной тени, а не на блюре. */
+  --ap-glass: var(--surface);
+  --ap-glass-strong: var(--surface);
 
   --ap-hairline: color-mix(in srgb, var(--text) 10%, transparent);
   --ap-hairline-soft: color-mix(in srgb, var(--text) 6%, transparent);
   --ap-wash: color-mix(in srgb, var(--text) 5%, transparent);
 
-  --ap-shadow-card: 0 1px 2px rgba(23, 25, 22, .04), 0 8px 24px rgba(23, 25, 22, .05);
+  --ap-shadow-card: 0 1px 2px rgba(15, 23, 42, .05), 0 6px 20px rgba(15, 23, 42, .06);
   --ap-shadow-raised: 0 1px 3px rgba(23, 25, 22, .08), 0 12px 32px rgba(23, 25, 22, .09);
   --ap-spring: 420ms cubic-bezier(.32, .72, 0, 1);
   --ap-quick: 180ms cubic-bezier(.32, .72, 0, 1);
@@ -101,8 +100,6 @@
   gap: 22px;
   padding: 22px 16px;
   background: var(--ap-glass);
-  backdrop-filter: var(--ap-blur);
-  -webkit-backdrop-filter: var(--ap-blur);
   border-right: 1px solid var(--ap-hairline);
   /* Цвет объявляется явно: легаси-панель была тёмной и ставила color:#fff.
    * Не объявив его здесь, светлая панель унаследовала бы белый текст. */
@@ -320,8 +317,6 @@
   gap: 18px;
   padding: 16px var(--ap-gutter);
   background: var(--ap-glass);
-  backdrop-filter: var(--ap-blur);
-  -webkit-backdrop-filter: var(--ap-blur);
   border-bottom: 1px solid var(--ap-hairline);
 }
 .product-shell .ui-page-heading {
@@ -474,8 +469,6 @@
   padding: 12vh 20px 20px;
   border: none;
   background: color-mix(in srgb, var(--text) 26%, transparent);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
 }
 .product-shell .command-panel {
   width: min(560px, 100%);
