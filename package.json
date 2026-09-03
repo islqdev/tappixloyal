@@ -7,7 +7,7 @@
     "lint": "npm --workspace @tappix/business run lint",
     "test:tokens": "node infrastructure/scripts/check-design-tokens.js",
     "test:api": "docker run --rm -v \"$PWD/apps/api:/src\" -w /src golang:1.25-alpine sh -lc '/usr/local/go/bin/go test ./...'",
-    "test": "npm run test:api && npm run test:unit && npm run lint && npm run build && npm run test:integration",
+    "test": "npm run test:api && npm run test:unit && npm run test:tokens && npm run test:cascade && npm run lint && npm run build && npm run test:integration",
     "db:up": "docker compose up -d postgres redis",
     "db:migrate": "sh infrastructure/scripts/migrate.sh",
     "db:seed-demo": "sh infrastructure/scripts/seed-demo.sh",
@@ -32,7 +32,8 @@
     "db:seed-rewards": "docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U tappix -d tappix < apps/api/migrations/000011_customer_rewards.up.sql",
     "db:seed-automation": "docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U tappix -d tappix < apps/api/migrations/000012_loyalty_automation.up.sql",
     "db:seed-campaigns": "docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U tappix -d tappix < apps/api/migrations/000013_campaigns.up.sql",
-    "test:unit": "npm --workspace @tappix/business run test"
+    "test:unit": "npm --workspace @tappix/business run test",
+    "test:cascade": "node infrastructure/scripts/check-design-cascade.js"
   },
   "workspaces": [
     "apps/*",

@@ -33,7 +33,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 .product-eyebrow{color:#8d672f;font-size:10px;letter-spacing:.14em}
 .product-main h1{margin:5px 0 2px;font-size:34px;font-weight:500;letter-spacing:-.025em}
 .product-main>section{max-width:1540px;padding:34px clamp(24px,3vw,52px) 64px}
-.product-command,.header-scanner{min-height:46px!important;border-color:var(--border-strong)!important;border-radius:14px!important;background:rgba(255,253,248,.72)!important;color:var(--text)!important;box-shadow:0 1px rgba(255,255,255,.8)}
+.product-command,.header-scanner{min-height:46px!important;border-color:var(--border-strong)!important;border-radius:14px!important;background:var(--surface)!important;color:var(--text)!important;box-shadow:0 1px rgba(255,255,255,.8)}
 .product-command:hover,.header-scanner:hover{background:var(--surface)!important;border-color:#ad9a7b!important}
 .product-command kbd{border-color:var(--border);background:#f5f1e9;color:var(--text-muted)}
 .product-user>span{width:42px;height:42px;border-radius:50%;background:#e8ddcb;color:#79511e}
@@ -41,7 +41,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 /* Shared content language */
 .toolbar{min-height:64px;padding:9px 10px 9px 18px;border:1px solid var(--border)!important;border-radius:16px!important;background:rgba(255,253,248,.82)!important;box-shadow:var(--shadow-sm)}
 .toolbar select{min-height:44px;border:1px solid var(--border);border-radius:11px;background:var(--surface);color:var(--text);font-weight:650}
-.primary-action,.login-submit,.pricing-card button:not(:disabled){border-radius:12px!important;background:#22251f!important;color:#fffdf8!important;box-shadow:0 8px 18px rgba(31,32,26,.14)!important}
+.primary-action,.login-submit,.pricing-card button:not(:disabled){border-radius:12px!important;background:var(--accent-gradient)!important;color:#fff!important;box-shadow:0 8px 18px rgba(31,32,26,.14)!important}
 .primary-action:hover,.login-submit:hover,.pricing-card button:not(:disabled):hover{background:#393b33!important;transform:translateY(-1px)}
 .entity-card,.data-card,.settings-card,.subscription-card,.subscription-capabilities,.pricing-section,.owner-launch-board,.owner-overview-header,.owner-performance,.loyalty-performance,.owner-attention,.owner-next-actions,.module-card,.automation-card,.analytics-chart,.analytics-segments,.analytics-top,.loyalty-economy,.analytics-answer,.business-outcomes{border-color:var(--border)!important;border-radius:20px!important;background:var(--surface)!important;box-shadow:0 1px 0 rgba(255,255,255,.9),0 12px 30px rgba(40,35,27,.045)!important}
 .entity-card:hover{border-color:#bca98b!important;box-shadow:var(--shadow-md)!important;transform:translateY(-2px)}
@@ -75,7 +75,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 .analytics-primary-link{position:relative;z-index:1;min-height:48px;padding:0 17px;border:1px solid rgba(255,255,255,.22);border-radius:13px;background:rgba(255,255,255,.08);color:#fffdf8!important;text-decoration:none}
 .analytics-primary-link:hover{background:rgba(255,255,255,.15)}
 .analytics-reading-guide{padding:0;border:0!important;background:transparent!important;box-shadow:none!important;grid-template-columns:auto 1fr auto 1fr;gap:12px}
-.analytics-reading-guide>div{min-height:88px;padding:18px;border:1px solid var(--border);border-radius:16px;background:rgba(255,253,248,.72)}
+.analytics-reading-guide>div{min-height:88px;padding:18px;border:1px solid var(--border);border-radius:16px;background:var(--surface)}
 .guide-index{display:grid;place-items:center;width:34px;height:34px;border-radius:50%;background:#e9decc;color:#79511e!important}
 .analytics-plan{display:none!important}
 .analytics-page-v11 .toolbar{margin-bottom:18px}
@@ -85,7 +85,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 .business-outcomes>header p{font-size:14px}
 .business-outcomes>header>svg{color:#9a6d2f!important}
 .business-outcomes article{min-height:142px;padding:24px 28px}
-.business-outcomes article>span{width:42px;height:42px;border-radius:13px;background:#eee4d3!important;color:#855d25!important}
+.business-outcomes article>span{width:42px;height:42px;border-radius:13px;background:var(--accent-soft)!important;color:var(--accent)!important}
 .business-outcomes article strong{font-size:22px!important;font-weight:500;color:var(--text)!important}
 .business-outcomes article small,.business-outcomes article p{color:var(--text-muted)!important}
 .insight-metrics{gap:12px!important}
@@ -123,7 +123,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 .billing-switch button.active{background:var(--surface)!important;color:var(--text)!important;box-shadow:0 2px 8px rgba(40,35,27,.09)!important}
 
 /* Forms and overlays */
-input,select,textarea{border-color:var(--border)!important;border-radius:11px!important;background:#fffefb!important;color:var(--text)!important}
+input,select,textarea{border-color:var(--border)!important;border-radius:11px!important;background:var(--surface)!important;color:var(--text)!important}
 .sheet-bg,.modal-bg{background:rgba(20,21,18,.58)!important;backdrop-filter:blur(8px)}
 .sheet{border:1px solid rgba(255,255,255,.65);border-radius:24px!important;background:var(--surface)!important;box-shadow:0 28px 80px rgba(20,21,18,.26)!important}
 .workspace-menu,.command-panel{border-color:var(--border)!important;background:rgba(255,253,248,.97)!important;box-shadow:0 24px 70px rgba(28,26,21,.2)!important}

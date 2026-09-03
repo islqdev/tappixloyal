@@ -1,0 +1,492 @@
+/* Экран клиентов: три измеренных дефекта и перевод в общий язык оформления.
+ *
+ * Дефекты найдены обходом отрисованного DOM, а не чтением CSS, — ни один из
+ * них не виден статически:
+ *
+ * 1. Сетка фильтров `repeat(5, minmax(130px, 1fr)) auto` требует минимум
+ *    5×130 + 5×10 + 106 = 806px при доступных 740px. Последняя колонка
+ *    («Уровень», «Экспорт CSV») уходила за правый край окна, и вся страница
+ *    получала горизонтальную прокрутку — MASTER.md её запрещает.
+ *
+ * 2. На мобильном одновременно отрисованы таблица и карточный список: каждый
+ *    клиент выводился дважды, и скринридер зачитывал список дважды. Правило
+ *    `@media(max-width:760px){.product-main>.data-card{display:none}}` в
+ *    product-redesign-v11 должно было это предотвратить, но перестало
+ *    совпадать, когда SectionShell завернул содержимое в
+ *    `<section id="main-content">`: `>` больше не соединяет .product-main и
+ *    .data-card. Правило молча не применялось, а не «работало неправильно» —
+ *    поэтому его никто и не заметил.
+ *
+ * 3. Значение в select упиралось в системную стрелку: padding-right 13px
+ *    меньше её ширины, и «Любой прогресс» читалось как «Любой прогре».
+ *
+ * Легаси не удаляется — перебиваем специфичностью из листа, который
+ * импортируется последним. Значения только из tokens.css.
+ */
+
+/* ─────────────────  Панель фильтров  ───────────────── */
+
+.product-shell .crm-filter-panel {
+  margin-bottom: 14px;
+  border: 1px solid var(--ap-hairline) !important;
+  border-radius: var(--ap-radius-card) !important;
+  background: var(--surface) !important;
+  box-shadow: var(--ap-shadow-card) !important;
+}
+
+.product-shell .crm-filter-panel > summary {
+  min-height: var(--ap-touch);
+  padding: 12px 18px;
+  font-size: var(--ap-body);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.product-shell .crm-filter-panel > summary svg {
+  width: 17px;
+  height: 17px;
+  color: var(--text-muted);
+}
+
+.product-shell .crm-filter-panel > summary:focus-visible {
+  outline: none;
+  border-radius: var(--ap-radius-card);
+  box-shadow: var(--focus-ring);
+}
+
+/* auto-fit вместо пяти жёстких колонок. Сетка сама решает, сколько колонок
+ * помещается, и переносит остальные на следующую строку — минимум 168px берётся
+ * из самой длинной подписи («Последний визит»), а не назначен на глаз.
+ * minmax(0, 1fr) во втором аргументе обязателен: с 1fr колонка не может стать
+ * уже своего содержимого, и длинный вариант в select снова распёр бы сетку. */
+.product-shell .crm-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(168px, 1fr));
+  gap: 14px;
+  padding: 6px 18px 18px;
+  border-top: 1px solid var(--ap-hairline-soft);
+}
+
+.product-shell .crm-filters label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--ap-caption);
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.product-shell .crm-filters select,
+.product-shell .crm-filters input {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--ap-touch);
+  /* 38px справа — под системную стрелку. При 13px значение заезжало под неё. */
+  padding: 0 38px 0 13px;
+  border: 1px solid var(--border) !important;
+  border-radius: var(--ap-radius-control) !important;
+  background: var(--surface) !important;
+  color: var(--text) !important;
+  font-family: inherit;
+  font-size: var(--ap-body);
+  text-overflow: ellipsis;
+}
+
+.product-shell .crm-filters input {
+  padding-right: 13px;
+}
+
+.product-shell .crm-filters select:focus-visible,
+.product-shell .crm-filters input:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* Кнопки панели становятся отдельной строкой во всю ширину сетки: раньше они
+ * делили ряд с полями и получали остаток, которого не хватало на подпись. */
+.product-shell .crm-filters > button {
+  grid-column: 1 / -1;
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--ap-touch);
+  padding: 0 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--ap-radius-control);
+  background: var(--surface);
+  color: var(--text);
+  font-family: inherit;
+  font-size: var(--ap-body);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.product-shell .crm-filters > button:hover {
+  background: var(--surface-subtle);
+  color: var(--text);
+}
+
+.product-shell .crm-filters > button:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* ─────────────────  Таблица  ───────────────── */
+
+.product-shell .product-main > section > .data-card {
+  padding: 0 !important;
+  border: 1px solid var(--ap-hairline) !important;
+  border-radius: var(--ap-radius-card) !important;
+  background: var(--surface) !important;
+  box-shadow: var(--ap-shadow-card) !important;
+}
+
+/* Прокрутка только у карточки с таблицей клиентов: она держит min-width:680px.
+ * Раньше правило стояло на всех верхних .data-card и делало прокручиваемыми
+ * карточки на /bookings и /notifications, где таблица уже, — axe справедливо
+ * требовал для них доступа с клавиатуры. Сама карточка получает tabIndex в
+ * разметке: прокручиваемая область обязана быть достижима клавишами. */
+.product-shell .product-main > section > .data-card:has(+ .customer-mobile-list) {
+  overflow-x: auto;
+}
+
+.product-shell .product-main > section > .data-card table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.product-shell .data-card th {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--ap-hairline);
+  background: var(--surface-subtle);
+  font-size: var(--ap-caption);
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  text-align: left;
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+
+.product-shell .data-card td {
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--ap-hairline-soft);
+  font-size: var(--ap-body);
+  line-height: 1.45;
+  color: var(--text);
+  vertical-align: middle;
+}
+
+.product-shell .data-card tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.product-shell .data-card tbody tr:hover td {
+  background: var(--surface-subtle);
+  color: var(--text);
+}
+
+.product-shell .data-card td a {
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.product-shell .data-card td a:hover {
+  color: var(--accent-hover);
+}
+
+/* ─────────────────  Мобильный режим  ───────────────── */
+
+@media (max-width: 760px) {
+  /* Таблица скрывается только там, где следом действительно идёт карточный
+   * список. :has(+ …) описывает ровно это условие, поэтому правило не может
+   * погасить .data-card на экранах, где замены нет, — чем и был опасен
+   * исходный `.product-main > .data-card{display:none}`, задуманный как
+   * «верхняя карточка страницы». */
+  .product-shell .data-card:has(+ .customer-mobile-list) {
+    display: none !important;
+  }
+
+  .product-shell .crm-filters {
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 12px;
+    padding: 6px 14px 14px;
+  }
+
+  .product-shell .crm-filters > button {
+    justify-self: stretch;
+    justify-content: center;
+  }
+}
+
+/* Карточный список: те же поверхности, что и у плиток обзора. */
+.product-shell .customer-mobile-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: var(--ap-touch);
+  padding: 14px 16px;
+  border: 1px solid var(--ap-hairline);
+  border-radius: var(--ap-radius-card);
+  background: var(--surface);
+  box-shadow: var(--ap-shadow-card);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.product-shell .customer-mobile-list {
+  display: none;
+  gap: 10px;
+}
+
+@media (max-width: 760px) {
+  .product-shell .customer-mobile-list {
+    display: grid;
+  }
+}
+
+.product-shell .customer-mobile-row:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* ─────────────────  Панель фильтров: частое и редкое  ───────────────── */
+
+/* Секция вместо <details open>: раскрытие теперь у «Ещё фильтров», а верхний
+ * ряд свёртывать незачем — он и так короткий. */
+.product-shell .crm-filter-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px 18px;
+}
+
+.product-shell .crm-filters-primary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(168px, 1fr));
+  align-items: end;
+  gap: 12px;
+}
+
+.product-shell .crm-filters-primary label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--ap-caption);
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.product-shell .crm-filters-primary select {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--ap-touch);
+  padding: 0 38px 0 13px;
+  border: 1px solid var(--border) !important;
+  border-radius: var(--ap-radius-control) !important;
+  background: var(--surface) !important;
+  color: var(--text) !important;
+  font-family: inherit;
+  font-size: var(--ap-body);
+  text-overflow: ellipsis;
+}
+
+.product-shell .crm-filters-primary select:focus-visible,
+.product-shell .crm-filters-more select:focus-visible,
+.product-shell .crm-filters-more input:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.product-shell .crm-export {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: var(--ap-touch);
+  padding: 0 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--ap-radius-control);
+  background: var(--surface);
+  color: var(--text);
+  font-family: inherit;
+  font-size: var(--ap-body);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.product-shell .crm-export:hover {
+  background: var(--surface-subtle);
+  color: var(--text);
+}
+
+.product-shell .crm-export svg {
+  width: 16px;
+  height: 16px;
+}
+
+.product-shell .crm-export:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* Раскрытие «Ещё фильтров». */
+.product-shell .crm-filters-more > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  min-height: var(--ap-touch);
+  padding: 0 12px;
+  border-radius: var(--ap-radius-control);
+  list-style: none;
+  font-size: var(--ap-body);
+  font-weight: 600;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.product-shell .crm-filters-more > summary::-webkit-details-marker {
+  display: none;
+}
+
+/* Треугольник рисуется сам и поворачивается при раскрытии: системный маркер
+ * снят, а без указателя состояние блока непонятно. */
+.product-shell .crm-filters-more > summary::before {
+  content: "";
+  width: 0;
+  height: 0;
+  border-left: 5px solid currentColor;
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+  transition: transform var(--ap-quick);
+}
+
+.product-shell .crm-filters-more[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+.product-shell .crm-filters-more > summary:hover {
+  background: var(--accent-soft);
+  color: var(--accent-hover);
+}
+
+.product-shell .crm-filters-more > summary:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* Счётчик выбранного под свёрнутым блоком — иначе не видно, что фильтры
+ * применены. */
+.product-shell .crm-filters-more > summary b {
+  display: grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: var(--ap-micro);
+  font-weight: 600;
+}
+
+.product-shell .crm-filters-more .crm-filters {
+  padding: 14px 0 0;
+  border-top: none;
+}
+
+/* ─────────────────  Активные фильтры  ───────────────── */
+
+.product-shell .crm-active-filters {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 12px;
+  border-top: 1px solid var(--ap-hairline-soft);
+}
+
+.product-shell .crm-active-filters > span {
+  font-size: var(--ap-caption);
+  color: var(--text-muted);
+}
+
+.product-shell .crm-active-filters ul {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Пилюля снимает свой фильтр по клику. Раньше единственным способом было
+ * «Сбросить», то есть всё сразу. */
+.product-shell .crm-active-filters li button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  /* 32px — меньше 44px намеренно: пилюля не самостоятельное действие, а
+   * снятие уже применённого фильтра, и рядом всегда есть сам контрол.
+   * Полноразмерная цель здесь разорвала бы строку на узком экране. */
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-family: inherit;
+  font-size: var(--ap-caption);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.product-shell .crm-active-filters li button:hover {
+  background: var(--accent);
+  color: #fff;
+}
+
+.product-shell .crm-active-filters li button svg {
+  width: 13px;
+  height: 13px;
+}
+
+.product-shell .crm-active-filters li button:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.product-shell .crm-reset {
+  min-height: var(--ap-touch);
+  margin-left: auto;
+  padding: 0 12px;
+  border: none;
+  border-radius: var(--ap-radius-control);
+  background: none;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: var(--ap-caption);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.product-shell .crm-reset:hover {
+  background: var(--surface-subtle);
+  color: var(--text);
+}
+
+.product-shell .crm-reset:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+@media (max-width: 620px) {
+  .product-shell .crm-reset {
+    margin-left: 0;
+  }
+}

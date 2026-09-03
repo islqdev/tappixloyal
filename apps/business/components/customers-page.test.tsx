@@ -1,0 +1,164 @@
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, test, vi } from "vitest";
+
+const api = vi.fn();
+const download = vi.fn();
+vi.mock("@/lib/api", () => ({
+  api: (path: string) => api(path),
+  download: (path: string, name: string) => download(path, name),
+}));
+// Оболочка тянет /workspaces и /auth/me и рисует сайдбар. Здесь проверяется
+// панель фильтров, поэтому оболочка заменена на пустую рамку.
+vi.mock("./section-shell", () => ({
+  SectionShell: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+}));
+
+import { CustomersPage } from "./customers-page";
+
+// Панель фильтров переписана: три частых контрола сверху, семь редких под
+// раскрытием, применённые — пилюлями. Проверки ниже про то, что нельзя увидеть
+// на скриншоте: что пилюля снимает свой фильтр и не трогает соседние, что
+// счётчик считает именно скрытое, и что редкие фильтры действительно убраны
+// под раскрытие, а не просто переставлены.
+
+const customer = {
+  id: "c1",
+  firstName: "Айгерим",
+  lastName: "Сатыбалдиева",
+  phone: "+7 700 1000000",
+  totalVisits: 3,
+  totalPoints: 120,
+  level: "bronze",
+  createdAt: "2026-08-01T10:00:00Z",
+  segment: "new" as const,
+};
+
+function respond() {
+  api.mockImplementation((path: string) => {
+    if (path.startsWith("/branches")) {
+      return Promise.resolve([{ id: "b1", name: "Центральный" }]);
+    }
+    return Promise.resolve({ items: [customer], pages: 1, total: 1 });
+  });
+}
+
+// Контролы подписаны текстом внутри <label>, поэтому берём их по имени.
+const filter = (name: RegExp) => screen.getByRole("combobox", { name });
+
+describe("CustomersPage — панель фильтров", () => {
+  beforeEach(() => {
+    api.mockReset();
+    download.mockReset();
+    // Компонент запоминает фильтры в sessionStorage и восстанавливает их при
+    // монтировании. jsdom держит его на весь файл, поэтому без очистки
+    // следующий тест стартует с фильтрами предыдущего — и проверка «пилюль
+    // нет» проходит или падает в зависимости от порядка тестов.
+    sessionStorage.clear();
+    respond();
+  });
+
+  test("редкие фильтры лежат под раскрытием, а частые — на виду", async () => {
+    render(<CustomersPage />);
+    await screen.findByRole("combobox", { name: /Сегмент/ });
+
+    // Три частых видны сразу.
+    expect(filter(/Сегмент/)).toBeVisible();
+    expect(filter(/Филиал/)).toBeVisible();
+    expect(filter(/Сортировка/)).toBeVisible();
+
+    // Раскрытие закрыто, и редкие фильтры за ним.
+    const more = screen.getByText("Ещё фильтры").closest("details");
+    expect(more).not.toHaveAttribute("open");
+    expect(within(more as HTMLElement).getByRole("combobox", { name: /Уровень/ })).toBeInTheDocument();
+    expect(within(more as HTMLElement).getByRole("combobox", { name: /День рождения/ })).toBeInTheDocument();
+  });
+
+  test("выбранный фильтр появляется пилюлей с человеческой подписью", async () => {
+    const user = userEvent.setup();
+    render(<CustomersPage />);
+    await screen.findByRole("combobox", { name: /Сегмент/ });
+
+    await user.selectOptions(filter(/Сегмент/), "at_risk");
+
+    // Не «at_risk», а то, что владелец видит в списке.
+    expect(await screen.findByRole("button", { name: /Убрать фильтр: Сегмент: требуют внимания/ })).toBeInTheDocument();
+  });
+
+  test("пилюля снимает свой фильтр и не трогает соседние", async () => {
+    const user = userEvent.setup();
+    render(<CustomersPage />);
+    await screen.findByRole("combobox", { name: /Сегмент/ });
+
+    await user.selectOptions(filter(/Сегмент/), "loyal");
+    await user.selectOptions(filter(/Филиал/), "b1");
+    expect(await screen.findByRole("button", { name: /Сегмент: лояльные/ })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Убрать фильтр: Сегмент: лояльные/ }));
+
+    // Сегмент снят, филиал остался. Раньше единственным способом убрать один
+    // фильтр было «Сбросить», то есть снести все.
+    expect(screen.queryByRole("button", { name: /Сегмент: лояльные/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Филиал: Центральный/ })).toBeInTheDocument();
+    expect(filter(/Сегмент/)).toHaveValue("");
+    expect(filter(/Филиал/)).toHaveValue("b1");
+  });
+
+  test("счётчик у «Ещё фильтров» считает только скрытые фильтры", async () => {
+    const user = userEvent.setup();
+    render(<CustomersPage />);
+    await screen.findByRole("combobox", { name: /Сегмент/ });
+    const summary = screen.getByText("Ещё фильтры").closest("summary") as HTMLElement;
+
+    // Сегмент виден сверху — в счётчик скрытых он входить не должен.
+    await user.selectOptions(filter(/Сегмент/), "loyal");
+    await screen.findByRole("button", { name: /Сегмент: лояльные/ });
+    expect(within(summary).queryByText("1")).not.toBeInTheDocument();
+
+    // Уровень лежит под раскрытием — он и есть скрытый.
+    await user.selectOptions(screen.getByRole("combobox", { name: /Уровень/ }), "gold");
+    expect(await within(summary).findByText("1")).toBeInTheDocument();
+  });
+
+  test("«Сбросить всё» появляется только когда есть что сбрасывать", async () => {
+    const user = userEvent.setup();
+    render(<CustomersPage />);
+    await screen.findByRole("combobox", { name: /Сегмент/ });
+
+    expect(screen.queryByRole("button", { name: "Сбросить всё" })).not.toBeInTheDocument();
+
+    await user.selectOptions(filter(/Сегмент/), "new");
+    const reset = await screen.findByRole("button", { name: "Сбросить всё" });
+    await user.click(reset);
+
+    expect(screen.queryByRole("button", { name: "Сбросить всё" })).not.toBeInTheDocument();
+    expect(filter(/Сегмент/)).toHaveValue("");
+  });
+
+  test("сортировка не показывается пилюлей: снять её нельзя", async () => {
+    const user = userEvent.setup();
+    render(<CustomersPage />);
+    await screen.findByRole("combobox", { name: /Сортировка/ });
+
+    await user.selectOptions(filter(/Сортировка/), "name:asc");
+
+    // Сортировка задана всегда, у неё нет состояния «не применена», поэтому
+    // пилюля с крестиком означала бы действие, которого не существует.
+    expect(screen.queryByRole("button", { name: /Убрать фильтр: Сортировка/ })).not.toBeInTheDocument();
+  });
+
+  test("фильтры переживают переоткрытие экрана", async () => {
+    const user = userEvent.setup();
+    const first = render(<CustomersPage />);
+    await screen.findByRole("combobox", { name: /Сегмент/ });
+    await user.selectOptions(filter(/Сегмент/), "loyal");
+    await screen.findByRole("button", { name: /Сегмент: лояльные/ });
+    first.unmount();
+
+    // Владелец уходит в карточку клиента и возвращается: выборка должна
+    // остаться той же, иначе фильтры пришлось бы выставлять заново.
+    render(<CustomersPage />);
+    expect(await screen.findByRole("button", { name: /Сегмент: лояльные/ })).toBeInTheDocument();
+    expect(filter(/Сегмент/)).toHaveValue("loyal");
+  });
+});

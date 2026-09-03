@@ -67,15 +67,51 @@ func (a *api) dashboardV2(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Ряд по дням. Раньше здесь считались только посещения, и на обзоре все
+	// четыре KPI пришлось бы рисовать одной кривой — спарклайн под «Наградами»
+	// показывал бы визиты. Поэтому каждая метрика получает собственный ряд, и
+	// определения совпадают с блоком read() выше: «возвращаются» — это гости с
+	// визитом до начала периода, награды считаются в тех же статусах.
+	//
+	// Границы ряда намеренно посуточные (created_at >= $2::date), а KPI выше —
+	// по временной метке. Так было и до этой правки: generate_series джойнился
+	// по дате, поэтому первый день ряда всегда покрыт целиком. Сумма ряда может
+	// слегка расходиться с числом в KPI — спарклайн показывает форму, а не итог.
 	trend := []map[string]any{}
-	rows, err := a.db.Query(r.Context(), `SELECT day::date,count(v.id) FROM generate_series($2::date,$3::date,interval '1 day') day LEFT JOIN visits v ON v.company_id=$1 AND v.created_at::date=day::date AND v.reversed_at IS NULL AND ($4='' OR v.branch_id=nullif($4,'')::uuid) GROUP BY day ORDER BY day`, tenant, start, end, branch)
+	rows, err := a.db.Query(r.Context(), `WITH days AS (
+		SELECT d::date AS day FROM generate_series($2::date,$3::date,interval '1 day') d
+	), visit_days AS (
+		SELECT v.created_at::date AS day, count(*) AS visits,
+			count(DISTINCT v.customer_id) FILTER (WHERE EXISTS(
+				SELECT 1 FROM visits old WHERE old.company_id=v.company_id AND old.customer_id=v.customer_id AND old.created_at < $2 AND old.reversed_at IS NULL
+			)) AS returning
+		FROM visits v
+		WHERE v.company_id=$1 AND v.created_at >= $2::date AND v.created_at < ($3::date + 1) AND v.reversed_at IS NULL AND ($4='' OR v.branch_id=nullif($4,'')::uuid)
+		GROUP BY 1
+	), customer_days AS (
+		SELECT created_at::date AS day, count(*) AS customers FROM customers
+		WHERE company_id=$1 AND deleted_at IS NULL AND created_at >= $2::date AND created_at < ($3::date + 1)
+		GROUP BY 1
+	), reward_days AS (
+		SELECT issued_at::date AS day, count(*) AS rewards FROM customer_rewards
+		WHERE company_id=$1 AND issued_at >= $2::date AND issued_at < ($3::date + 1) AND status IN('available','reserved','redeemed')
+		GROUP BY 1
+	)
+	SELECT days.day, coalesce(visit_days.visits,0), coalesce(customer_days.customers,0), coalesce(visit_days.returning,0), coalesce(reward_days.rewards,0)
+	FROM days
+	LEFT JOIN visit_days ON visit_days.day=days.day
+	LEFT JOIN customer_days ON customer_days.day=days.day
+	LEFT JOIN reward_days ON reward_days.day=days.day
+	ORDER BY days.day`, tenant, start, end, branch)
 	if err == nil {
 		defer rows.Close()
 		for rows.Next() {
 			var day time.Time
-			var count int
-			if rows.Scan(&day, &count) == nil {
-				trend = append(trend, map[string]any{"date": day, "value": count})
+			var visits, customers, returning, rewards int
+			if rows.Scan(&day, &visits, &customers, &returning, &rewards) == nil {
+				// value остаётся ради совместимости: до этой правки ряд состоял
+				// только из него, и он же означал посещения.
+				trend = append(trend, map[string]any{"date": day, "value": visits, "visits": visits, "customers": customers, "returning": returning, "rewards": rewards})
 			}
 		}
 	}

@@ -34,7 +34,19 @@ const CONTRAST_PAIRS = [
   // только как графика. Без этих пар #64748b прошёл бы молча — тот самый
   // оттенок, который MASTER.md отверг за 4.34:1 на --surface-subtle.
   ["--text-tertiary", "--surface"], ["--text-tertiary", "--app-bg"], ["--text-tertiary", "--surface-subtle"],
+  // Навигационная панель. Пары стоят здесь именно потому, что панель уже
+  // дважды меняла светлоту: тёмная в premium-v12, светлая, снова тёмная, снова
+  // светлая. На каждом развороте ломался тот цвет, чью пару никто не считал —
+  // однажды это дало 1.86:1. Пары переживают развороты, значения нет.
+  ["--nav-text", "--nav"], ["--nav-muted", "--nav"], ["--nav-strong", "--nav"],
+  ["--nav-text", "--nav-hover"], ["--nav-muted", "--nav-hover"], ["--nav-strong", "--nav-hover"],
 ];
+
+// --accent на --nav несёт не текст, а плашку активного пункта: MASTER.md
+// требует для UI-графики 3:1, а не 4.5:1. Отдельный список, чтобы порог не
+// пришлось занижать для всех пар сразу. Точки статуса связи — тоже графика.
+const GRAPHIC_PAIRS = [["--accent", "--nav"], ["--nav-border", "--nav"], ["--nav-success", "--nav-hover"], ["--nav-danger", "--nav-hover"]];
+const GRAPHIC = 3;
 const AA = 4.5;
 
 const problems = [];
@@ -154,6 +166,27 @@ function hex(value) {
   return /^#[0-9a-f]{3}$|^#[0-9a-f]{6}$/i.test(v) ? v : null;
 }
 
+// 4b. Белый текст на акцентном градиенте — по каждому стопу отдельно.
+//
+// Градиент разрешён MASTER.md (раздел Accent) на активном пункте навигации, на
+// основном CTA и в заливке графика; на первых двух поверх него лежит белый
+// текст. Считать контраст по усреднённому цвету бессмысленно: текст лежит на
+// всей длине градиента, и порог задаёт самый светлый стоп. Проверка ловит
+// подмену любого стопа на более светлый — ровно тот способ, которым градиент
+// может тихо перестать быть читаемым, оставаясь «в токенах».
+const GRADIENT_STOPS = ["--accent-gradient-from", "--accent-gradient-via", "--accent-gradient-to"];
+for (const stop of GRADIENT_STOPS) {
+  const value = hex(`var(${stop})`);
+  if (!value) {
+    problems.push(`app/${TOKENS}: нет стопа градиента ${stop} или он не читается как hex.`);
+    continue;
+  }
+  const value_ratio = ratio("#ffffff", value);
+  if (value_ratio < AA) {
+    problems.push(`белый текст на ${stop} (${value}) = ${value_ratio.toFixed(2)}:1, требуется ${AA}:1 (MASTER.md, Accent).`);
+  }
+}
+
 for (const [fg, bg] of CONTRAST_PAIRS) {
   const a = hex(`var(${fg})`);
   const b = hex(`var(${bg})`);
@@ -161,6 +194,20 @@ for (const [fg, bg] of CONTRAST_PAIRS) {
   const value = ratio(a, b);
   if (value < AA) {
     problems.push(`контраст ${fg} на ${bg} = ${value.toFixed(2)}:1, требуется ${AA}:1 (MASTER.md, Accessibility).`);
+  }
+}
+
+for (const [fg, bg] of GRAPHIC_PAIRS) {
+  const a = hex(`var(${fg})`);
+  const b = hex(`var(${bg})`);
+  if (!a || !b) continue;
+  const value = ratio(a, b);
+  // --nav-border — волосяной разделитель, а не носитель смысла: он ниже 3:1
+  // осознанно, и проверка на него не распространяется. Оставлен в списке,
+  // чтобы значение нельзя было поменять, не увидев этой строки.
+  if (fg === "--nav-border") continue;
+  if (value < GRAPHIC) {
+    problems.push(`контраст ${fg} на ${bg} = ${value.toFixed(2)}:1, для UI-графики требуется ${GRAPHIC}:1 (MASTER.md, Accessibility).`);
   }
 }
 
@@ -177,4 +224,4 @@ if (problems.length > 0) {
   console.error(`\nВсего замечаний: ${problems.length}. Канон: design-system/tappix/MASTER.md`);
   process.exit(1);
 }
-console.log(`Токены оформления в порядке: один :root, ${REQUIRED.length} семантических токенов, ${CONTRAST_PAIRS.length} пар проходят AA.`);
+console.log(`Токены оформления в порядке: один :root, ${REQUIRED.length} семантических токенов, ${CONTRAST_PAIRS.length} пар проходят AA, ${GRAPHIC_PAIRS.length - 1} пара проходит 3:1 для UI-графики.`);

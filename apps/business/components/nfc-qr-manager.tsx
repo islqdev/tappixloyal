@@ -6,22 +6,26 @@ import { QRCodeSVG } from "qrcode.react";
 import { api } from "@/lib/api";
 import { SectionShell } from "./section-shell";
 
+import { ResultNotice } from "./ui-system";
 type Branch={id:string;name:string;address:string;active:boolean};
 type Device={id:string;branchId:string;branch:string;kind:"nfc"|"qr";name:string;token:string;url:string;destination:string;active:boolean;scans:number;lastScannedAt?:string};
 const destinations:Record<string,string>={join:"Регистрация клиента",reviews:"Сбор отзывов",website:"Мини-сайт",booking:"Онлайн-запись"};
 
 export function NFCQRManager(){
- const[items,setItems]=useState<Device[]>([]),[branches,setBranches]=useState<Branch[]>([]),[open,setOpen]=useState(false),[editing,setEditing]=useState<Device|null>(null),[message,setMessage]=useState(""),[loading,setLoading]=useState(true),[copied,setCopied]=useState(""),[saving,setSaving]=useState(false);
- async function load(){setLoading(true);try{const[d,b]=await Promise.all([api<Device[]>("/devices"),api<Branch[]>("/branches")]);setItems(d);setBranches(b)}catch(e){setMessage(e instanceof Error?e.message:"Не удалось загрузить NFC и QR")}finally{setLoading(false)}}
+ const[items,setItems]=useState<Device[]>([]),[branches,setBranches]=useState<Branch[]>([]),[open,setOpen]=useState(false),[editing,setEditing]=useState<Device|null>(null),[notice, setNotice] = useState<{ text: string; ok: boolean } | null>(null),[loading,setLoading]=useState(true),[copied,setCopied]=useState(""),[saving,setSaving]=useState(false);
+  const ok = (text: string) => setNotice({ text, ok: true });
+  const fail = (cause: unknown, fallback: string) =>
+    setNotice({ text: cause instanceof Error ? cause.message : fallback, ok: false });
+ async function load(){setLoading(true);try{const[d,b]=await Promise.all([api<Device[]>("/devices"),api<Branch[]>("/branches")]);setItems(d);setBranches(b)}catch(e){fail(e, "Не удалось загрузить NFC и QR")}finally{setLoading(false)}}
  useEffect(()=>{void load()},[]);
  const stats=useMemo(()=>({active:items.filter(x=>x.active).length,scans:items.reduce((n,x)=>n+x.scans,0),last:items.filter(x=>x.lastScannedAt).sort((a,b)=>String(b.lastScannedAt).localeCompare(String(a.lastScannedAt)))[0]}),[items]);
- async function submit(e:FormEvent<HTMLFormElement>){e.preventDefault();setSaving(true);setMessage("");const body=Object.fromEntries(new FormData(e.currentTarget));try{if(editing)await api(`/devices/${editing.id}`,{method:"PATCH",body:JSON.stringify({...body,active:editing.active})});else await api("/devices",{method:"POST",body:JSON.stringify(body)});setMessage(editing?"Точка обновлена":"Новая точка готова к использованию");setOpen(false);setEditing(null);await load()}catch(e){setMessage(e instanceof Error?e.message:"Не удалось сохранить точку")}finally{setSaving(false)}}
- async function toggle(item:Device){try{await api(`/devices/${item.id}`,{method:"PATCH",body:JSON.stringify({branchId:item.branchId,kind:item.kind,name:item.name,destination:item.destination,active:!item.active})});setMessage(item.active?"Точка приостановлена":"Точка снова активна");await load()}catch(e){setMessage(e instanceof Error?e.message:"Не удалось изменить статус")}}
- async function remove(item:Device){if(!confirm(`Удалить точку «${item.name}»? Напечатанный QR и записанная NFC-метка перестанут работать.`))return;try{await api(`/devices/${item.id}`,{method:"DELETE"});setMessage("Точка удалена");await load()}catch(e){setMessage(e instanceof Error?e.message:"Не удалось удалить точку")}}
- async function copy(item:Device){await navigator.clipboard.writeText(item.url);setCopied(item.id);setMessage("Ссылка скопирована");setTimeout(()=>setCopied(""),1800)}
+ async function submit(e:FormEvent<HTMLFormElement>){e.preventDefault();setSaving(true);setNotice(null);const body=Object.fromEntries(new FormData(e.currentTarget));try{if(editing)await api(`/devices/${editing.id}`,{method:"PATCH",body:JSON.stringify({...body,active:editing.active})});else await api("/devices",{method:"POST",body:JSON.stringify(body)});ok(editing?"Точка обновлена":"Новая точка готова к использованию");setOpen(false);setEditing(null);await load()}catch(e){fail(e, "Не удалось сохранить точку")}finally{setSaving(false)}}
+ async function toggle(item:Device){try{await api(`/devices/${item.id}`,{method:"PATCH",body:JSON.stringify({branchId:item.branchId,kind:item.kind,name:item.name,destination:item.destination,active:!item.active})});ok(item.active?"Точка приостановлена":"Точка снова активна");await load()}catch(e){fail(e, "Не удалось изменить статус")}}
+ async function remove(item:Device){if(!confirm(`Удалить точку «${item.name}»? Напечатанный QR и записанная NFC-метка перестанут работать.`))return;try{await api(`/devices/${item.id}`,{method:"DELETE"});ok("Точка удалена");await load()}catch(e){fail(e, "Не удалось удалить точку")}}
+ async function copy(item:Device){await navigator.clipboard.writeText(item.url);setCopied(item.id);ok("Ссылка скопирована");setTimeout(()=>setCopied(""),1800)}
  function edit(item:Device){setEditing(item);setOpen(true)}
  return <SectionShell active="/devices" title="NFC и QR" subtitle="Точки входа в программу лояльности">
-  {message&&<div className="nfc-notice" role="status"><Check/>{message}</div>}
+  <ResultNotice notice={notice}/>
   <div className="nfc-flow"><span><QrCode/></span><div><strong>Гость сканирует → получает карту → вы отмечаете визит</strong><small>Ссылка постоянная: дизайн и механику можно менять без перепечатки QR.</small></div><Link href="/scanner"><ScanLine/>Открыть сканер</Link></div>
   <section className="nfc-overview"><div><span className="nfc-kicker"><Radio/>SMART LINKS</span><h2>Каждое касание превращается в клиента</h2><p>Создавайте NFC и QR-точки, отслеживайте сканирования и направляйте гостей в нужный сценарий.</p></div><button onClick={()=>{setEditing(null);setOpen(true)}}><Plus/>Новая точка</button></section>
   <div className="nfc-stats"><article><span><Activity/></span><div><small>Активные точки</small><strong>{stats.active}<i> / {items.length}</i></strong></div></article><article><span><ScanLine/></span><div><small>Всего сканирований</small><strong>{stats.scans.toLocaleString("ru-RU")}</strong></div></article><article><span><Radio/></span><div><small>Последняя активность</small><strong>{stats.last?.lastScannedAt?new Date(stats.last.lastScannedAt).toLocaleDateString("ru-RU",{day:"numeric",month:"short"}):"Пока нет"}</strong></div></article></div>

@@ -242,7 +242,7 @@ export function ReportsPage() {
             <div className="report-skeleton" aria-label="Загрузка расписаний" />
           ) : schedules.length ? (
             schedules.map((item) => (
-              <article className="schedule-row" key={item.id}>
+              <article className={`schedule-row ${item.active ? "" : "is-paused"}`} key={item.id}>
                 <span>
                   <CalendarClock />
                 </span>
@@ -253,10 +253,28 @@ export function ReportsPage() {
                     {String(item.sendHour).padStart(2, "0")}:00 ·{" "}
                     {item.format.toUpperCase()} · {item.recipients.join(", ")}
                   </small>
+                  {item.nextRunAt && item.active && (
+                    <small className="schedule-next">
+                      Следующая отправка{" "}
+                      {new Date(item.nextRunAt).toLocaleString("ru-RU", {
+                        day: "numeric",
+                        month: "long",
+                        hour: "2-digit",
+                        minute: "2-digit",
+                        // Пояс расписания, а не браузера. Строка выше выводит
+                        // sendHour как есть — то есть в поясе расписания.
+                        // Без timeZone здесь два числа на одной строке
+                        // расходились бы у любого, кто не сидит в поясе
+                        // филиала: «Каждую неделю в 09:00» и «Следующая
+                        // отправка в 14:00» про одну и ту же отправку.
+                        timeZone: item.timezone || undefined,
+                      })}
+                    </small>
+                  )}
                   {item.lastError && <em>{item.lastError}</em>}
                 </div>
-                <b className={`report-status ${item.lastStatus || "ready"}`}>
-                  {item.lastStatus ? statusLabel[item.lastStatus] : "Готово"}
+                <b className={`report-status ${item.active ? item.lastStatus || "ready" : "paused"}`}>
+                  {item.active ? (item.lastStatus ? statusLabel[item.lastStatus] : "Готово") : "Отключено"}
                 </b>
                 <button
                   aria-label={`Сформировать ${item.name}`}

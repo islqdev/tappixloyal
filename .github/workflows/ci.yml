@@ -48,6 +48,9 @@ jobs:
       - name: Check design tokens
         run: npm run test:tokens
 
+      - name: Check design cascade
+        run: npm run test:cascade
+
       - name: Build frontend
         run: npm run build
 
