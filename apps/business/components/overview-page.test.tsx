@@ -166,4 +166,47 @@ describe("OverviewPage", () => {
     expect(within(alert).getByText("Нет связи с сервером")).toBeInTheDocument();
     expect(within(alert).getByRole("button", { name: /Повторить/ })).toBeInTheDocument();
   });
+
+  test('ответ чужой формы даёт состояние ошибки, а не падение экрана', async () => {
+    // Ровно то, что случилось на стенде: панель обновилась, API остался старым
+    // и вернул registrations/visitsToday вместо metrics/previous. Компонент
+    // читал data.metrics.visits и ронял весь экран.
+    api.mockImplementation((path: string) =>
+      path.startsWith('/branches')
+        ? Promise.resolve([])
+        : Promise.resolve({ registrations: 5, visitsToday: 2, repeatCustomers: 1 }),
+    );
+    render(<OverviewPage />);
+
+    const alert = await screen.findByRole('alert');
+    expect(within(alert).getByText('Не удалось обновить обзор')).toBeInTheDocument();
+    expect(within(alert).getByText(/обзор в неизвестном формате/)).toBeInTheDocument();
+  });
+
+  test('отсутствие trend не роняет экран и не рисует спарклайны', async () => {
+    // trend приходит из API отдельным полем и может отсутствовать у старой
+    // сборки. Метрики при этом читаются, а спарклайна просто нет — плоская
+    // линия на нуле утверждала бы, что данные есть и они нулевые.
+    const { trend: _omitted, ...withoutTrend } = dashboard;
+    void _omitted;
+    api.mockImplementation((path: string) =>
+      path.startsWith('/branches') ? Promise.resolve([]) : Promise.resolve(withoutTrend),
+    );
+    render(<OverviewPage />);
+
+    expect(await screen.findByText('620')).toBeInTheDocument();
+    expect(screen.queryByRole('img', { name: /по дням/ })).not.toBeInTheDocument();
+  });
+
+  test('onboarding: null не роняет экран', async () => {
+    // null из API перезаписал бы значение по умолчанию при простом spread.
+    api.mockImplementation((path: string) =>
+      path.startsWith('/branches') ? Promise.resolve([]) : Promise.resolve({ ...dashboard, onboarding: null }),
+    );
+    render(<OverviewPage />);
+
+    // onboarding нет — значит «не запущено», показываются шаги, а не падение.
+    expect(await screen.findByText('Подготовьте программу к первому гостю')).toBeInTheDocument();
+    expect(screen.getByText('0 из 5 шагов выполнено')).toBeInTheDocument();
+  });
 });

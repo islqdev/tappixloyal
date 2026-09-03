@@ -76,6 +76,27 @@ const kpis = [
   { key: "rewards", label: "Награды", noun: "наград" },
 ] as const;
 
+// Ответ API проверяется, а не принимается на веру.
+//
+// TypeScript описывает ожидаемую форму, но не проверяет её во время работы:
+// api<DashboardData>() приводит тип, ничего не гарантируя. Пока панель и API
+// выкатываются раздельно, версии расходятся — и именно так это выглядело на
+// живом стенде: /dashboard старой сборки отдавал registrations/visitsToday
+// вместо metrics/previous/trend, компонент читал data.metrics.visits и ронял
+// весь экран в «This page couldn't load» вместо состояния ошибки.
+//
+// Проверяются только поля, без которых экран не собрать. trend не в их числе:
+// его отсутствие уже обработано — seriesFor вернёт null и спарклайна не будет.
+function isDashboard(value: unknown): value is DashboardData {
+  if (!value || typeof value !== "object") return false;
+  const d = value as Partial<DashboardData>;
+  const set = (m: unknown): m is MetricSet =>
+    !!m && typeof m === "object" &&
+    (["visits", "customers", "returning", "rewards"] as const)
+      .every((k) => typeof (m as Record<string, unknown>)[k] === "number");
+  return set(d.metrics) && set(d.previous) && !!d.loyalty && typeof d.loyalty === "object";
+}
+
 const count = (value: number) => value.toLocaleString("ru-RU");
 const day = (iso: string) => new Date(iso).toLocaleDateString("ru-RU", { day: "numeric", month: "short" });
 
@@ -305,8 +326,18 @@ export function OverviewPage() {
         api<DashboardData>(`/dashboard?period=${period}&branch=${branch}`),
         branches.length ? Promise.resolve(branches) : api<Branch[]>("/branches"),
       ]);
-      setData(dashboard);
-      setBranches(branchItems);
+      if (!isDashboard(dashboard)) {
+        throw new Error("Сервер вернул обзор в неизвестном формате. Обновите страницу.");
+      }
+      // Списки и словарь приводятся здесь, а не в каждом месте чтения: null
+      // из API иначе перезаписал бы значение по умолчанию из empty.
+      setData({
+        ...empty,
+        ...dashboard,
+        trend: Array.isArray(dashboard.trend) ? dashboard.trend : [],
+        onboarding: dashboard.onboarding ?? {},
+      });
+      setBranches(Array.isArray(branchItems) ? branchItems : []);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Не удалось загрузить обзор");
     } finally {
@@ -317,8 +348,8 @@ export function OverviewPage() {
     void load();
   }, [period, branch]);
 
-  const completed = launchSteps.filter(([key]) => data.onboarding[key]).length;
-  const launched = Boolean(data.onboarding.launched);
+  const completed = launchSteps.filter(([key]) => data.onboarding?.[key]).length;
+  const launched = Boolean(data.onboarding?.launched);
   const attention = useMemo(
     () =>
       [

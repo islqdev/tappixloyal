@@ -35,7 +35,13 @@
 
   --ov-hairline: color-mix(in srgb, var(--text) 10%, transparent);
   --ov-hairline-soft: color-mix(in srgb, var(--text) 6%, transparent);
-  --ov-track: color-mix(in srgb, var(--text) 5%, transparent);
+  /* Непрозрачный токен, а не полупрозрачная плёнка. При color-mix(--text 5%,
+   * transparent) поверх --app-bg получается #eceff1, и --text-muted на нём даёт
+   * 4.43:1 — ниже AA. Поймал это axe в browser-e2e: он композитит слои, а мой
+   * обход DOM полупрозрачный фон перешагивал и считал контраст против
+   * родительского #f8fafc, где выходит 4.67:1 и всё \проходит\.
+   * --surface-subtle даёт 4.67:1 и не зависит от того, что лежит под ним. */
+  --ov-track: var(--surface-subtle);
   /* Две тени, а не одна. Ближняя даёт карточке край на белом фоне, дальняя —
    * рассеянную посадку. Одна дальняя тень на светлом фоне не читается вовсе,
    * одна ближняя выглядит наклейкой. */
