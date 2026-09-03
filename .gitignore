@@ -13,3 +13,14 @@ backups/
 test-results/
 playwright-report/
 shots*/
+
+# Локальные каталоги инструментов, не относящиеся к продукту.
+# .claude — конфигурация агента и launch.json для этой машины;
+# .impeccable — кэш хука оформления;
+# vibe — сторонний набор материалов, лежащий рядом с репозиторием.
+.claude/
+.impeccable/
+vibe/
+
+# Инкрементальный кэш tsc: появляется от локальных прогонов tsc --noEmit.
+*.tsbuildinfo
