@@ -111,6 +111,46 @@ export function AnalyticsPage() {
       </div>
       {data && (
         <>
+          {/* Вывод и рекомендации стоят первыми намеренно. Экран отвечает на
+              вопрос «как идут дела», и раньше ответ лежал на 1084px — под
+              697-пиксельным блоком цифр, которые ещё нужно интерпретировать.
+              Владелец приходил за выводом, а получал сырьё для него.
+              Порядок изменён в разметке, а не через CSS order: тот развёл бы
+              визуальный порядок с порядком обхода с клавиатуры. */}
+          <section className="analytics-answer">
+            <TrendingUp />
+            <div>
+              <span>ГЛАВНЫЙ ВЫВОД</span>
+              <h2>
+                {data.totals.visits === 0
+                  ? "Пока недостаточно данных для вывода"
+                  : data.audience.retentionRate >= 50
+                  ? "Клиенты хорошо возвращаются"
+                  : "Есть потенциал увеличить повторные визиты"}
+              </h2>
+              <p>
+                {data.totals.visits === 0
+                  ? "Проведите первые посещения — рекомендации появятся на основе реального поведения клиентов."
+                  : data.audience.atRisk > 0
+                  ? `${data.audience.atRisk} клиентам стоит отправить персональное предложение.`
+                  : data.audience.new > data.audience.repeatActive
+                    ? "Новых гостей больше, чем повторных. Помогите им сделать второй визит."
+                    : "Сейчас нет клиентов с высоким риском ухода."}
+              </p>
+            </div>
+            <b>
+              {data.audience.averageVisits.toFixed(1)}
+              <small>визита в среднем</small>
+            </b>
+          </section>
+          <section className="analytics-recommendations" aria-labelledby="recommendations-title">
+            <header><div><span>СЛЕДУЮЩИЙ ШАГ</span><h2 id="recommendations-title">Что сделать сегодня</h2></div><TrendingUp /></header>
+            <div>
+              {data.audience.atRisk > 0 && <Link href="/campaigns"><UserX /><span><strong>Вернуть клиентов</strong><small>{data.audience.atRisk} гостей давно не возвращались. Запустите персональное предложение.</small></span><b>Открыть кампании</b></Link>}
+              {data.audience.new > data.audience.repeatActive && <Link href="/campaigns"><Repeat2 /><span><strong>Помочь новым гостям вернуться</strong><small>Новых клиентов больше, чем повторных визитов. Напоминание после первого посещения поможет удержанию.</small></span><b>Настроить сообщение</b></Link>}
+              {!data.audience.atRisk && data.audience.new <= data.audience.repeatActive && <Link href="/scanner"><Users /><span><strong>Провести следующий визит</strong><small>Откройте Staff Mode, когда придёт клиент — данные обновятся автоматически.</small></span><b>Открыть Staff Mode</b></Link>}
+            </div>
+          </section>
           {outcomes&&<section className="business-outcomes"><header><div><small>ГЛАВНОЕ ЗА {outcomes.days} ДНЕЙ</small><h2>Результат программы</h2><p>Только реальные визиты, сообщения, рекомендации и использованные награды.</p></div><TrendingUp/></header><div>
             <article><span><Repeat2/></span><div><small>Возвращаются ли клиенты?</small><strong>{outcomes.retention.returnedCustomers} клиентов вернулись</strong><p>{outcomes.retention.repeatVisits} повторных посещений за период</p><OutcomeDelta current={outcomes.retention.returnedCustomers} previous={outcomes.previous.returnedCustomers}/></div></article>
             <article><span><Send/></span><div><small>После ваших сообщений</small><strong>{outcomes.automations.returnedCustomers} клиентов вернулись</strong><p>{outcomes.automations.attributedRevenue>0?`${money(outcomes.automations.attributedRevenue)} выручки после сообщений`:`${outcomes.automations.reachedCustomers} клиентов получили сообщение`}</p><OutcomeDelta current={outcomes.automations.returnedCustomers} previous={outcomes.previous.automationReturned}/></div></article>
@@ -152,40 +192,6 @@ export function AnalyticsPage() {
             </article>}
           </div>
           {tier==="starter"&&<section className="starter-pulse"><div><small>ПОВТОРНЫЕ ВИЗИТЫ</small><strong>{data.audience.retentionRate.toFixed(0)}%</strong><span>за период</span></div><div><h2>{data.totals.visits?"Программа собирает реальные визиты":"Здесь появится результат программы"}</h2><p>{data.audience.new>0?`${data.audience.new} новых гостей уже в базе. Следующая цель — вернуть их повторно.`:"Проведите первый визит в Staff Mode — после этого появится статистика возвратов."}</p><Link href={data.totals.visits?"/customers":"/scanner"}>{data.totals.visits?"Открыть клиентов":"Открыть Staff Mode"}</Link></div></section>}
-          <section className="analytics-answer">
-            <TrendingUp />
-            <div>
-              <span>ГЛАВНЫЙ ВЫВОД</span>
-              <h2>
-                {data.totals.visits === 0
-                  ? "Пока недостаточно данных для вывода"
-                  : data.audience.retentionRate >= 50
-                  ? "Клиенты хорошо возвращаются"
-                  : "Есть потенциал увеличить повторные визиты"}
-              </h2>
-              <p>
-                {data.totals.visits === 0
-                  ? "Проведите первые посещения — рекомендации появятся на основе реального поведения клиентов."
-                  : data.audience.atRisk > 0
-                  ? `${data.audience.atRisk} клиентам стоит отправить персональное предложение.`
-                  : data.audience.new > data.audience.repeatActive
-                    ? "Новых гостей больше, чем повторных. Помогите им сделать второй визит."
-                    : "Сейчас нет клиентов с высоким риском ухода."}
-              </p>
-            </div>
-            <b>
-              {data.audience.averageVisits.toFixed(1)}
-              <small>визита в среднем</small>
-            </b>
-          </section>
-          <section className="analytics-recommendations" aria-labelledby="recommendations-title">
-            <header><div><span>СЛЕДУЮЩИЙ ШАГ</span><h2 id="recommendations-title">Что сделать сегодня</h2></div><TrendingUp /></header>
-            <div>
-              {data.audience.atRisk > 0 && <Link href="/campaigns"><UserX /><span><strong>Вернуть клиентов</strong><small>{data.audience.atRisk} гостей давно не возвращались. Запустите персональное предложение.</small></span><b>Открыть кампании</b></Link>}
-              {data.audience.new > data.audience.repeatActive && <Link href="/campaigns"><Repeat2 /><span><strong>Помочь новым гостям вернуться</strong><small>Новых клиентов больше, чем повторных визитов. Напоминание после первого посещения поможет удержанию.</small></span><b>Настроить сообщение</b></Link>}
-              {!data.audience.atRisk && data.audience.new <= data.audience.repeatActive && <Link href="/scanner"><Users /><span><strong>Провести следующий визит</strong><small>Откройте Staff Mode, когда придёт клиент — данные обновятся автоматически.</small></span><b>Открыть Staff Mode</b></Link>}
-            </div>
-          </section>
           {tier!=="starter"&&<section className="loyalty-economy">
             <header>
               <div><span>ЭКОНОМИКА ПРОГРАММЫ</span><h2>Движение бонусов</h2></div>

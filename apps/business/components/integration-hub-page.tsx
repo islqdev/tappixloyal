@@ -191,7 +191,7 @@ export function IntegrationsPage() {
     [reconciliations, setReconciliations] = useState<Reconciliation[]>([]),
     [detailLoading, setDetailLoading] = useState(false),
     [sync, setSync] = useState<Record<string, SyncStatus>>({}),
-    [msg, setMsg] = useState(""),
+    [notice, setNotice] = useState<{ text: string; ok: boolean } | null>(null),
     [error, setError] = useState(""),
     [loading, setLoading] = useState(true),
     [saving, setSaving] = useState(false),
@@ -225,10 +225,17 @@ export function IntegrationsPage() {
   useEffect(() => {
     void load();
   }, []);
+
+  // Тон плашки задаётся здесь, а не в разметке: до этого catch-блоки клали
+  // текст ошибки в ту же строку, что и успех, и плашка с зашитой галочкой
+  // показывала «Не удалось подключить Poster» зелёным.
+  const ok = (text: string) => setNotice({ text, ok: true });
+  const fail = (cause: unknown, fallback: string) =>
+    setNotice({ text: cause instanceof Error ? cause.message : fallback, ok: false });
   async function connectPoster(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setSaving(true);
-    setMsg("");
+    setNotice(null);
     try {
       const form = Object.fromEntries(new FormData(e.currentTarget));
       const connection = await api<{ id: string }>("/integration-connections", {
@@ -243,15 +250,11 @@ export function IntegrationsPage() {
         }),
       });
       setSelected("");
-      setMsg("Poster подключён. Теперь запустите первый импорт.");
+      ok("Poster подключён. Теперь запустите первый импорт.");
       await load();
       await startSync(connection.id);
     } catch (requestError) {
-      setMsg(
-        requestError instanceof Error
-          ? requestError.message
-          : "Не удалось подключить Poster",
-      );
+      fail(requestError, "Не удалось подключить Poster");
     } finally {
       setSaving(false);
     }
@@ -263,14 +266,10 @@ export function IntegrationsPage() {
         method: "POST",
         body: "{}",
       });
-      setMsg("Импорт поставлен в очередь: филиалы, клиенты и чеки.");
+      ok("Импорт поставлен в очередь: филиалы, клиенты и чеки.");
       window.setTimeout(() => void load(), 1200);
     } catch (requestError) {
-      setMsg(
-        requestError instanceof Error
-          ? requestError.message
-          : "Не удалось запустить импорт",
-      );
+      fail(requestError, "Не удалось запустить импорт");
     } finally {
       setSyncing("");
     }
@@ -305,11 +304,7 @@ export function IntegrationsPage() {
       setWebhook(hook);
       setDeliveries(events);
     } catch (requestError) {
-      setMsg(
-        requestError instanceof Error
-          ? requestError.message
-          : "Не удалось открыть настройки подключения",
-      );
+      fail(requestError, "Не удалось открыть настройки подключения");
     } finally {
       setDetailLoading(false);
     }
@@ -340,13 +335,9 @@ export function IntegrationsPage() {
             : item,
         ),
       );
-      setMsg(branchId ? "Филиал сопоставлен" : "Сопоставление сброшено");
+      ok(branchId ? "Филиал сопоставлен" : "Сопоставление сброшено");
     } catch (requestError) {
-      setMsg(
-        requestError instanceof Error
-          ? requestError.message
-          : "Не удалось сохранить сопоставление",
-      );
+      fail(requestError, "Не удалось сохранить сопоставление");
     } finally {
       setSaving(false);
     }
@@ -358,14 +349,10 @@ export function IntegrationsPage() {
         method: "POST",
         body: "{}",
       });
-      setMsg("Задача возвращена в очередь");
+      ok("Задача возвращена в очередь");
       await load();
     } catch (requestError) {
-      setMsg(
-        requestError instanceof Error
-          ? requestError.message
-          : "Не удалось повторить задачу",
-      );
+      fail(requestError, "Не удалось повторить задачу");
     } finally {
       setSaving(false);
     }
@@ -377,14 +364,10 @@ export function IntegrationsPage() {
         method: "POST",
         body: "{}",
       });
-      setMsg("Сверка чеков запущена");
+      ok("Сверка чеков запущена");
       window.setTimeout(() => void openDetail(detailId), 1500);
     } catch (requestError) {
-      setMsg(
-        requestError instanceof Error
-          ? requestError.message
-          : "Не удалось запустить сверку",
-      );
+      fail(requestError, "Не удалось запустить сверку");
     } finally {
       setSaving(false);
     }
@@ -437,17 +420,9 @@ export function IntegrationsPage() {
       setResolvingLink("");
       setCustomerSearch("");
       setCustomerOptions([]);
-      setMsg(
-        status === "ignored"
-          ? "Запись исключена из импорта"
-          : "Клиенты надёжно связаны",
-      );
+      ok(status === "ignored" ? "Запись исключена из импорта" : "Клиенты надёжно связаны");
     } catch (requestError) {
-      setMsg(
-        requestError instanceof Error
-          ? requestError.message
-          : "Не удалось сохранить связь",
-      );
+      fail(requestError, "Не удалось сохранить связь");
     } finally {
       setSaving(false);
     }
@@ -472,13 +447,9 @@ export function IntegrationsPage() {
         ],
         failureCount: 0,
       });
-      setMsg("Real-time канал создан. Скопируйте URL в Poster.");
+      ok("Real-time канал создан. Скопируйте URL в Poster.");
     } catch (requestError) {
-      setMsg(
-        requestError instanceof Error
-          ? requestError.message
-          : "Не удалось создать webhook",
-      );
+      fail(requestError, "Не удалось создать webhook");
     } finally {
       setSaving(false);
     }
@@ -605,12 +576,24 @@ export function IntegrationsPage() {
       <OwnerContext
         label="ЦЕНТР ПОДКЛЮЧЕНИЙ"
         title="Все источники данных в одном месте"
-        detail={`Подключения: ${connections.filter((x) => x.lastSyncAt).length} работают. Здесь видно, когда был последний обмен и что требует внимания.`}
+        detail={
+          // При провале загрузки connections пуст, и прежняя строка печатала
+          // «Подключения: 0 работают» прямо над сообщением о недоступности
+          // хаба. Ноль здесь не факт, а отсутствие данных: владелец читал
+          // «интеграций нет» там, где верно «неизвестно».
+          error
+            ? "Не удалось получить список подключений. Сначала повторите загрузку."
+            : `Подключения: ${connections.filter((x) => x.lastSyncAt).length} работают. Здесь видно, когда был последний обмен и что требует внимания.`
+        }
       />
-      {msg && (
-        <div className="notice" role="status">
-          <CheckCircle2 />
-          {msg}
+      {notice && (
+        <div
+          className={`notice ${notice.ok ? "is-ok" : "is-error"}`}
+          role={notice.ok ? "status" : "alert"}
+          aria-live={notice.ok ? "polite" : "assertive"}
+        >
+          {notice.ok ? <CheckCircle2 /> : <CircleAlert />}
+          {notice.text}
         </div>
       )}
       {error && (

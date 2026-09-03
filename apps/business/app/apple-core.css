@@ -23,7 +23,10 @@
   --ap-heading: 17px;
   --ap-body: 15px;
   --ap-caption: 13px;
-  --ap-micro: 11px;
+  /* 12px, а не 11: MASTER.md, Typography — «helper: не меньше 12px». Этой
+   * переменной набраны метки групп навигации, план воркспейса и подсказка
+   * ⌘K, то есть ровно helper-текст. */
+  --ap-micro: 12px;
 
   --ap-radius-control: 12px;
   --ap-radius-card: 18px;
@@ -97,16 +100,28 @@
 }
 
 /* ─────────────────────────  Боковая панель  ───────────────────────── */
+/* Навигационная панель светлая — та же бумага, что и контент. Отделяет её
+ * волосяная граница и мягкая тень вправо, а не перепад яркости: смоляная
+ * панель у белого экрана давала резкий стык, который читался дёшево.
+ *
+ * Токены --nav-* объявлены в MASTER.md и tokens.css и проверяются на AA
+ * (--nav-text 7.58:1, --nav-strong 16.30:1, --nav-muted 5.12:1).
+ *
+ * Каждое свойство, которое задаёт легаси, объявлено здесь явно. Панель была
+ * тёмной в premium-v12 и design-system-v3, светлой, снова тёмной, теперь снова
+ * светлой — и на каждом развороте ломался ровно тот цвет, который не был
+ * объявлен. Поэтому background, color и border-right стоят здесь всегда. */
 .product-shell .product-sidebar {
   display: flex;
   flex-direction: column;
-  gap: 22px;
-  padding: 22px 16px;
-  background: var(--ap-glass);
-  border-right: 1px solid var(--ap-hairline);
-  /* Цвет объявляется явно: легаси-панель была тёмной и ставила color:#fff.
-   * Не объявив его здесь, светлая панель унаследовала бы белый текст. */
-  color: var(--text);
+  gap: 20px;
+  padding: 20px 12px;
+  background: var(--nav);
+  border-right: 1px solid var(--nav-border);
+  color: var(--nav-text);
+  /* Тень уводит панель на полшага вперёд контента — то, что на тёмном
+   * варианте делал перепад яркости. */
+  box-shadow: 1px 0 3px rgba(15, 23, 42, .03);
   /* Панель стоит на месте, прокручивается только её содержимое. */
   position: sticky;
   top: 0;
@@ -124,9 +139,16 @@
   font-size: var(--ap-heading);
   font-weight: 600;
   letter-spacing: -.016em;
-  color: var(--text);
+  color: var(--nav-text);
 }
-.product-shell .product-mark,
+/* Плашка акцентом — для аватара рабочего пространства: внутри него буква, и
+ * подложка нужна, чтобы буква была белой на цвете.
+ *
+ * У знака Tappix её быть не должно. Правило было общим на два селектора, и
+ * знак — вырезанный из тёмного локапа с прозрачным фоном, как того требует
+ * MASTER.md, — оказывался нарисован поверх сплошного фиолетового квадрата.
+ * Тёмный символ на #6352ee почти не читается: в панели вместо логотипа
+ * получалось фиолетовое пятно. Селекторы разделены. */
 .product-shell .workspace-logo {
   display: grid;
   place-items: center;
@@ -140,47 +162,124 @@
   flex: none;
   overflow: hidden;
 }
+.product-shell .product-mark {
+  display: block;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  /* Исходник 256×256, поэтому object-fit нужен только для страховки от
+   * неквадратной замены; фона и скругления нет — знак сам держит форму. */
+  object-fit: contain;
+  background: none;
+  border-radius: 0;
+}
 .product-shell .workspace-logo img {
   width: 100%;
   height: 100%;
   object-fit: cover;
 }
 
-/* Переключатель рабочего пространства. */
+/* Переключатель рабочего пространства.
+ *
+ * Разметка — div.workspace-control, внутри button и, когда открыто,
+ * div.workspace-menu рядом. Раньше весь хром контрола (рамка, фон, padding,
+ * display:flex) висел на этой обёртке, а не на кнопке. Следствий было два, и
+ * оба видны на экране: кнопка оставалась нестилизованной, а меню становилось
+ * вторым flex-элементом той же строки — то есть раскрывалось не под контролом,
+ * а справа от него, внутри его же рамки, налезая на соседнюю границу.
+ *
+ * Обёртка теперь не контрол, а только система координат: position:relative и
+ * никакого display:flex. Хром переехал на саму кнопку, меню стало absolute. */
 .product-shell .workspace-control {
+  position: relative;
+  display: block;
+  width: 100%;
+}
+.product-shell .workspace-control > button {
   display: flex;
   align-items: center;
   gap: 10px;
   width: 100%;
   min-height: var(--ap-touch);
   padding: 8px 12px;
-  border: 1px solid var(--ap-hairline);
+  border: 1px solid var(--nav-border);
   border-radius: var(--ap-radius-control);
-  background: var(--surface);
+  background: var(--nav-hover);
   font: inherit;
   font-size: var(--ap-caption);
-  color: var(--text);
+  color: var(--nav-text);
   text-align: left;
   cursor: pointer;
   transition: background var(--ap-quick), border-color var(--ap-quick);
 }
-.product-shell .workspace-control:hover {
+.product-shell .workspace-control > button:hover {
   background: var(--surface-subtle);
+  border-color: var(--border-strong);
+  color: var(--nav-strong);
 }
-.product-shell .workspace-control > span:last-child {
+.product-shell .workspace-control > button:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+/* min-width:0 на растягиваемой колонке. Без него длинное название компании
+ * не даёт кнопке сжаться и распирает её за пределы панели. */
+.product-shell .workspace-control > button > span:nth-child(2) {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.product-shell .workspace-control strong,
+.product-shell .workspace-control small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.product-shell .workspace-control strong {
+  color: var(--nav-strong);
+  font-weight: 600;
+}
+.product-shell .workspace-control small {
+  color: var(--nav-muted);
+}
+.product-shell .workspace-control > button > svg:last-child {
   margin-left: auto;
-  color: var(--text-muted);
+  width: 16px;
+  height: 16px;
+  color: var(--nav-muted);
   flex: none;
 }
+/* Меню висит под кнопкой и прижато к её краям, поэтому не может вылезти за
+ * ширину панели. z-index выше липкой шапки страницы (20); сама панель —
+ * отдельный контекст наложения (z-index:40 из design-system-v3), так что меню
+ * гарантированно поверх контента. */
 .product-shell .workspace-menu {
+  position: absolute;
+  z-index: 60;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  /* width: auto обязателен. product-shell.css задаёт width:300px, и при
+   * left:0 + width:300px браузер отбрасывает right — меню оставалось шире
+   * панели на 44px и вылезало на контент. Ровно тот случай, когда легаси
+   * задаёт свойство, а новый лист его не объявляет. */
+  width: auto;
   display: flex;
   flex-direction: column;
   gap: 2px;
   padding: 6px;
   border: 1px solid var(--ap-hairline);
   border-radius: var(--ap-radius-card);
-  background: var(--al-glass-strong, var(--surface));
+  background: var(--surface);
   box-shadow: var(--ap-shadow-raised);
+}
+.product-shell .workspace-menu > small {
+  padding: 6px 10px 2px;
+  color: var(--text-muted);
+  font-size: var(--ap-micro);
+  font-weight: 600;
+  letter-spacing: .06em;
+  text-transform: uppercase;
 }
 .product-shell .workspace-menu button,
 .product-shell .workspace-menu a {
@@ -223,6 +322,9 @@
   flex-direction: column;
   gap: 1px;
 }
+/* color объявлен один раз. Раньше в этом же правиле стояли два color подряд —
+ * --nav-muted и следом --text-muted; побеждал второй, рассчитанный на белый
+ * фон, и на тёмной панели метка группы уходила в 3.49:1. Дубль убран. */
 .product-shell .product-nav-label {
   display: block;
   padding: 0 10px 7px;
@@ -230,7 +332,7 @@
   font-weight: 600;
   letter-spacing: .06em;
   text-transform: uppercase;
-  color: var(--text-muted);
+  color: var(--nav-muted);
 }
 .product-shell .product-nav-group a {
   display: flex;
@@ -242,7 +344,7 @@
   font-size: var(--ap-body);
   font-weight: 450;
   letter-spacing: -.008em;
-  color: var(--text);
+  color: var(--nav-text);
   text-decoration: none;
   transition: background var(--ap-quick), color var(--ap-quick);
 }
@@ -250,22 +352,51 @@
   width: 18px;
   height: 18px;
   flex: none;
-  color: var(--text-muted);
+  color: var(--nav-muted);
   transition: color var(--ap-quick);
 }
+/* color объявлен явно вместе с фоном. Без него побеждал
+ * `.product-sidebar nav a:hover{color:#f4f1e9}` из premium-v12 — почти белый
+ * текст, рассчитанный на тёмную панель прошлого поколения. Это правило меняло
+ * только фон, поэтому при наведении пункт меню становился белым по светлому
+ * washу: 1.09:1, надпись пропадала целиком. Ровно та же ошибка, что дала
+ * когда-то белый текст на светлой панели: наследование не страховка, каждое
+ * свойство, которое ставит легаси, нужно объявить. */
 .product-shell .product-nav-group a:hover {
-  background: var(--ap-wash);
+  background: var(--nav-hover);
+  color: var(--nav-strong);
+}
+.product-shell .product-nav-group a:hover svg {
+  color: var(--nav-strong);
 }
 
 /* Текущий раздел: заливка акцентом. aria-current несёт то же самое для
- * скринридера, поэтому смысл не держится на одном цвете. */
+ * скринридера, поэтому смысл не держится на одном цвете.
+ *
+ * !important здесь — не украшение. premium-v12 ставит
+ * `.product-sidebar nav a.current{background:#f0e7d7!important;color:#302719!important}`,
+ * бежевую пару вытесненной тёплой палитры, а !important бьёт любую
+ * специфичность. Проверка токенов этого не видит: она запрещает поимённо
+ * вытесненные акценты, а #f0e7d7 в том списке нет. Строку в premium-v12 не
+ * трогаем — снятие правил оболочки уже стоило двух красных прогонов CI,
+ * которые не удалось локализовать; перебить дешевле, чем удалить. */
+/* Активный пункт — акцентный градиент. MASTER.md (раздел Accent) разрешает
+ * градиент ровно в трёх местах, и это одно из них: он отвечает на вопрос
+ * «где я». Белый текст проверен по худшему стопу (#0066ff, 4.83:1), а не по
+ * усреднённому цвету — это делает check-design-tokens.js. */
 .product-shell .product-nav-group a.current {
-  background: var(--accent);
-  color: #fff;
-  font-weight: 550;
+  background: var(--accent-gradient) !important;
+  color: #fff !important;
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, .12), 0 6px 16px rgba(99, 82, 238, .22);
 }
 .product-shell .product-nav-group a.current svg {
   color: #fff;
+}
+/* Тановая полоска слева от активного пункта — оттуда же, из premium-v12.
+ * design-system-v6 её уже гасил, но импортируется раньше и проигрывает. */
+.product-shell .product-nav-group a.current::before {
+  display: none;
 }
 .product-shell .product-nav-group a:focus-visible {
   outline: none;
@@ -280,9 +411,10 @@
   margin-top: auto;
   padding: 10px 12px;
   border-radius: var(--ap-radius-control);
-  background: var(--ap-wash);
+  background: var(--nav-hover);
   font-size: var(--ap-caption);
-  color: var(--text-muted);
+  /* --nav-muted на --nav-hover: 4.67:1. */
+  color: var(--nav-muted);
 }
 .product-shell .sidebar-meta span {
   width: 7px;
@@ -290,10 +422,12 @@
   border-radius: 50%;
   flex: none;
 }
-.product-shell .online-dot { background: var(--success); }
-.product-shell .pending-dot { background: var(--text-tertiary); }
-.product-shell .offline-dot { background: var(--danger); }
-.product-shell .sidebar-meta.is-offline { color: var(--danger); }
+/* Панель светлая, поэтому точки берут обычные семантические цвета:
+ * --nav-success 4.83:1 и --nav-danger 5.42:1 на --nav-hover. */
+.product-shell .online-dot { background: var(--nav-success); }
+.product-shell .pending-dot { background: var(--nav-muted); }
+.product-shell .offline-dot { background: var(--nav-danger); }
+.product-shell .sidebar-meta.is-offline { color: var(--nav-danger); }
 
 /* ─────────────────────────  Рабочая область  ───────────────────────── */
 .product-shell .product-main {
@@ -322,29 +456,40 @@
   background: var(--ap-glass);
   border-bottom: 1px solid var(--ap-hairline);
 }
+/* Колонка, а не блок с margin. Заголовок и подпись раньше держались на
+ * собственных margin, и при переносе h1 на две строки нижние выносные («р»,
+ * «у», «д») садились на подпись — это и есть «Обзор» и «Быстрый старт»,
+ * налезающие на свой подзаголовок. Расстояние теперь задаёт gap контейнера. */
 .product-shell .ui-page-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
   min-width: 0;
 }
 .product-shell .ui-page-heading > span {
   display: block;
-  margin-bottom: 3px;
+  margin-bottom: 0;
   font-size: var(--ap-micro);
   font-weight: 600;
   letter-spacing: .06em;
   text-transform: uppercase;
   color: var(--text-muted);
 }
+/* line-height 1.25, а не 1.1. При 1.1 строчный бокс уже реальной высоты
+ * кириллического набора: у «р», «у», «д», «щ» нижние выносные выходят за него
+ * и обрезаются нижней границей блока либо ложатся на следующую строку. */
 .product-shell .ui-page-heading h1 {
   margin: 0;
   font-size: var(--ap-display);
   font-weight: 700;
   letter-spacing: -.022em;
-  line-height: 1.1;
+  line-height: 1.25;
   color: var(--text);
 }
 .product-shell .ui-page-heading p {
-  margin: 4px 0 0;
+  margin: 0;
   font-size: var(--ap-caption);
+  line-height: 1.45;
   color: var(--text-muted);
 }
 .product-shell .ui-page-actions {
@@ -657,4 +802,356 @@
 .product-shell .header-scanner {
     padding: 0 13px;
   }
+}
+
+
+/* ────────────  Шапка раздела аналитики  ──────────── */
+/* premium-v12 красит .analytics-workspace-header коричневым градиентом
+ * вытесненной тёплой палитры и вешает overflow:hidden, который срезал нижние
+ * выносные заголовка на 2px (нашёл живой аудит DOM, а не глаз). Приводим к той
+ * же бумаге, что и остальные плитки продукта. Оригинал не трогаем. */
+.product-shell .analytics-workspace-header {
+  overflow: visible !important;
+  min-height: 0 !important;
+  padding: 20px 22px !important;
+  border: 1px solid var(--ap-hairline) !important;
+  border-radius: var(--ap-radius-card) !important;
+  background: var(--surface) !important;
+  color: var(--text) !important;
+  box-shadow: var(--ap-shadow-card) !important;
+}
+/* Декоративное кольцо — «декоративный шум» по Product principles. */
+.product-shell .analytics-workspace-header::after {
+  display: none !important;
+}
+.product-shell .analytics-workspace-header small {
+  color: var(--text-muted) !important;
+}
+.product-shell .analytics-workspace-header h2 {
+  margin: 3px 0 0 !important;
+  font-size: var(--ap-title) !important;
+  font-weight: 600 !important;
+  /* 1.25 — та же причина, что и в шапке страницы: при более тесном интерлиньяже
+   * кириллические выносные выходят за строчный бокс. */
+  line-height: 1.25 !important;
+  color: var(--text) !important;
+}
+.product-shell .analytics-workspace-header p {
+  color: var(--text-muted) !important;
+  font-size: var(--ap-caption) !important;
+  line-height: 1.45 !important;
+}
+
+/* Кнопка внутри шапки аналитики. Её правило в premium-v12 рассчитано на тёмный
+ * коричневый фон: белый текст, полупрозрачная белая рамка и заливка. Как только
+ * шапка стала белой, кнопка стала белым по белому — 1.02:1, надпись исчезла.
+ *
+ * Это ровно тот латентный дефект, о котором предупреждает история этого
+ * проекта: правило, задающее фон без явного цвета (или цвет под конкретный
+ * фон), ломается не в момент правки, а когда меняется фон под ним. Нашёл его
+ * живой аудит DOM сразу после правки шапки — не глаз и не статическая проверка. */
+.product-shell .analytics-primary-link {
+  border: 1px solid transparent !important;
+  border-radius: var(--ap-radius-control) !important;
+  background: var(--accent) !important;
+  color: #fff !important;
+}
+.product-shell .analytics-primary-link:hover {
+  background: var(--accent-hover) !important;
+  color: #fff !important;
+}
+.product-shell .analytics-primary-link:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* ────────────  Поле поиска  ──────────── */
+/* .searchbox — обёртка с собственной рамкой, фоном и радиусом, внутри неё
+ * иконка и <input>. Глобальное правило `input,select,textarea{border-color:…
+ * !important;border-radius:11px!important}` из premium-v12 выдаёт этому input
+ * ещё одну рамку, и контрол рисуется коробкой в коробке: видимый шов в 13px от
+ * правого края. Рамка принадлежит обёртке — input внутри её не имеет. */
+.product-shell .searchbox input {
+  border: none !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+.product-shell .searchbox:focus-within {
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
+}
+.product-shell .searchbox input:focus,
+.product-shell .searchbox input:focus-visible {
+  outline: none;
+  box-shadow: none !important;
+}
+
+/* ────────────  Типографический пол  ──────────── */
+/* MASTER.md, Typography: «helper: не меньше 12px». В таблицах проекта 252
+ * объявления мельче — вплоть до 8px, — и часть из них реально доходит до
+ * экрана: заголовки колонок 10px, бейджи сегментов 10px, надзаголовки 9px.
+ * Мелкий кегль — одна из причин, по которой интерфейс читается дёшево.
+ *
+ * max(12px, .83em) вместо фиксированных 12px намеренно. Слепое font-size:12px
+ * не только поднимает мелкое, но и роняет крупное: среди <small> на экране
+ * настроек есть один в 23px внутри заголовка, и он бы схлопнулся. Здесь 12px —
+ * это пол, а .83em сохраняет исходное соотношение с родителем везде, где оно
+ * и так выше пола (15px × .83 = 12.45 — ровно текущий размер подписей).
+ *
+ * !important нужен: `th{font-size:10px!important}` в легаси иначе побеждает
+ * любую специфичность. */
+.product-shell small,
+.product-shell th,
+.product-shell kbd,
+.product-shell .eyebrow,
+.product-shell .customer-segment,
+/* Ниже — то, что осталось после общего правила: замер на живых страницах
+ * показал ровно эти два селектора, а не догадку по гриппу CSS. */
+.product-shell .loyalty-next-actions > a > b,
+.product-shell .mail-sent,
+.product-shell .mail-failed,
+.product-shell .mail-draft,
+.product-shell .mail-scheduled,
+.product-shell .toolbar > span,
+.product-shell .status,
+.product-shell .customer-link,
+.product-shell .locked,
+.product-shell .available,
+.product-shell .connecting,
+.product-shell .connected {
+  font-size: max(12px, .83em) !important;
+}
+
+/* Каталог интеграций набран мельче остального продукта: описания карточек 10px,
+ * бейджи состояний 10px, счётчик прогресса 11px. Правило задано по области, а
+ * не списком классов: перечисление селекторов здесь уже трижды оказывалось
+ * неполным — каждый следующий замер находил ещё один. Пол 12px защищает и от
+ * возможного удвоения .83em на вложенных элементах: ниже 12px результат
+ * не опустится в любом случае. */
+.product-shell [class*="integration"] span,
+.product-shell [class*="integration"] b,
+.product-shell [class*="integration"] p,
+.product-shell .integration-state-guide span {
+  font-size: max(12px, .83em) !important;
+}
+
+/* Экран аналитики набран мельче продукта: надзаголовки карточек 10px, легенда
+ * графика и подписи осей 11px. Правило по области (корень страницы —
+ * main.analytics-page-v11), а не списком из семи селекторов: список тут уже
+ * трижды оказывался неполным. Пол 12px не даёт .83em удвоиться на вложенных
+ * элементах. */
+.product-shell .analytics-page-v11 span,
+.product-shell .analytics-page-v11 .chart-legend,
+.product-shell .analytics-page-v11 .chart-legend * {
+  font-size: max(12px, .83em) !important;
+}
+
+/* ────────────  «Главный вывод» на аналитике  ──────────── */
+/* Блок нёс пять конкурирующих правил фона из разных поколений; побеждал
+ * бежевый декоративный градиент вытесненной палитры — приём, который канон
+ * запрещает, и единственное цветное пятно среди белых соседей.
+ *
+ * Внутри жил латентный дефект: корень задавал color:#f8fafc, почти белый под
+ * тёмный фон прошлого поколения. Держалось это лишь потому, что каждый
+ * потомок переопределял цвет сам. Достаточно было добавить сюда текстовый узел
+ * без своего color — и он стал бы белым по бежевому.
+ *
+ * Вывод — единственное место экрана, которому эмфаза действительно нужна,
+ * поэтому поверхность акцентная, а не белая. Контраст на --accent-soft:
+ * --text 15.76:1, --text-muted 4.52:1, --accent 4.67:1. */
+.product-shell .analytics-answer {
+  border: 1px solid color-mix(in srgb, var(--accent) 20%, transparent) !important;
+  border-radius: var(--ap-radius-card) !important;
+  background: var(--accent-soft) !important;
+  background-image: none !important;
+  color: var(--text) !important;
+  box-shadow: none !important;
+}
+.product-shell .analytics-answer > svg {
+  color: var(--accent) !important;
+  background: none !important;
+}
+.product-shell .analytics-answer span {
+  color: var(--accent) !important;
+}
+.product-shell .analytics-answer h2 {
+  color: var(--text) !important;
+}
+.product-shell .analytics-answer p {
+  color: var(--text-muted) !important;
+}
+.product-shell .analytics-answer b {
+  color: var(--text) !important;
+}
+.product-shell .analytics-answer b small {
+  color: var(--text-muted) !important;
+}
+
+/* Подпись-единица под крупным числом: <small> прямо внутри <b>.
+ *
+ * Это оборотная сторона общего пола max(12px, .83em). Пол считает .83em от
+ * родителя, а родитель здесь — число в 28–29px, и подпись раздувалась до 23–24px.
+ * Замер это и показал: сначала на аналитике, потом на настройках. Правило
+ * задано по форме («small внутри b»), а не по двум найденным местам — иначе
+ * третье всплыло бы следующим замером. */
+.product-shell b > small {
+  display: block;
+  font-size: 13px !important;
+  font-weight: 400;
+  line-height: 1.35;
+}
+
+/* ────────────  Плашка результата на настройках  ──────────── */
+/* Правило в mvp-settings.css задаёт зелёный фон и зелёный текст безусловно, а
+ * компонент показывал в этой плашке и успехи, и ошибки: «Не удалось выполнить
+ * операцию» выводилось зелёным с галочкой. Тон теперь приходит из состояния
+ * (is-ok / is-error), и оба варианта объявлены здесь явно — унаследованный
+ * цвет проиграл бы правилу, которое ставит color прямо на элемент.
+ * AA: --success на --success-soft 5.14:1, --danger на --danger-soft 5.91:1. */
+.product-shell .mvp-settings-notice.is-ok {
+  border: 1px solid color-mix(in srgb, var(--success) 26%, transparent);
+  background: var(--success-soft);
+  color: var(--success);
+}
+.product-shell .mvp-settings-notice.is-error {
+  border: 1px solid color-mix(in srgb, var(--danger) 26%, transparent);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.product-shell .mvp-settings-notice svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+}
+
+/* ────────────  Расписание отчётов  ──────────── */
+/* Приостановленное расписание выглядело как работающее: item.active приходил из
+ * API и в разметке не использовался. Состояние названо словом («Отключено») —
+ * приглушённый вид только усиливает, но сам ничего не сообщает. */
+.product-shell .schedule-row.is-paused {
+  background: var(--surface-subtle);
+  color: var(--text-muted);
+}
+.product-shell .schedule-row.is-paused strong {
+  color: var(--text-muted);
+}
+.product-shell .report-status.paused {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+}
+/* Следующая отправка — отдельной строкой под расписанием. */
+.product-shell .schedule-next {
+  display: block;
+  margin-top: 2px;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* Панели отчётов: бейджи статуса 10px, причина ошибки 11px. Правило по области,
+ * а не по списку классов — тот здесь уже трижды оказывался неполным.
+ *
+ * Эти семь строк не показывались в прошлых замерах, потому что экран отчётов
+ * тогда рисовался пустым: заглушка отдавала не ту форму ответа. Ноль на пустом
+ * экране — не результат. */
+.product-shell .report-panel b,
+.product-shell .report-panel em,
+.product-shell .report-panel small,
+.product-shell .report-status {
+  font-size: max(12px, .83em) !important;
+}
+
+/* Экран тарифа: надзаголовки 9–10px и лента «Ваш тариф» 10px. Правило по
+ * области — .subscription-capabilities и .pricing-section. Эти строки не
+ * попадали в прошлые замеры: заглушка не отдавала /subscription, и экран
+ * рисовался пустым. */
+.product-shell .subscription-capabilities span,
+.product-shell .pricing-section span,
+.product-shell .pricing-section b,
+.product-shell .current-ribbon {
+  font-size: max(12px, .83em) !important;
+}
+
+/* ────────────  Плашка результата в Integration Hub  ──────────── */
+/* Второй экземпляр того же дефекта, что был на настройках: .notice задавала
+ * зелёный фон и зелёный текст безусловно, а восемь catch-блоков клали в неё
+ * текст ошибки. «Не удалось подключить Poster» выводилось зелёным с галочкой.
+ * Тон приходит из состояния, оба варианта объявлены явно. */
+.product-shell .notice.is-ok {
+  border: 1px solid color-mix(in srgb, var(--success) 26%, transparent);
+  background: var(--success-soft);
+  color: var(--success);
+}
+.product-shell .notice.is-error {
+  border: 1px solid color-mix(in srgb, var(--danger) 26%, transparent);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.product-shell .notice svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+}
+
+/* ────────────  ResultNotice — общая плашка результата  ──────────── */
+/* Заменила девять разнородных плашек в шести файлах, каждая из которых
+ * показывала и успех, и ошибку одним оформлением. Тон приходит параметром,
+ * поэтому «не передать тон» уже нельзя.
+ * AA: --success на --success-soft 5.14:1, --danger на --danger-soft 5.91:1. */
+.product-shell .ui-notice {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border-radius: var(--ap-radius-control);
+  font-size: var(--ap-body);
+  font-weight: 500;
+}
+.product-shell .ui-notice.is-ok {
+  border: 1px solid color-mix(in srgb, var(--success) 26%, transparent);
+  background: var(--success-soft);
+  color: var(--success);
+}
+.product-shell .ui-notice.is-error {
+  border: 1px solid color-mix(in srgb, var(--danger) 26%, transparent);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.product-shell .ui-notice svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+}
+
+/* ────────────  Декоративные градиенты  ──────────── */
+/* MASTER.md, Product principles: «Никакого glassmorphism и декоративного шума»;
+ * раздел Accent разрешает градиент ровно в трёх местах — активный пункт
+ * навигации, основной CTA, заливка графика. Ни рабочая область, ни баннер
+ * раздела в их число не входят.
+ *
+ * .product-main нёс тёплый золотистый радиальный градиент вытесненной палитры
+ * (rgba(198,155,92,.12)) — то есть слабую тёплую вуаль поверх КАЖДОГО экрана
+ * продукта. Ни один из моих прошлых проходов его не увидел: поиск тёплых
+ * остатков смотрел background-color, а это background-image, и проверка
+ * каскада ищет hex-литералы, а здесь rgba. */
+.product-shell .product-main {
+  background-image: none;
+  background-color: var(--app-bg);
+}
+.product-shell .nfc-overview {
+  border: 1px solid var(--ap-hairline);
+  border-radius: var(--ap-radius-card);
+  background-image: none;
+  background-color: var(--surface);
+  color: var(--text);
+  box-shadow: var(--ap-shadow-card);
+}
+.product-shell .nfc-overview h2,
+.product-shell .nfc-overview strong {
+  color: var(--text);
+}
+.product-shell .nfc-overview p {
+  color: var(--text-muted);
 }

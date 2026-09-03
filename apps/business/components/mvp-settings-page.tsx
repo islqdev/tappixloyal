@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 import {
+  AlertTriangle,
   Blocks,
   Building2,
   Check,
@@ -156,7 +157,11 @@ export function MVPSettingsPage() {
     [guest, setGuest] = useState<GuestSettings>(guestDefaults),
     [modules, setModules] = useState<Module[]>([]),
     [subscription, setSubscription] = useState<Subscription | null>(null),
-    [message, setMessage] = useState(""),
+    // Тон хранится рядом с текстом. Раньше состояние было одной строкой, а
+    // плашка — всегда зелёной с галочкой, поэтому «Не удалось выполнить
+    // операцию» выглядело как успешно выполненная операция. Ошибка,
+    // оформленная как успех, хуже и просто ошибки, и отсутствия сообщения.
+    [notice, setNotice] = useState<{ text: string; ok: boolean } | null>(null),
     [saving, setSaving] = useState(false);
   useEffect(() => {
     Promise.all([
@@ -171,7 +176,7 @@ export function MVPSettingsPage() {
         setSubscription(s);
         setGuest({ ...guestDefaults, ...g });
       })
-      .catch((e) => setMessage(e.message));
+      .catch((e) => setNotice({ text: e.message, ok: false }));
   }, []);
   async function save(e: FormEvent) {
     e.preventDefault();
@@ -183,9 +188,9 @@ export function MVPSettingsPage() {
           body: JSON.stringify(value),
         }),
       );
-      setMessage("Настройки компании сохранены");
+      setNotice({ text: "Настройки компании сохранены", ok: true });
     } catch (e) {
-      setMessage(e instanceof Error ? e.message : "Ошибка сохранения");
+      setNotice({ text: e instanceof Error ? e.message : "Ошибка сохранения", ok: false });
     } finally {
       setSaving(false);
     }
@@ -200,9 +205,9 @@ export function MVPSettingsPage() {
           body: JSON.stringify(guest),
         }),
       );
-      setMessage("Guest Portal опубликован");
+      setNotice({ text: "Guest Portal опубликован", ok: true });
     } catch (e) {
-      setMessage(e instanceof Error ? e.message : "Ошибка сохранения");
+      setNotice({ text: e instanceof Error ? e.message : "Ошибка сохранения", ok: false });
     } finally {
       setSaving(false);
     }
@@ -221,11 +226,12 @@ export function MVPSettingsPage() {
         ...current,
         [kind === "logo" ? "logoUrl" : "backgroundUrl"]: uploaded.url,
       }));
-      setMessage(kind === "logo" ? "Логотип загружен" : "Фон загружен");
+      setNotice({ text: kind === "logo" ? "Логотип загружен" : "Фон загружен", ok: true });
     } catch (e) {
-      setMessage(
-        e instanceof Error ? e.message : "Не удалось загрузить изображение",
-      );
+      setNotice({
+        text: e instanceof Error ? e.message : "Не удалось загрузить изображение",
+        ok: false,
+      });
     } finally {
       setSaving(false);
     }
@@ -238,10 +244,14 @@ export function MVPSettingsPage() {
       title="Настройки"
       subtitle="Компания, команда и дополнительные возможности"
     >
-      {message && (
-        <div className="mvp-settings-notice" role="status">
-          <Check />
-          {message}
+      {notice && (
+        <div
+          className={`mvp-settings-notice ${notice.ok ? "is-ok" : "is-error"}`}
+          role={notice.ok ? "status" : "alert"}
+          aria-live={notice.ok ? "polite" : "assertive"}
+        >
+          {notice.ok ? <Check /> : <AlertTriangle />}
+          {notice.text}
         </div>
       )}
       <div className="mvp-settings-layout">

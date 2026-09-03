@@ -169,7 +169,7 @@ export function SectionShell({
     <div className={`product-shell role-${identity.role}`} data-role={identity.role}>
       <a className="skip" href="#main-content">К содержанию</a>
       <aside className={`product-sidebar ${navOpen ? "is-open" : ""}`}>
-        <div className="product-brand"><Image className="product-mark" src="/tappix-mark.png" alt="" aria-hidden width={30} height={30} priority/><strong>Tappix</strong><button aria-label="Закрыть меню" onClick={() => setNavOpen(false)}><X/></button></div>
+        <div className="product-brand"><Image className="product-mark" src="/tappix-mark.png" alt="" aria-hidden width={90} height={90} sizes="30px" priority/><strong>Tappix</strong><button aria-label="Закрыть меню" onClick={() => setNavOpen(false)}><X/></button></div>
         <div className="workspace-control">
           <button
             aria-expanded={menuOpen}

@@ -2,6 +2,31 @@ import type { ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 import { AlertCircle, CheckCircle2, Info, LockKeyhole, PackageOpen, RefreshCw } from "lucide-react";
 
+// Плашка результата операции.
+//
+// До неё каждый экран держал одну строку-сообщение и рисовал её плашкой с
+// зашитым тоном — зелёным фоном, галочкой, role="status". Тексты ошибок клали
+// в ту же строку, и «Не удалось подключить Poster» выводилось зелёным как
+// успех. Найдено на девяти состояниях в шести файлах; в Integration Hub — сразу
+// восемь catch-блоков.
+//
+// Тон здесь обязателен параметром: `ok` нельзя не передать, поэтому вернуть
+// прежнее поведение молча уже нельзя. role и aria-live выводятся из него —
+// role="status" не прерывает чтение и для неудачи слишком тих.
+export function ResultNotice({ notice }: { notice: { text: string; ok: boolean } | null }) {
+  if (!notice) return null;
+  return (
+    <div
+      className={`ui-notice ${notice.ok ? "is-ok" : "is-error"}`}
+      role={notice.ok ? "status" : "alert"}
+      aria-live={notice.ok ? "polite" : "assertive"}
+    >
+      {notice.ok ? <CheckCircle2 /> : <AlertCircle />}
+      <span>{notice.text}</span>
+    </div>
+  );
+}
+
 export function PageHeader({ eyebrow, title, subtitle, leading, actions }: { eyebrow?: string; title: string; subtitle?: string; leading?: ReactNode; actions?: ReactNode }) {
   return <header className="ui-page-header">
     {leading}

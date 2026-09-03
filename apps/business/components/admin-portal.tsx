@@ -25,6 +25,7 @@ import { CompanyProvisioningWizard } from "./company-provisioning-wizard";
 import { csrfHeaders } from "@/lib/csrf";
 import { API_URL as base } from "@/lib/api";
 import { accountStatusLabel, companyStatusLabel, workspaceRoleLabel } from "@/lib/labels";
+import { ResultNotice } from "./ui-system";
 type Company = {
   id: string;
   name: string;
@@ -113,9 +114,12 @@ export function AdminPortal() {
     [query, setQuery] = useState(""),
     [open, setOpen] = useState(false),
     [selected, setSelected] = useState<Company | null>(null),
-    [msg, setMsg] = useState(""),
+    [notice, setNotice] = useState<{ text: string; ok: boolean } | null>(null),
     [checkingSession, setCheckingSession] = useState(true),
     [authorized, setAuthorized] = useState(false);
+  const ok = (text: string) => setNotice({ text, ok: true });
+  const fail = (cause: unknown, fallback: string) =>
+    setNotice({ text: cause instanceof Error ? cause.message : fallback, ok: false });
   async function request(path: string, init: RequestInit = {}) {
     let response = await fetch(`${base}${path}`, {
       ...init,
@@ -165,7 +169,7 @@ export function AdminPortal() {
       setAudit(events);
       setAuthorized(true);
     } catch (e) {
-      setMsg(e instanceof Error ? e.message : "Ошибка загрузки");
+      fail(e, "Ошибка загрузки");
     } finally {
       setCheckingSession(false);
     }
@@ -173,10 +177,10 @@ export function AdminPortal() {
   async function createSupportSession() {
     try {
       await request("/admin/support-sessions", { method:"POST", body:JSON.stringify({ companyId:supportCompany, reason:supportReason, minutes:30 }) });
-      setMsg("Защищённая support-сессия открыта на 30 минут. Все действия попадут в аудит.");
+      ok("Защищённая support-сессия открыта на 30 минут. Все действия попадут в аудит.");
       setSupportReason("");
       await load();
-    } catch (e) { setMsg(e instanceof Error ? e.message : "Не удалось открыть support-сессию"); }
+    } catch (e) { fail(e, "Не удалось открыть support-сессию"); }
   }
   async function changeStatus(status: string) {
     if (!selected) return;
@@ -185,11 +189,11 @@ export function AdminPortal() {
         method: "PATCH",
         body: JSON.stringify({ status }),
       });
-      setMsg(`${selected.name}: статус изменён на ${status}`);
+      ok(`${selected.name}: статус изменён на ${status}`);
       setSelected(null);
       await load();
     } catch (e) {
-      setMsg(e instanceof Error ? e.message : "Не удалось изменить статус");
+      fail(e, "Не удалось изменить статус");
     }
   }
   async function savePlan(plan: PlatformPlan) {
@@ -202,10 +206,10 @@ export function AdminPortal() {
           status: plan.status,
         }),
       });
-      setMsg(`Тариф ${plan.name} сохранён`);
+      ok(`Тариф ${plan.name} сохранён`);
       await load();
     } catch (e) {
-      setMsg(e instanceof Error ? e.message : "Не удалось сохранить тариф");
+      fail(e, "Не удалось сохранить тариф");
     }
   }
   async function changeCompanyPlan(code: string) {
@@ -224,11 +228,11 @@ export function AdminPortal() {
           modules: [],
         }),
       });
-      setMsg(`${selected.name}: подключён ${plan.name}`);
+      ok(`${selected.name}: подключён ${plan.name}`);
       setSelected(null);
       await load();
     } catch (e) {
-      setMsg(e instanceof Error ? e.message : "Не удалось сменить тариф");
+      fail(e, "Не удалось сменить тариф");
     }
   }
   useEffect(() => {
@@ -264,7 +268,7 @@ export function AdminPortal() {
     return <main className="session-check" aria-busy="true" aria-live="polite"><span className="session-check-mark">T</span><strong>Проверяем доступ к Platform Console…</strong></main>;
   }
   if (!authorized) {
-    return <main className="session-check session-check-error"><strong>Доступ не подтверждён</strong><p>{msg || "Войдите с учётной записью Platform Owner."}</p><div><a href="/login">Войти</a><button onClick={() => location.reload()}>Повторить</button></div></main>;
+    return <main className="session-check session-check-error"><strong>Доступ не подтверждён</strong><p>{notice?.text || "Войдите с учётной записью Platform Owner."}</p><div><a href="/login">Войти</a><button onClick={() => location.reload()}>Повторить</button></div></main>;
   }
   return (
     <div className="platform-shell">
@@ -319,11 +323,7 @@ export function AdminPortal() {
           </div>
         </header>
         <section>
-          {msg && (
-            <div className="platform-notice" role="status">
-              {msg}
-            </div>
-          )}
+          <ResultNotice notice={notice} />
           {view === "overview" && (
             <>
               <div className="platform-hero">
@@ -714,7 +714,7 @@ export function AdminPortal() {
           onClose={() => setOpen(false)}
           onCreated={async (data) => {
             setOpen(false);
-            setMsg(`Компания создана. Guest URL: ${data.guestUrl}`);
+            ok(`Компания создана. Guest URL: ${data.guestUrl}`);
             await load();
           }}
         />
