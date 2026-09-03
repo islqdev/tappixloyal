@@ -236,6 +236,12 @@
 }
 
 .apple-overview .apple-tile > header p {
+  /* display объявлен намеренно. design-system-v3 под max-width:760px прячет
+   * `.product-main header p` — правило для подписи шапки страницы, но селектор
+   * потомка достаёт и заголовки плиток. На мобильном из-за него пропадал
+   * счётчик «N из 5 шагов выполнено»; поймал browser-e2e, локальный прогон
+   * только по desktop этого не видел. */
+  display: block;
   margin: 4px 0 0;
   font-size: var(--ov-caption);
   color: var(--text-muted);

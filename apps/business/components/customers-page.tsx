@@ -295,7 +295,16 @@ export function CustomersPage() {
           </div>
         )}
       </section>
-      <div className={`data-card ${loading ? "is-loading" : ""}`} aria-busy={loading}>
+      {/* Таблица шире карточки и прокручивается внутри неё, поэтому область
+          должна быть достижима с клавиатуры и иметь имя — иначе до строк
+          не добраться без мыши. */}
+      <div
+        className={`data-card ${loading ? "is-loading" : ""}`}
+        aria-busy={loading}
+        role="region"
+        aria-label="Таблица клиентов"
+        tabIndex={0}
+      >
         <table>
           <thead>
             <tr>

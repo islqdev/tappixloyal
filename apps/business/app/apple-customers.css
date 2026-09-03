@@ -141,9 +141,14 @@
   border-radius: var(--ap-radius-card) !important;
   background: var(--surface) !important;
   box-shadow: var(--ap-shadow-card) !important;
-  /* Таблица держит min-width:680px. Прокрутка внутри карточки, а не у всей
-   * страницы: MASTER.md запрещает горизонтальный скролл документа, но не
-   * запрещает его широкой таблице внутри её собственного контейнера. */
+}
+
+/* Прокрутка только у карточки с таблицей клиентов: она держит min-width:680px.
+ * Раньше правило стояло на всех верхних .data-card и делало прокручиваемыми
+ * карточки на /bookings и /notifications, где таблица уже, — axe справедливо
+ * требовал для них доступа с клавиатуры. Сама карточка получает tabIndex в
+ * разметке: прокручиваемая область обязана быть достижима клавишами. */
+.product-shell .product-main > section > .data-card:has(+ .customer-mobile-list) {
   overflow-x: auto;
 }
 
