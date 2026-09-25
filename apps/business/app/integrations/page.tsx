@@ -1,2 +1,8 @@
+import { notFound } from "next/navigation";
 import { IntegrationsPage } from "@/components/extensions-pages";
-export default function Page(){return <IntegrationsPage/>}
+import { POS_INTEGRATIONS_ENABLED } from "@/lib/pos-integrations";
+
+export default function Page() {
+  if (!POS_INTEGRATIONS_ENABLED) notFound();
+  return <IntegrationsPage />;
+}

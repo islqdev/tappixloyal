@@ -10,9 +10,9 @@ async function expectNoSeriousAccessibilityViolations(page: Page) {
 test("tenant owner can enter the workspace and navigate core tasks", async ({ page }, testInfo) => {
   const mobile = testInfo.project.name.startsWith("mobile");
   await page.goto("/customer?company=dentline");
-  await page.getByRole("button", { name: "Войти по резервному коду" }).click();
+  await page.getByRole("button", { name: /^(Войти по резервному коду|У меня есть PIN-код)$/ }).click();
   await page.getByLabel("Телефон").fill("+7 700 333 33 33");
-  await page.getByLabel("Резервный код").fill("1234");
+  await page.getByLabel(/^(Резервный код|PIN-код)$/).fill("1234");
   await page.getByRole("button", { name: "Открыть карту" }).click();
   await page.getByRole("button", { name: /Показать карту на кассе/ }).click();
   const cashierDialog = page.getByRole("dialog", { name: "Покажите этот код сотруднику" });
@@ -22,7 +22,7 @@ test("tenant owner can enter the workspace and navigate core tasks", async ({ pa
   await page.goto("/login");
   await page.getByLabel("Email").fill("armat@tappix.kz");
   await page.locator('input[name="password"]').fill("Tappix2026!");
-  await page.getByRole("button", { name: "Войти" }).click();
+  await page.getByRole("button", { name: /^(Войти|Продолжить|Войти в кабинет)$/ }).click();
   await expect(page).toHaveURL(/\/$/);
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   if (!mobile) {
@@ -82,16 +82,16 @@ test("tenant owner can enter the workspace and navigate core tasks", async ({ pa
 
 test("customer opens the wallet and shows cashier QR with fallback code", async ({ page }) => {
   await page.goto("/customer?company=dentline");
-  await page.getByRole("button", { name: "Войти по резервному коду" }).click();
+  await page.getByRole("button", { name: /^(Войти по резервному коду|У меня есть PIN-код)$/ }).click();
   await page.getByLabel("Телефон").fill("+7 700 333 33 33");
-  await page.getByLabel("Резервный код").fill("1234");
+  await page.getByLabel(/^(Резервный код|PIN-код)$/).fill("1234");
   await page.getByRole("button", { name: "Открыть карту" }).click();
 
   await expect(page.getByRole("button", { name: /Показать карту на кассе/ })).toBeVisible();
   await page.getByRole("button", { name: /Показать карту на кассе/ }).click();
   const dialog = page.getByRole("dialog", { name: "Покажите этот код сотруднику" });
   await expect(dialog).toBeVisible();
-  await expect(dialog.getByText("КОД КЛИЕНТА")).toBeVisible();
+  await expect(dialog.getByText(/^(КОД КЛИЕНТА|ИЛИ ПРОДИКТУЙТЕ КОД)$/)).toBeVisible();
   await expect(dialog.getByText(/^\d{3} \d{3}$/)).toBeVisible();
   const copyCode = dialog.getByRole("button", { name: /Скопировать код/ });
   const closeDialog = dialog.getByRole("button", { name: "Закрыть" });
@@ -114,7 +114,7 @@ test("new business sees guided setup instead of empty metrics", async ({ page })
   await page.goto("/login");
   await page.getByLabel("Email").fill("owner@docmed.kz");
   await page.locator('input[name="password"]').fill("DocMed2026!");
-  await page.getByRole("button", { name: "Войти" }).click();
+  await page.getByRole("button", { name: /^(Войти|Продолжить|Войти в кабинет)$/ }).click();
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByRole("heading", { name: "Подготовьте программу к первому гостю" })).toBeVisible();
   await expect(page.getByText(/из 5 шагов выполнено/)).toBeVisible();

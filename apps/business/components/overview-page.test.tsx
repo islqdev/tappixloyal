@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
 const api = vi.fn();
@@ -140,12 +140,37 @@ describe("OverviewPage", () => {
     ).toBeInTheDocument();
   });
 
+  test("KPI посещений и сумма дневного ряда описывают один период", async () => {
+    const visits = trend.reduce((sum, point) => sum + point.visits, 0);
+    respond({ ...dashboard, metrics: { ...dashboard.metrics, visits } });
+    render(<OverviewPage />);
+
+    expect(await screen.findByText(String(visits))).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: new RegExp(`Посещения по дням.*всего ${visits}`) })).toBeInTheDocument();
+  });
+
   test("пустой период предлагает следующее действие вместо пустого графика", async () => {
     respond({ ...dashboard, metrics: { ...dashboard.metrics, visits: 0 }, trend: trend.map((p) => ({ ...p, value: 0, visits: 0 })) });
     render(<OverviewPage />);
 
     expect(await screen.findByText("За этот период посещений нет")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Открыть Staff Mode/ })).toHaveAttribute("href", "/scanner");
+  });
+
+  test("показывает охват метрик и правильную форму слова при выборе филиала", async () => {
+    respond({
+      ...dashboard,
+      metrics: { visits: 0, customers: 2, returning: 0, rewards: 4 },
+      loyalty: { ...dashboard.loyalty, closeToReward: 0 },
+    });
+    render(<OverviewPage />);
+
+    expect(await screen.findByText("1 действие")).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("combobox", { name: "Филиал" }), { target: { value: "b1" } });
+
+    expect(await screen.findByText("Новые клиенты · вся компания")).toBeInTheDocument();
+    expect(screen.getByText("Награды · вся компания")).toBeInTheDocument();
+    expect(screen.getByText("Показатели всей компании")).toBeInTheDocument();
   });
 
   test("до запуска показывает шаги, а не метрики нулями", async () => {

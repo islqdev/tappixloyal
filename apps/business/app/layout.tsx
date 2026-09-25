@@ -60,6 +60,7 @@ import "./apple-core.css";
 import "./apple-loyalty.css";
 import "./apple-overview.css";
 import "./apple-customers.css";
+import "./dark-theme.css";
 
 export const metadata: Metadata = { title: "Tappix — бизнес-панель", description: "Управление клиентами и программой лояльности" };
 

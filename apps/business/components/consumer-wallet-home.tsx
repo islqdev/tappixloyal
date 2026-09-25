@@ -4,12 +4,14 @@ import { Check, Copy, Gift, History, QrCode, Trophy, X } from "lucide-react";
 import Image from "next/image";
 import { QRCodeSVG } from "qrcode.react";
 import { useDialogFocusTrap } from "./use-dialog-focus-trap";
+import { assetUrl } from "@/lib/api";
+import { TelegramConnect } from "./telegram-connect";
 type Profile = {
   firstName: string;
   company: string;
   logoUrl: string;
   points: number;
-  portal: { primaryColor?: string };
+  portal: { primaryColor?: string; secondaryColor?: string; backgroundUrl?: string; logoUrl?: string; themeMode?: string; cardStyle?: string };
 };
 type Wallet = {
   customerCode: string;
@@ -21,6 +23,7 @@ type Wallet = {
     rewardTitle: string;
     balanceValue: number;
     balancePoints: number;
+    discountPercent?: number;
   };
   bonusExpiry: { date?: string; amount: number };
   nextReward: { title: string; remaining: number };
@@ -57,6 +60,8 @@ export function ConsumerWalletHome({
     visits = wallet.loyalty.progress,
     target = wallet.loyalty.target,
     remaining = wallet.loyalty.remaining;
+  const cardPhoto = profile.portal.backgroundUrl ? assetUrl(profile.portal.backgroundUrl) : "";
+  const logo = profile.portal.logoUrl || profile.logoUrl;
   const closeQr = () => setQrOpen(false);
   const qrDialog = useDialogFocusTrap<HTMLDivElement>(qrOpen, closeQr);
   return (
@@ -65,13 +70,15 @@ export function ConsumerWalletHome({
       style={
         {
           "--consumer-brand": profile.portal.primaryColor || "#0082d2",
+          "--consumer-secondary": profile.portal.secondaryColor || "#1f3b64",
+          "--consumer-card-photo": cardPhoto ? `url("${cardPhoto}")` : "none",
         } as React.CSSProperties
       }
     >
       <header className="consumer-wallet-header">
         <span className="consumer-business-mark">
-          {profile.logoUrl ? (
-            <Image src={profile.logoUrl} alt="" width={36} height={36} unoptimized />
+          {logo ? (
+            <Image src={assetUrl(logo)} alt="" width={36} height={36} unoptimized />
           ) : (
             profile.company.slice(0, 1)
           )}
@@ -87,7 +94,7 @@ export function ConsumerWalletHome({
       <div className="consumer-wallet-content">
         {tab === "home" && (
           <>
-            <section className="consumer-loyalty-hero">
+            <section className={`consumer-loyalty-hero card-style-${profile.portal.cardStyle === "solid" || profile.portal.cardStyle === "glass" ? profile.portal.cardStyle : "gradient"} ${profile.portal.themeMode === "light" ? "card-theme-light" : ""} ${cardPhoto ? "has-photo" : ""}`}>
               <small>{profile.firstName}</small>
               {mode === "stamps" ? (
                 <>
@@ -112,6 +119,13 @@ export function ConsumerWalletHome({
                   <span className="consumer-reward-line">
                     <Gift /> {wallet.loyalty.rewardTitle}
                   </span>
+                </>
+              ) : mode === "discount" ? (
+                <>
+                  <p>Ваша скидка</p>
+                  <h1>{wallet.loyalty.discountPercent ?? 0}%</h1>
+                  <span>Скидка растёт с посещениями</span>
+                  <strong>{(wallet.loyalty.discountPercent ?? 0) >= target ? "Достигнут максимум" : `До максимума ещё ${remaining}%`}</strong>
                 </>
               ) : (
                 <>
@@ -141,7 +155,8 @@ export function ConsumerWalletHome({
                 Показать карту на кассе
               </button>
             </section>
-            <section className="consumer-next-reward">
+            <TelegramConnect />
+            {mode !== "discount" && <section className="consumer-next-reward">
               <Gift />
               <div>
                 <small>СЛЕДУЮЩАЯ НАГРАДА</small>
@@ -158,7 +173,7 @@ export function ConsumerWalletHome({
                       : `Осталось ${remaining} посещений`}
                 </p>
               </div>
-            </section>
+            </section>}
             <section className="consumer-recent">
               <header>
                 <h2>Последняя активность</h2>

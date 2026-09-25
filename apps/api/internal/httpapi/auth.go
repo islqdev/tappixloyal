@@ -54,7 +54,7 @@ func (a *api) login(w http.ResponseWriter, r *http.Request) {
 	var mfaSecret *string
 	var nullableCompany *string
 	err := a.db.QueryRow(r.Context(), `SELECT u.id,u.company_id,u.first_name,u.last_name,u.role,u.password_hash,u.mfa_enabled,u.mfa_secret FROM users u LEFT JOIN companies c ON c.id=u.company_id WHERE lower(u.email)=lower($1) AND u.status='active' AND u.deleted_at IS NULL AND (u.role='super_admin' OR c.status='active')`, strings.TrimSpace(in.Email)).Scan(&userID, &nullableCompany, &firstName, &lastName, &role, &hash, &mfaEnabled, &mfaSecret)
-	if errors.Is(err, pgx.ErrNoRows) || bcrypt.CompareHashAndPassword([]byte(hash), []byte(in.Password)) != nil {
+	if errors.Is(err, pgx.ErrNoRows) {
 		fail(w, 401, "INVALID_CREDENTIALS", "Неверный email или пароль")
 		return
 	}
@@ -62,12 +62,19 @@ func (a *api) login(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "DATABASE_ERROR", "Не удалось выполнить вход")
 		return
 	}
+	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(in.Password)) != nil {
+		fail(w, 401, "INVALID_CREDENTIALS", "Неверный email или пароль")
+		return
+	}
 	companyID := ""
 	if nullableCompany != nil {
 		companyID = *nullableCompany
 	}
 	if mfaEnabled {
-		if in.MFAChallenge == "" || !a.consumeMFAChallenge(r, in.MFAChallenge, userID) || mfaSecret == nil || !validTOTP(*mfaSecret, in.MFACode, time.Now()) {
+		// Validate the code before consuming the one-time challenge. Previously a
+		// mistyped digit destroyed the challenge, so the next correct code could
+		// never succeed and the UI appeared to loop back to login.
+		if in.MFAChallenge == "" || mfaSecret == nil || !a.validMFACode(*mfaSecret, in.MFACode, time.Now()) || !a.consumeMFAChallenge(r, in.MFAChallenge, userID) {
 			challenge := a.createMFAChallenge(r, userID)
 			write(w, 200, envelope{Success: true, Data: map[string]any{"mfaRequired": true, "mfaChallenge": challenge}})
 			return

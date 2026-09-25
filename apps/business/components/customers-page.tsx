@@ -1,5 +1,5 @@
 "use client";
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { AlertTriangle, FileDown, Plus, RefreshCw, Search, Users, X } from "lucide-react";
 import { api, download } from "@/lib/api";
 import { customerLevelLabel } from "@/lib/labels";
@@ -7,6 +7,7 @@ import { SectionShell } from "./section-shell";
 import Link from "next/link";
 import { Customer, Branch, Notice } from "./management-shared";
 import { CustomerMobileCard } from "./owner-ux-primitives";
+import { useDialogFocusTrap } from "./use-dialog-focus-trap";
 
 export function CustomersPage() {
   const [items, setItems] = useState<Customer[]>([]);
@@ -33,6 +34,8 @@ export function CustomersPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [filtersReady, setFiltersReady] = useState(false);
+  const latestRequest = useRef(0);
+  const customerDialog = useDialogFocusTrap<HTMLFormElement>(open, () => { if (!saving) setOpen(false); });
   const query = new URLSearchParams({
     search: searchQ,
     level,
@@ -44,17 +47,21 @@ export function CustomersPage() {
     order,
   }).toString();
   const load = async () => {
+    const request = ++latestRequest.current;
     setLoading(true);
     setError("");
     try {
       const x = await api<{ items: Customer[]; pages: number; total: number }>(`/customers?limit=20&page=${page}&${query}`);
-        setItems(x.items);
-        setPages(Math.max(1, x.pages));
-        setTotal(x.total);
+      if (request !== latestRequest.current) return;
+      setItems(x.items);
+      setPages(Math.max(1, x.pages));
+      setTotal(x.total);
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : "Не удалось загрузить клиентов");
+      if (request === latestRequest.current) {
+        setError(requestError instanceof Error ? requestError.message : "Не удалось загрузить клиентов");
+      }
     } finally {
-      setLoading(false);
+      if (request === latestRequest.current) setLoading(false);
     }
   };
   useEffect(() => {
@@ -375,11 +382,11 @@ export function CustomersPage() {
       </nav>}
       {open && (
         <div className="sheet-bg" onMouseDown={event => { if(event.target===event.currentTarget&&!saving)setOpen(false) }}>
-          <form className="sheet" onSubmit={create}>
-            <h2>Новый клиент</h2>
+          <form ref={customerDialog} className="sheet" role="dialog" aria-modal="true" aria-labelledby="new-customer-title" onSubmit={create}>
+            <h2 id="new-customer-title">Новый клиент</h2>
             <label>
               Имя
-              <input name="firstName" autoComplete="given-name" required autoFocus />
+              <input name="firstName" autoComplete="given-name" required />
             </label>
             <label>
               Фамилия

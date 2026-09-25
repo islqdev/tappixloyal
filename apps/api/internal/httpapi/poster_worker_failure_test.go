@@ -13,6 +13,7 @@ import (
 )
 
 func TestPosterWorkerProviderFailureUpdatesRetryState(t *testing.T) {
+	t.Setenv("TAPPIX_POS_INTEGRATIONS_ENABLED", "true")
 	f := newAdversarialBookingFixture(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "provider unavailable", http.StatusServiceUnavailable)
@@ -118,6 +119,7 @@ func TestPosterWorkerPayloadDirectIngestComparison(t *testing.T) {
 }
 
 func TestPosterWorkerReportsPartialProgressAndKeepsValidRecords(t *testing.T) {
+	t.Setenv("TAPPIX_POS_INTEGRATIONS_ENABLED", "true")
 	f := newAdversarialBookingFixture(t)
 	_, _ = f.db.Exec(t.Context(), `DELETE FROM outbox_events WHERE idempotency_key IN ('outbox:poster:poster-first','outbox:poster:poster-second')`)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

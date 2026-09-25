@@ -12,7 +12,9 @@ services:
     build:
       context: .
       dockerfile: apps/business/Dockerfile
-      args: {NEXT_PUBLIC_API_URL: /api/v1}
+      args:
+        NEXT_PUBLIC_API_URL: /api/v1
+        NEXT_PUBLIC_POS_INTEGRATIONS_ENABLED: ${NEXT_PUBLIC_POS_INTEGRATIONS_ENABLED:-false}
     environment: {NODE_ENV: production, PORT: 3000}
     expose: ["3000"]
     healthcheck:
@@ -26,6 +28,7 @@ services:
     build: ./apps/api
     environment:
       APP_ENV: ${APP_ENV:-development}
+      TAPPIX_POS_INTEGRATIONS_ENABLED: ${TAPPIX_POS_INTEGRATIONS_ENABLED:-false}
       DATABASE_URL: postgres://${POSTGRES_USER:-tappix}:${POSTGRES_PASSWORD:-tappix_local}@postgres:5432/${POSTGRES_DB:-tappix}?sslmode=disable
       REDIS_ADDR: ${REDIS_ADDR:-redis:6379}
       REDIS_PASSWORD: ${REDIS_PASSWORD:-}
@@ -36,6 +39,10 @@ services:
       SMTP_USERNAME: ${SMTP_USERNAME:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_TLS: ${SMTP_TLS:-false}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:-}
+      TELEGRAM_WEBHOOK_SECRET: ${TELEGRAM_WEBHOOK_SECRET:-}
+      TELEGRAM_DELIVERY_MODE: ${TELEGRAM_DELIVERY_MODE:-webhook}
       APP_URL: ${APP_URL:-http://localhost:8088}
       WHATSAPP_ACCESS_TOKEN: ${WHATSAPP_ACCESS_TOKEN:-}
       WHATSAPP_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID:-}

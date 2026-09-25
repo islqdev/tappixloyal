@@ -9,6 +9,6 @@ export async function loginAsOwner(page: Page) {
   await page.goto("/login");
   await page.getByLabel("Email").fill(OWNER_EMAIL);
   await page.locator('input[name="password"]').fill(OWNER_PASSWORD);
-  await page.getByRole("button", { name: "Войти" }).click();
+  await page.getByRole("button", { name: /^(Войти|Продолжить|Войти в кабинет)$/ }).click();
   await expect(page).toHaveURL(/\/$/);
 }

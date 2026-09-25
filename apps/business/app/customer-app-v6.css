@@ -5,7 +5,7 @@ body:has(.customer-app){background:#eef1f5}.customer-app{--customer-brand:var(--
 .customer-header .customer-brand{display:flex;align-items:center;gap:10px}
 .customer-header .customer-logo{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;overflow:hidden;background:var(--customer-brand);color:#fff;font-size:17px;font-weight:800}
 .customer-header .customer-logo img{width:100%;height:100%;object-fit:cover}
-.customer-header .customer-brand-copy{display:grid;gap:2px}
+.customer-header .customer-brand>.customer-brand-copy{display:grid;gap:2px;width:auto;height:auto;min-width:0;border-radius:0;background:transparent;color:inherit;place-items:start;font-weight:inherit}
 .customer-header .customer-brand-copy strong{font-size:15px;line-height:1.1;letter-spacing:-.01em}
 .customer-header .customer-brand-copy small{color:#7b8492;font-size:11px;line-height:1.1}
 @media(min-width:700px){.cashier-card{left:50%;width:540px;transform:translateX(-50%);box-shadow:0 0 80px #0f172a30}}

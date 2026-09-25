@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -24,6 +25,18 @@ import (
 )
 
 const integrationWebhookMaxBody = 2 << 20
+
+func posIntegrationsEnabled() bool {
+	return os.Getenv("TAPPIX_POS_INTEGRATIONS_ENABLED") == "true"
+}
+
+func pausedPOSProvider(provider string) bool {
+	switch provider {
+	case "poster", "syrve", "rkeeper", "1c", "moysklad", "kaspi":
+		return !posIntegrationsEnabled()
+	}
+	return false
+}
 
 type integrationConnectionInput struct {
 	Provider          string         `json:"provider"`
@@ -117,10 +130,6 @@ func (a *api) listIntegrationConnections(w http.ResponseWriter, r *http.Request)
 }
 
 func (a *api) createIntegrationConnection(w http.ResponseWriter, r *http.Request) {
-	if ok, limit := a.checkLimit(r.Context(), companyID(r), "integrations"); !ok {
-		fail(w, 409, "PLAN_UPGRADE_REQUIRED", limitMessage("интеграций", limit))
-		return
-	}
 	var in integrationConnectionInput
 	if !decode(w, r, &in) {
 		return
@@ -129,6 +138,14 @@ func (a *api) createIntegrationConnection(w http.ResponseWriter, r *http.Request
 	in.Name = strings.TrimSpace(in.Name)
 	if in.Provider == "" || in.Name == "" {
 		fail(w, 422, "VALIDATION_ERROR", "Укажите провайдера и название подключения")
+		return
+	}
+	if pausedPOSProvider(in.Provider) {
+		fail(w, 503, "POS_INTEGRATIONS_DISABLED", "Подключение POS временно недоступно")
+		return
+	}
+	if ok, limit := a.checkLimit(r.Context(), companyID(r), "integrations"); !ok {
+		fail(w, 409, "PLAN_UPGRADE_REQUIRED", limitMessage("интеграций", limit))
 		return
 	}
 	if in.AuthType == "" {
@@ -180,6 +197,10 @@ func (a *api) createInboundWebhook(w http.ResponseWriter, r *http.Request) {
 	var provider string
 	if err := a.db.QueryRow(r.Context(), `SELECT provider FROM integration_connections WHERE company_id=$1 AND id=$2 AND deleted_at IS NULL`, companyID(r), connectionID).Scan(&provider); err != nil {
 		fail(w, 404, "INTEGRATION_NOT_FOUND", "Подключение не найдено")
+		return
+	}
+	if provider == "poster" && !posIntegrationsEnabled() {
+		fail(w, 503, "POS_INTEGRATIONS_DISABLED", "Интеграция POS временно недоступна")
 		return
 	}
 	inboundKey, err := randomHex(20)

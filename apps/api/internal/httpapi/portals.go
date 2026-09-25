@@ -90,10 +90,8 @@ func (a *api) customerRegister(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	} else if err == nil {
-		// Re-opening an existing card must never replace its authentication secret.
-		// Registration may refresh profile fields, but PIN changes belong to an
-		// authenticated account-management flow.
-		_, err = tx.Exec(r.Context(), `UPDATE customers SET first_name=$3,last_name=$4,birthday=coalesce($5,birthday),gender=coalesce(nullif($6,''),gender),email=coalesce(nullif($7,''),email),city=coalesce(nullif($8,''),city),updated_at=now() WHERE company_id=$1 AND id=$2`, company, id, strings.TrimSpace(in.FirstName), strings.TrimSpace(in.LastName), birthday, strings.TrimSpace(in.Gender), strings.TrimSpace(in.Email), strings.TrimSpace(in.City))
+		fail(w, 409, "CARD_EXISTS", "Карта с этим номером уже есть. Войдите через подключённый Telegram. Если он ещё не подключён, откройте карту на прежнем устройстве или обратитесь в заведение")
+		return
 	}
 	if err == nil && created && strings.TrimSpace(in.ReferralCode) != "" {
 		code := strings.ToUpper(strings.TrimSpace(in.ReferralCode))
@@ -202,7 +200,7 @@ func (a *api) publicGuestPortal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	portal, _ := branding["guestPortal"].(map[string]any)
-	write(w, 200, envelope{Success: true, Data: map[string]any{"companyId": companyID, "company": company, "slug": slug, "logoUrl": logo, "phone": phone, "address": address, "portal": portal, "welcomeBonus": a.pointsForEvent(r.Context(), companyID, "customer_registered", 0)}})
+	write(w, 200, envelope{Success: true, Data: map[string]any{"companyId": companyID, "company": company, "slug": slug, "logoUrl": logo, "phone": phone, "address": address, "portal": portal, "welcomeBonus": a.pointsForEvent(r.Context(), companyID, "customer_registered", 0), "telegramAvailable": telegramConfigured()}})
 }
 
 func (a *api) getGuestPortalSettings(w http.ResponseWriter, r *http.Request) {

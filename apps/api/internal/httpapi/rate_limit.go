@@ -13,7 +13,7 @@ func (a *api) rateLimit(next http.Handler) http.Handler {
 		limit := 120
 		window := time.Minute
 		limitName, windowName := "PUBLIC_RATE_LIMIT", "PUBLIC_RATE_WINDOW"
-		if r.URL.Path == "/api/v1/auth/login" || r.URL.Path == "/api/v1/customer/login" || r.URL.Path == "/api/v1/customer/otp/request" || r.URL.Path == "/api/v1/customer/otp/verify" {
+		if r.URL.Path == "/api/v1/auth/login" || r.URL.Path == "/api/v1/customer/login" || r.URL.Path == "/api/v1/customer/otp/request" || r.URL.Path == "/api/v1/customer/otp/verify" || strings.HasPrefix(r.URL.Path, "/api/v1/customer/email/") || r.URL.Path == "/api/v1/customer/telegram/exchange" {
 			limitName, windowName = "LOGIN_RATE_LIMIT", "LOGIN_RATE_WINDOW"
 			limit, window = configuredRate("LOGIN_RATE_LIMIT", "LOGIN_RATE_WINDOW", 10, time.Minute)
 		} else if strings.HasPrefix(r.URL.Path, "/api/v1/auth/") || strings.HasPrefix(r.URL.Path, "/api/v1/customer/") {

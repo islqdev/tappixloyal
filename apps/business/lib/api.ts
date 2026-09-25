@@ -19,6 +19,8 @@ export function assetUrlFrom(base: string, path: string) {
 export const assetUrl = (path: string) => assetUrlFrom(API_URL, path);
 
 export const OFFLINE_MESSAGE="Нет связи с сервером. Проверьте подключение и повторите.";
+export const API_CONTRACT_VERSION = 1;
+export type ApiCompatibility = "compatible" | "outdated" | "unavailable";
 
 const ERROR_MESSAGES: Record<string, string> = {
   SLOT_UNAVAILABLE: "Это время уже занято. Выберите другое.",
@@ -31,6 +33,18 @@ const ERROR_MESSAGES: Record<string, string> = {
 // API. That string used to surface straight into the panel, so translate it once
 // here instead of in every caller.
 async function send(url:string, init:RequestInit){try{return await fetch(url,init)}catch{throw new Error(OFFLINE_MESSAGE)}}
+
+export async function checkApiCompatibility(): Promise<ApiCompatibility> {
+  try {
+    const response = await send(`${API_URL}/system/compatibility`, { credentials: "include" });
+    if (response.status === 404) return "outdated";
+    if (!response.ok) return "unavailable";
+    const result = await response.json().catch(() => null);
+    return result?.success && result.data?.contractVersion === API_CONTRACT_VERSION ? "compatible" : "outdated";
+  } catch {
+    return "unavailable";
+  }
+}
 
 export async function api<T>(path:string, init:RequestInit={}) {
 	const makeHeaders=()=>({...(init.body instanceof FormData?{}:{"Content-Type":"application/json"}),...csrfHeaders(),...init.headers});

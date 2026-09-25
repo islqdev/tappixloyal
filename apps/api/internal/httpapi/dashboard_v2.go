@@ -7,15 +7,19 @@ import (
 )
 
 func dashboardRange(value string, now time.Time) (time.Time, time.Time, string) {
-	end := now
-	start := now.AddDate(0, 0, -29)
+	// Метрики и дневной ряд используют один календарный полуинтервал
+	// [start, end). Раньше KPI заканчивался точным now, а trend расширял обе
+	// границы до целых дней; поэтому сумма столбцов могла не совпадать с KPI.
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	end := today.AddDate(0, 0, 1)
+	start := today.AddDate(0, 0, -29)
 	label := "30 дней"
 	switch value {
 	case "today":
-		start = time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+		start = today
 		label = "Сегодня"
 	case "7d":
-		start = now.AddDate(0, 0, -6)
+		start = today.AddDate(0, 0, -6)
 		label = "7 дней"
 	case "month":
 		start = time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
@@ -30,6 +34,10 @@ func (a *api) dashboardV2(w http.ResponseWriter, r *http.Request) {
 	duration := end.Sub(start)
 	previousStart, previousEnd := start.Add(-duration), start
 	branch := strings.TrimSpace(r.URL.Query().Get("branch"))
+	if branch != "" && !queryUUID.MatchString(branch) {
+		fail(w, 422, "INVALID_BRANCH", "Некорректный идентификатор филиала")
+		return
+	}
 	tenant := companyID(r)
 
 	type metrics struct{ visits, customers, returning, rewards int }
@@ -73,28 +81,24 @@ func (a *api) dashboardV2(w http.ResponseWriter, r *http.Request) {
 	// определения совпадают с блоком read() выше: «возвращаются» — это гости с
 	// визитом до начала периода, награды считаются в тех же статусах.
 	//
-	// Границы ряда намеренно посуточные (created_at >= $2::date), а KPI выше —
-	// по временной метке. Так было и до этой правки: generate_series джойнился
-	// по дате, поэтому первый день ряда всегда покрыт целиком. Сумма ряда может
-	// слегка расходиться с числом в KPI — спарклайн показывает форму, а не итог.
 	trend := []map[string]any{}
 	rows, err := a.db.Query(r.Context(), `WITH days AS (
-		SELECT d::date AS day FROM generate_series($2::date,$3::date,interval '1 day') d
+		SELECT d::date AS day FROM generate_series($2::date,($3 - interval '1 microsecond')::date,interval '1 day') d
 	), visit_days AS (
 		SELECT v.created_at::date AS day, count(*) AS visits,
 			count(DISTINCT v.customer_id) FILTER (WHERE EXISTS(
 				SELECT 1 FROM visits old WHERE old.company_id=v.company_id AND old.customer_id=v.customer_id AND old.created_at < $2 AND old.reversed_at IS NULL
 			)) AS returning
 		FROM visits v
-		WHERE v.company_id=$1 AND v.created_at >= $2::date AND v.created_at < ($3::date + 1) AND v.reversed_at IS NULL AND ($4='' OR v.branch_id=nullif($4,'')::uuid)
+		WHERE v.company_id=$1 AND v.created_at >= $2 AND v.created_at < $3 AND v.reversed_at IS NULL AND ($4='' OR v.branch_id=nullif($4,'')::uuid)
 		GROUP BY 1
 	), customer_days AS (
 		SELECT created_at::date AS day, count(*) AS customers FROM customers
-		WHERE company_id=$1 AND deleted_at IS NULL AND created_at >= $2::date AND created_at < ($3::date + 1)
+		WHERE company_id=$1 AND deleted_at IS NULL AND created_at >= $2 AND created_at < $3
 		GROUP BY 1
 	), reward_days AS (
 		SELECT issued_at::date AS day, count(*) AS rewards FROM customer_rewards
-		WHERE company_id=$1 AND issued_at >= $2::date AND issued_at < ($3::date + 1) AND status IN('available','reserved','redeemed')
+		WHERE company_id=$1 AND issued_at >= $2 AND issued_at < $3 AND status IN('available','reserved','redeemed')
 		GROUP BY 1
 	)
 	SELECT days.day, coalesce(visit_days.visits,0), coalesce(customer_days.customers,0), coalesce(visit_days.returning,0), coalesce(reward_days.rewards,0)

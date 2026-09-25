@@ -3,7 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
 const api = vi.fn();
-vi.mock("@/lib/api", () => ({ api: (path: string) => api(path), logout: vi.fn() }));
+const compatibility = vi.fn();
+vi.mock("@/lib/api", () => ({ api: (path: string) => api(path), checkApiCompatibility: () => compatibility(), logout: vi.fn() }));
 
 import { SectionShell } from "./section-shell";
 
@@ -30,6 +31,9 @@ function renderShell() {
 describe("SectionShell", () => {
   beforeEach(() => {
     api.mockReset();
+    compatibility.mockReset();
+    compatibility.mockResolvedValue("compatible");
+    localStorage.removeItem("tappix:theme");
   });
 
   test("shows the person who is signed in", async () => {
@@ -52,12 +56,70 @@ describe("SectionShell", () => {
     expect(screen.queryByText("Сотрудник")).not.toBeInTheDocument();
   });
 
-  test("reports the connection instead of claiming the system is fine", async () => {
+  test("reports only the API state that was actually checked", async () => {
     respondWith({ role: "company_owner", firstName: "Мадина", lastName: "Ким" });
     renderShell();
 
     expect(screen.getByText("Проверяем доступ…")).toBeInTheDocument();
-    expect(await screen.findByText("Система работает")).toBeInTheDocument();
+    expect(await screen.findByText("API доступен и совместим")).toBeInTheDocument();
+    expect(screen.queryByText("Система работает")).not.toBeInTheDocument();
+  });
+
+  test("warns when the panel and API contracts differ", async () => {
+    compatibility.mockResolvedValue("outdated");
+    respondWith({ role: "company_owner", firstName: "Мадина", lastName: "Ким" });
+    renderShell();
+
+    expect(await screen.findByText("Нужна новая версия API")).toBeInTheDocument();
+    expect(screen.queryByText("API доступен и совместим")).not.toBeInTheDocument();
+  });
+
+  test("does not claim success when the compatibility check is unavailable", async () => {
+    compatibility.mockResolvedValue("unavailable");
+    respondWith({ role: "company_owner", firstName: "Мадина", lastName: "Ким" });
+    renderShell();
+
+    expect(await screen.findByText("API недоступен")).toBeInTheDocument();
+    expect(screen.queryByText("API доступен и совместим")).not.toBeInTheDocument();
+  });
+
+  test("keeps paused POS integrations out of the navigation", async () => {
+    respondWith({ role: "company_owner", firstName: "Мадина", lastName: "Ким" });
+    renderShell();
+    expect(await screen.findByText("Мадина Ким")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Интеграции" })).not.toBeInTheDocument();
+  });
+
+  test("keeps reports, QR/NFC and the team reachable", async () => {
+    respondWith({ role: "company_owner", firstName: "Мадина", lastName: "Ким" });
+    renderShell();
+    await screen.findByText("Мадина Ким");
+
+    expect(screen.getByRole("link", { name: "Отчёты по клиентам" })).toHaveAttribute("href", "/reports");
+    expect(screen.getByRole("link", { name: "QR и NFC" })).toHaveAttribute("href", "/devices");
+    expect(screen.getByRole("link", { name: "Команда" })).toHaveAttribute("href", "/employees");
+  });
+
+  test("finds the extended owner sections without exposing paused POS", async () => {
+    respondWith({ role: "company_owner", firstName: "Мадина", lastName: "Ким" });
+    renderShell();
+    await screen.findByText("Мадина Ким");
+    await userEvent.click(screen.getByRole("button", { name: "Найти раздел" }));
+    await userEvent.type(screen.getByRole("textbox", { name: "Поиск раздела" }), "Онлайн-запись");
+    expect(screen.getByRole("link", { name: "Онлайн-запись" })).toHaveAttribute("href", "/bookings");
+    expect(screen.queryByRole("link", { name: "Интеграции" })).not.toBeInTheDocument();
+  });
+
+  test("restores and saves the dark theme choice", async () => {
+    localStorage.setItem("tappix:theme", "dark");
+    respondWith({ role: "company_owner", firstName: "Мадина", lastName: "Ким" });
+    renderShell();
+
+    const toggle = await screen.findByRole("button", { name: "Включить светлую тему" });
+    expect(document.documentElement).toHaveAttribute("data-theme", "dark");
+    await userEvent.click(toggle);
+    expect(document.documentElement).toHaveAttribute("data-theme", "light");
+    expect(localStorage.getItem("tappix:theme")).toBe("light");
   });
 
   test("keeps employees inside Staff Mode and hides owner sections", async () => {

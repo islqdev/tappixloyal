@@ -41,7 +41,12 @@ func (a *api) updateCustomer(w http.ResponseWriter, r *http.Request) {
 	}
 	var birthday any
 	if in.Birthday != "" {
-		birthday = in.Birthday
+		parsed, err := time.Parse("2006-01-02", in.Birthday)
+		if err != nil {
+			fail(w, 422, "VALIDATION_ERROR", "Некорректная дата рождения")
+			return
+		}
+		birthday = parsed
 	}
 	if in.Level == "" {
 		in.Level = "basic"
@@ -63,7 +68,11 @@ func (a *api) updateCustomer(w http.ResponseWriter, r *http.Request) {
 }
 func (a *api) deleteCustomer(w http.ResponseWriter, r *http.Request) {
 	tag, err := a.db.Exec(r.Context(), `UPDATE customers SET deleted_at=now(),updated_at=now() WHERE company_id=$1 AND id=$2 AND deleted_at IS NULL`, companyID(r), r.PathValue("id"))
-	if err != nil || tag.RowsAffected() == 0 {
+	if err != nil {
+		fail(w, 500, "DATABASE_ERROR", "Не удалось архивировать клиента")
+		return
+	}
+	if tag.RowsAffected() == 0 {
 		fail(w, 404, "CUSTOMER_NOT_FOUND", "Клиент не найден")
 		return
 	}

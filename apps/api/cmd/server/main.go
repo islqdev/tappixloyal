@@ -51,6 +51,7 @@ func main() {
 		}
 	}()
 	go startWorkersWhenSchemaReady(ctx, db, env("JWT_SECRET", "local-dev-secret-change-me"))
+	go httpapi.StartTelegramPoller(ctx, db, redisClient)
 	<-ctx.Done()
 	shutdown, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
