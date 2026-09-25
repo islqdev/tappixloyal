@@ -31,7 +31,7 @@
   border: 1px solid var(--ap-hairline) !important;
   border-radius: var(--ap-radius-card) !important;
   background: var(--surface) !important;
-  box-shadow: var(--ap-shadow-card) !important;
+  box-shadow: none !important;
 }
 
 .product-shell .crm-filter-panel > summary {
@@ -425,16 +425,12 @@
   list-style: none;
 }
 
-/* Пилюля снимает свой фильтр по клику. Раньше единственным способом было
- * «Сбросить», то есть всё сразу. */
+/* Пилюля снимает один фильтр, не затрагивая остальные. */
 .product-shell .crm-active-filters li button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  /* 32px — меньше 44px намеренно: пилюля не самостоятельное действие, а
-   * снятие уже применённого фильтра, и рядом всегда есть сам контрол.
-   * Полноразмерная цель здесь разорвала бы строку на узком экране. */
-  min-height: 32px;
+  min-height: 44px;
   padding: 0 10px;
   border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
   border-radius: 999px;
@@ -488,5 +484,86 @@
 @media (max-width: 620px) {
   .product-shell .crm-reset {
     margin-left: 0;
+  }
+}
+
+.product-shell .product-main .crm-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.product-shell .crm-toolbar .searchbox {
+  flex: 1;
+  max-width: 430px;
+  min-width: 0;
+  background: var(--surface);
+}
+
+.product-shell .crm-toolbar .primary-action {
+  margin-left: auto;
+  border-radius: var(--ap-radius-control);
+}
+
+.product-shell .customer-mobile-list .owner-customer-card {
+  min-width: 0;
+  min-height: 76px;
+  padding: 11px 4px;
+  border-bottom: 1px solid var(--border);
+}
+
+.product-shell .customer-mobile-list .owner-customer-avatar {
+  flex: none;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.product-shell .customer-mobile-list .owner-customer-card > span:nth-child(2) {
+  min-width: 0;
+}
+
+.product-shell .customer-mobile-list .owner-customer-card strong {
+  font-size: 14px;
+  line-height: 1.35;
+}
+
+.product-shell .customer-mobile-list .owner-customer-card small {
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.product-shell .customer-mobile-list .owner-customer-card em {
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  color: var(--accent);
+}
+
+.product-shell .customer-mobile-list .owner-customer-card:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+@media (max-width: 620px) {
+  .product-shell .product-main .crm-toolbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .product-shell .crm-toolbar .searchbox,
+  .product-shell .crm-toolbar .primary-action {
+    width: 100%;
+    max-width: none;
+    margin-left: 0;
+  }
+
+  .product-shell .crm-filter-panel {
+    padding: 14px;
   }
 }

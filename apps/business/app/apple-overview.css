@@ -74,10 +74,33 @@
 
 .apple-overview-filters {
   display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 16px;
+  align-items: center;
+  gap: 12px;
   flex-wrap: wrap;
+  padding: 12px;
+  border: 1px solid var(--ov-hairline);
+  border-radius: var(--ov-radius-tile);
+  background: var(--surface);
+  box-shadow: var(--ov-shadow-tile);
+}
+
+.apple-overview-filter-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 190px;
+  margin-right: auto;
+  padding-left: 4px;
+}
+
+.apple-overview-filter-copy strong {
+  font-size: var(--ov-body);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.apple-overview-filter-copy span {
+  font-size: var(--ov-helper);
+  color: var(--text-muted);
 }
 
 /* Сегментированный контрол iOS: утопленная дорожка, выбранный сегмент —
@@ -133,10 +156,10 @@
 }
 
 .apple-overview .apple-period button[aria-checked="true"] {
-  background: var(--surface);
-  color: var(--text);
+  background: var(--accent-soft);
+  color: var(--accent-hover);
   font-weight: 600;
-  box-shadow: var(--ov-shadow-tile);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 18%, transparent);
 }
 
 .apple-overview .apple-period button:focus-visible {
@@ -212,6 +235,10 @@
   justify-content: space-between;
   gap: 16px;
   flex: none;
+  /* globals.css задаёт фиксированную высоту всем header. Внутри плитки она
+   * должна определяться содержимым, иначе мобильная CTA выходит из шапки и
+   * накладывается на график. */
+  height: auto;
 }
 
 .apple-overview .apple-tile > header small {
@@ -226,7 +253,7 @@
  * выносных элементов («у», «щ», «р») нижняя часть выходит за строчный бокс —
  * на второй строке заголовка она садится на границу соседнего блока. Это же
  * правило действует для h2 плитки запуска и заголовка пустого состояния. */
-.apple-overview .apple-tile > header h3 {
+.apple-overview .apple-tile > header h2 {
   margin: 3px 0 0;
   font-size: var(--ov-heading);
   line-height: 1.35;
@@ -970,6 +997,11 @@
     flex-direction: column;
   }
 
+  .apple-overview-filter-copy {
+    margin-right: 0;
+    padding: 2px 4px 4px;
+  }
+
   .apple-overview .apple-branch select {
     width: 100%;
   }
@@ -988,6 +1020,13 @@
   .apple-overview .apple-tile,
   .apple-overview .apple-overview-skeleton i {
     grid-column: span 12;
+  }
+
+  /* KPI намеренно остаются компактной сеткой 2×2 даже на 320px; остальные
+   * плитки занимают полную ширину. Явная специфичность исключает случайную
+   * зависимость от порядка правил. */
+  .apple-overview .apple-tile.is-kpi {
+    grid-column: span 6;
   }
 
   .apple-overview .apple-tile {
@@ -1015,7 +1054,25 @@
     height: 128px;
   }
 
+  /* На узком экране заголовок графика и текстовая ссылка не помещаются в
+   * одну строку без взаимного наложения. Ссылка становится отдельной строкой,
+   * сохраняя полноценную 44px цель нажатия. */
+  .apple-overview .apple-tile.is-hero > header {
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .apple-overview .apple-tile.is-hero > header a {
+    align-self: flex-start;
+  }
+
   .apple-overview .apple-columns-axis {
     gap: 2px;
+  }
+
+  /* В 30-дневном периоде восемь подписей не читаются на 320–430px. Оставляем
+   * четыре равномерные опорные даты; полный диапазон уже озвучен aria-label. */
+  .apple-overview .apple-columns-axis > span:nth-child(8n + 5) {
+    visibility: hidden;
   }
 }

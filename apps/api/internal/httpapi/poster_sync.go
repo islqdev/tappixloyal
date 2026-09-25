@@ -49,6 +49,10 @@ func toString(value any) string {
 }
 
 func (a *api) posterWebhook(w http.ResponseWriter, r *http.Request) {
+	if !posIntegrationsEnabled() {
+		fail(w, 503, "POS_INTEGRATIONS_DISABLED", "Интеграция POS временно недоступна")
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, integrationWebhookMaxBody)
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -107,6 +111,10 @@ func (a *api) posterWebhook(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *api) syncIntegrationConnection(w http.ResponseWriter, r *http.Request) {
+	if !posIntegrationsEnabled() {
+		fail(w, 503, "POS_INTEGRATIONS_DISABLED", "Синхронизация POS временно недоступна")
+		return
+	}
 	var provider string
 	err := a.db.QueryRow(r.Context(), `SELECT provider FROM integration_connections WHERE company_id=$1 AND id=$2 AND deleted_at IS NULL`, companyID(r), r.PathValue("id")).Scan(&provider)
 	if err != nil {
@@ -298,6 +306,10 @@ func (a *api) integrationReconciliations(w http.ResponseWriter, r *http.Request)
 }
 
 func (a *api) startIntegrationReconciliation(w http.ResponseWriter, r *http.Request) {
+	if !posIntegrationsEnabled() {
+		fail(w, 503, "POS_INTEGRATIONS_DISABLED", "Сверка POS временно недоступна")
+		return
+	}
 	var provider string
 	if err := a.db.QueryRow(r.Context(), `SELECT provider FROM integration_connections WHERE company_id=$1 AND id=$2 AND deleted_at IS NULL AND status<>'disabled'`, companyID(r), r.PathValue("id")).Scan(&provider); err != nil {
 		fail(w, 404, "INTEGRATION_NOT_FOUND", "Подключение не найдено")

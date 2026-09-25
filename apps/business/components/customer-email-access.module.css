@@ -1,0 +1,10 @@
+.root { padding: 16px 0; border-top: 1px solid #dce0e6; color: #18202b; min-width: 0; }
+.root h2 { font-size: 17px; margin: 0 0 8px; }
+.root p { font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.root form, .root label { display: grid; gap: 8px; }
+.root form { gap: 12px; }
+.root label { font-size: 13px; }
+.root input { width: 100%; min-width: 0; min-height: 44px; box-sizing: border-box; padding: 10px; border: 1px solid #bac2ce; border-radius: 8px; font-size: 16px; color: #18202b; background: #fff; }
+.root button { min-height: 44px; padding: 10px; border: 1px solid #bac2ce; border-radius: 8px; background: #fff; color: #18202b; font: inherit; font-size: 14px; cursor: pointer; }
+.root button:disabled { opacity: .6; cursor: wait; }
+.root :focus-visible { outline: 2px solid #6352ee; outline-offset: 3px; }

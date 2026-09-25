@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
@@ -72,6 +72,19 @@ describe("CustomersPage — панель фильтров", () => {
     expect(more).not.toHaveAttribute("open");
     expect(within(more as HTMLElement).getByRole("combobox", { name: /Уровень/ })).toBeInTheDocument();
     expect(within(more as HTMLElement).getByRole("combobox", { name: /День рождения/ })).toBeInTheDocument();
+  });
+
+  test("окно нового клиента закрывается Escape и возвращает фокус", async () => {
+    const user = userEvent.setup();
+    render(<CustomersPage />);
+    const trigger = await screen.findByRole("button", { name: "Новый клиент" });
+
+    await user.click(trigger);
+    expect(screen.getByRole("dialog", { name: "Новый клиент" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+
+    expect(screen.queryByRole("dialog", { name: "Новый клиент" })).not.toBeInTheDocument();
+    await waitFor(() => expect(trigger).toHaveFocus());
   });
 
   test("выбранный фильтр появляется пилюлей с человеческой подписью", async () => {
@@ -160,5 +173,27 @@ describe("CustomersPage — панель фильтров", () => {
     render(<CustomersPage />);
     expect(await screen.findByRole("button", { name: /Сегмент: лояльные/ })).toBeInTheDocument();
     expect(filter(/Сегмент/)).toHaveValue("loyal");
+  });
+
+  test("поздний ответ старого фильтра не заменяет новую выборку", async () => {
+    let resolveOld!: (value: unknown) => void;
+    let resolveNew!: (value: unknown) => void;
+    const oldRequest = new Promise((resolve) => { resolveOld = resolve; });
+    const newRequest = new Promise((resolve) => { resolveNew = resolve; });
+    api.mockImplementation((path: string) => {
+      if (path === "/branches") return Promise.resolve([]);
+      return path.includes("segment=loyal") ? newRequest : oldRequest;
+    });
+
+    render(<CustomersPage />);
+    await waitFor(() => expect(api.mock.calls.some(([path]) => path.startsWith("/customers?"))).toBe(true));
+    await userEvent.selectOptions(filter(/Сегмент/), "loyal");
+    await waitFor(() => expect(api.mock.calls.some(([path]) => path.includes("segment=loyal"))).toBe(true));
+
+    await act(async () => resolveNew({ items: [{ ...customer, id: "c2", firstName: "Мадина" }], pages: 1, total: 1 }));
+    expect(await screen.findAllByText(/Мадина/)).not.toHaveLength(0);
+    await act(async () => resolveOld({ items: [customer], pages: 1, total: 1 }));
+    expect(screen.queryByText(/Айгерим/)).not.toBeInTheDocument();
+    expect(screen.getAllByText(/Мадина/)).not.toHaveLength(0);
   });
 });

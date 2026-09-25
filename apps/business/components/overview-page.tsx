@@ -229,7 +229,7 @@ function ActivityTile({ trend, periodLabel }: { trend: TrendPoint[]; periodLabel
       <header>
         <div>
           <small>Активность клиентов</small>
-          <h3>Посещения по дням</h3>
+          <h2>Посещения по дням</h2>
           <p>{periodLabel}</p>
         </div>
         <Link href="/analytics">
@@ -277,7 +277,7 @@ function ActivityTile({ trend, periodLabel }: { trend: TrendPoint[]; periodLabel
   );
 }
 
-function RetentionTile({ loyalty }: { loyalty: DashboardData["loyalty"] }) {
+function RetentionTile({ loyalty, companyWide }: { loyalty: DashboardData["loyalty"]; companyWide: boolean }) {
   const rows = [
     { value: `${loyalty.repeatRate.toFixed(0)}%`, label: "Повторные клиенты", meter: loyalty.repeatRate },
     { value: `${loyalty.redemptionRate.toFixed(0)}%`, label: "Наград использовано", meter: loyalty.redemptionRate },
@@ -289,7 +289,8 @@ function RetentionTile({ loyalty }: { loyalty: DashboardData["loyalty"] }) {
       <header>
         <div>
           <small>Лояльность</small>
-          <h3>Как клиенты возвращаются</h3>
+          <h2>Как клиенты возвращаются</h2>
+          {companyWide && <p>Показатели всей компании</p>}
         </div>
         <Gift aria-hidden="true" />
       </header>
@@ -368,9 +369,13 @@ export function OverviewPage() {
   );
 
   return (
-    <SectionShell active="/" title="Обзор" subtitle="Клиенты, повторные визиты и награды">
+    <SectionShell active="/" title="Обзор" subtitle="Клиенты, посещения и рост — всё важное в одном месте">
       <div className="apple-overview">
         <div className="apple-overview-filters">
+          <div className="apple-overview-filter-copy">
+            <strong>Показатели бизнеса</strong>
+            <span>Выберите период и филиал</span>
+          </div>
           <fieldset className="apple-period" role="radiogroup" aria-label="Период">
             <legend>Период</legend>
             {periods.map(([value, label]) => (
@@ -460,7 +465,7 @@ export function OverviewPage() {
             {kpis.map((kpi) => (
               <KpiTile
                 key={kpi.key}
-                label={kpi.label}
+                label={branch && (kpi.key === "customers" || kpi.key === "rewards") ? `${kpi.label} · вся компания` : kpi.label}
                 noun={kpi.noun}
                 current={data.metrics[kpi.key]}
                 previous={data.previous[kpi.key]}
@@ -470,13 +475,13 @@ export function OverviewPage() {
             ))}
 
             <ActivityTile trend={data.trend} periodLabel={data.period.label} />
-            <RetentionTile loyalty={data.loyalty} />
+            <RetentionTile loyalty={data.loyalty} companyWide={Boolean(branch)} />
 
             <section className="apple-tile is-signal">
               <header>
                 <div>
                   <small>Требует внимания</small>
-                  <h3>{attention.length ? `${attention.length} действия` : "Всё под контролем"}</h3>
+                  <h2>{attention.length ? `${attention.length} ${attention.length === 1 ? "действие" : "действия"}` : "Всё под контролем"}</h2>
                 </div>
                 <CircleAlert aria-hidden="true" />
               </header>
@@ -503,7 +508,7 @@ export function OverviewPage() {
               <header>
                 <div>
                   <small>Рекомендация по данным</small>
-                  <h3>{data.loyalty.closeToReward ? "Верните близких к награде" : "Продолжайте собирать данные"}</h3>
+                  <h2>{data.loyalty.closeToReward ? "Верните близких к награде" : "Продолжайте собирать данные"}</h2>
                 </div>
                 <Nfc aria-hidden="true" />
               </header>

@@ -210,7 +210,7 @@ func (a *api) auditMutations(next http.Handler) http.Handler {
 }
 func (a *api) auditList(w http.ResponseWriter, r *http.Request) {
 	claims, _ := r.Context().Value(identityKey).(tokenClaims)
-	query := `SELECT a.id,a.action,a.entity_type,coalesce(a.request_id,''),a.ip::text,a.created_at,coalesce(u.first_name,'System'),coalesce(c.name,'Tappix') FROM audit_logs a LEFT JOIN users u ON u.id=a.actor_id LEFT JOIN companies c ON c.id=a.company_id`
+	query := `SELECT a.id,a.action,a.entity_type,coalesce(a.request_id,''),coalesce(a.ip::text,''),a.created_at,coalesce(u.first_name,'System'),coalesce(c.name,'Tappix') FROM audit_logs a LEFT JOIN users u ON u.id=a.actor_id LEFT JOIN companies c ON c.id=a.company_id`
 	args := []any{}
 	if claims.Role != "super_admin" {
 		query += ` WHERE a.company_id=$1`

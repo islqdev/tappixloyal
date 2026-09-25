@@ -7,7 +7,6 @@ import {
   Gift,
   History,
   Home,
-  LockKeyhole,
   LogOut,
   MessageCircle,
   MoreHorizontal,
@@ -23,8 +22,10 @@ import { QRCodeSVG } from "qrcode.react";
 import Image from "next/image";
 import { csrfHeaders } from "@/lib/csrf";
 import { useDialogFocusTrap } from "./use-dialog-focus-trap";
-import { ConsumerWalletHome } from "./consumer-wallet-home";
-import { API_URL as base } from "@/lib/api";
+import { TelegramConnect } from "./telegram-connect";
+import { CustomerEmailAccess } from "./customer-email-access";
+import { WalletInstall } from "./wallet-install";
+import { API_URL as base, assetUrl } from "@/lib/api";
 type Profile = {
   id: string;
   firstName: string;
@@ -38,6 +39,9 @@ type Profile = {
   logoUrl: string;
   portal: {
     primaryColor?: string;
+    backgroundUrl?: string;
+    logoUrl?: string;
+    cardStyle?: string;
     secondaryColor?: string;
     themeMode?: string;
     loyaltyMode?: string;
@@ -101,6 +105,7 @@ const guestFetch = (url: string, init?: RequestInit) =>
 const COMPANY_KEY = "tappix_guest_company";
 function walletError(error: unknown) {
   const text = error instanceof Error ? error.message : "";
+  if (/Telegram|Код истёк|Неверный код/.test(text)) return text;
   if (/401|session|expired|истек/i.test(text))
     return "Сессия истекла. Откройте карту ещё раз.";
   if (/404|not found|не найден/i.test(text)) return "Карта клиента не найдена.";
@@ -115,9 +120,8 @@ export function PremiumGuestWallet() {
     [history, setHistory] = useState<Entry[]>([]),
     [rewards, setRewards] = useState<CustomerReward[]>([]),
     [authenticated, setAuthenticated] = useState(false),
-    [mode, setMode] = useState<"whatsapp" | "code" | "pin">("whatsapp"),
+    [mode, setMode] = useState<"telegram" | "code">("telegram"),
     [identity, setIdentity] = useState({ company: "", phone: "" }),
-    [devCode, setDevCode] = useState(""),
     [message, setMessage] = useState(""),
     [initializing, setInitializing] = useState(true),
     [tab, setTab] = useState<"home" | "rewards" | "history">("home"),
@@ -184,7 +188,6 @@ export function PremiumGuestWallet() {
       }).then((x) => x.json());
       if (!r.success) throw new Error(r.error?.message);
       setIdentity(value);
-      setDevCode(r.data.devCode || "");
       setMode("code");
     } catch (error) {
       setMessage(walletError(error));
@@ -198,20 +201,6 @@ export function PremiumGuestWallet() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...identity, code }),
-      }).then((x) => x.json());
-      if (!r.success) throw new Error(r.error?.message);
-      accept();
-    } catch (error) {
-      setMessage(walletError(error));
-    }
-  }
-  async function pinLogin(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    try {
-      const r = await guestFetch(`${base}/customer/login`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(Object.fromEntries(new FormData(e.currentTarget))),
       }).then((x) => x.json());
       if (!r.success) throw new Error(r.error?.message);
       accept();
@@ -258,10 +247,9 @@ export function PremiumGuestWallet() {
         setMode={setMode}
         identity={identity}
         message={message}
-        devCode={devCode}
         requestOtp={requestOtp}
+        onAuthenticated={accept}
         verify={verify}
-        pinLogin={pinLogin}
       />
     );
   const primary = profile.portal.primaryColor || "#6352ee",
@@ -272,20 +260,6 @@ export function PremiumGuestWallet() {
     reward = wallet.loyalty.rewardTitle,
     discount = wallet.loyalty.discountPercent || 0,
     discountMax = wallet.loyalty.target;
-  if (authenticated && profile && wallet)
-    return (
-      <ConsumerWalletHome
-        profile={profile}
-        wallet={wallet}
-        rewards={rewards}
-        history={history}
-        qrOpen={cashierOpen}
-        setQrOpen={setCashierOpen}
-        tab={tab}
-        setTab={setTab}
-        signOut={signOut}
-      />
-    );
   return (
     <main
       className="customer-app wallet-redesign-v11"
@@ -298,8 +272,8 @@ export function PremiumGuestWallet() {
       <header className="customer-header">
         <div className="customer-brand">
           <span className="customer-logo">
-            {profile.logoUrl ? (
-            <Image src={profile.logoUrl} alt="" width={36} height={36} unoptimized />
+            {profile.portal.logoUrl || profile.logoUrl ? (
+            <Image src={assetUrl(profile.portal.logoUrl || profile.logoUrl)} alt="" width={36} height={36} unoptimized />
             ) : (
               profile.company.slice(0, 1)
             )}
@@ -339,7 +313,11 @@ export function PremiumGuestWallet() {
       <div className="customer-screen">
         {tab === "home" && (
           <>
-            <section className={`customer-hero mode-${mechanic}`}>
+            <section className={`customer-hero mode-${mechanic}`} style={profile.portal.backgroundUrl ? {
+              backgroundImage: `linear-gradient(#0006, #0009), url("${assetUrl(profile.portal.backgroundUrl)}")`,
+              backgroundSize: "cover",
+              backgroundPosition: "center",
+            } : undefined}>
               <small>{profile.firstName}</small>
               {mechanic === "stamps" ? (
                 <>
@@ -448,6 +426,9 @@ export function PremiumGuestWallet() {
                 Показать карту на кассе
               </button>
             </section>
+            <TelegramConnect />
+            <CustomerEmailAccess />
+            <WalletInstall />
             <section className="customer-next">
               <span>
                 <Gift />
@@ -680,7 +661,7 @@ export function PremiumGuestWallet() {
             <h1 id="cashier-title">Покажите этот код сотруднику</h1>
             <span className="cashier-qr">
               <QRCodeSVG
-                value={`tappix:customer:${profile.companySlug}:${profile.id}`}
+                value={wallet.customerCode}
                 size={240}
                 level="M"
               />
@@ -709,45 +690,38 @@ export function PremiumGuestWallet() {
 }
 
 type LoginProps = {
-  mode: "whatsapp" | "code" | "pin";
-  setMode: (m: "whatsapp" | "code" | "pin") => void;
+  onAuthenticated: () => void;
+  mode: "telegram" | "code";
+  setMode: (m: "telegram" | "code") => void;
   identity: { company: string; phone: string };
   message: string;
-  devCode: string;
   requestOtp: (e: FormEvent<HTMLFormElement>) => void;
   verify: (e: FormEvent<HTMLFormElement>) => void;
-  pinLogin: (e: FormEvent<HTMLFormElement>) => void;
 };
 function GuestLogin({
+  onAuthenticated,
   mode,
   setMode,
   identity,
   message,
-  devCode,
   requestOtp,
   verify,
-  pinLogin,
 }: LoginProps) {
+  const [emailLogin, setEmailLogin] = useState(false);
+  if (emailLogin) return <main className="premium-auth"><CustomerEmailAccess login company={identity.company} onAuthenticated={onAuthenticated}/><button type="button" className="auth-link" onClick={()=>setEmailLogin(false)}>Войти через Telegram</button></main>;
   const content =
-    mode === "whatsapp"
+    mode === "telegram"
       ? {
           Icon: MessageCircle,
           label: "ЦИФРОВАЯ КАРТА",
           title: "Откройте свою карту",
-          text: "Получите одноразовый код в WhatsApp — без пароля.",
+          text: "Получите одноразовый код в Telegram, подключённый к вашей карте.",
         }
-      : mode === "code"
-        ? {
+      : {
             Icon: ShieldCheck,
             label: "БЕЗОПАСНЫЙ ВХОД",
-            title: "Проверьте WhatsApp",
-            text: `Код отправлен на ${identity.phone} и действует 5 минут.`,
-          }
-        : {
-            Icon: LockKeyhole,
-            label: "РЕЗЕРВНЫЙ ВХОД",
-            title: "Войти по короткому коду",
-            text: "Используйте код, который вы получили при регистрации.",
+            title: "Проверьте Telegram",
+            text: `Если карта с номером ${identity.phone} подключена к Telegram, код придёт в бота Tappix. Он действует 5 минут.`,
           };
   return (
     <main className="premium-auth">
@@ -759,7 +733,7 @@ function GuestLogin({
       </div>
       <form
         onSubmit={
-          mode === "whatsapp" ? requestOtp : mode === "code" ? verify : pinLogin
+          mode === "telegram" ? requestOtp : verify
         }
       >
         <span className="auth-orb">
@@ -791,9 +765,9 @@ function GuestLogin({
             </small>
           </label>
         )}
-        {mode === "whatsapp" && (
+        {mode === "telegram" && (
           <label>
-            Номер WhatsApp
+            Телефон, указанный в карте
             <input
               name="phone"
               type="tel"
@@ -804,13 +778,6 @@ function GuestLogin({
         )}
         {mode === "code" && (
           <>
-            <>
-              {devCode && (
-                <div className="premium-dev">
-                  Тестовый код <b>{devCode}</b>
-                </div>
-              )}
-            </>
             <label>
               6-значный код
               <input
@@ -824,29 +791,19 @@ function GuestLogin({
             </label>
           </>
         )}
-        {mode === "pin" && (
-          <>
-            <label>
-              Телефон
-              <input name="phone" type="tel" required />
-            </label>
-            <label>
-              Резервный код
-              <input name="pin" inputMode="numeric" type="password" required />
-            </label>
-          </>
-        )}
         <button>
-          {mode === "whatsapp" ? "Получить код" : "Открыть карту"}
+          {mode === "telegram" ? "Получить код в Telegram" : "Открыть карту"}
           <ChevronRight />
         </button>
-        <button
+        {mode === "code" && <button
           type="button"
           className="auth-link"
-          onClick={() => setMode(mode === "pin" ? "whatsapp" : "pin")}
+          onClick={() => setMode("telegram")}
         >
-          {mode === "pin" ? "Войти через WhatsApp" : "Войти по резервному коду"}
-        </button>
+          Изменить номер или запросить новый код
+        </button>}
+        <button type="button" className="auth-link" onClick={()=>setEmailLogin(true)}>Войти по подтверждённому email</button>
+        <p>Нет подключённого Telegram или email? Откройте карту на прежнем устройстве или обратитесь в заведение.</p>
       </form>
     </main>
   );

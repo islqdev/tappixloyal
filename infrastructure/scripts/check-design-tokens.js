@@ -109,7 +109,7 @@ for (const file of walk(APP, [".css"])) {
 }
 
 // 3. Палитра MASTER.md реализована, и значения читаются.
-const tokensCss = fs.readFileSync(path.join(APP, TOKENS), "utf8");
+const tokensCss = fs.readFileSync(path.join(APP, TOKENS), "utf8").split(/html\[data-theme="dark"\]\s*\{/)[0];
 const declared = new Map();
 for (const [, name, value] of tokensCss.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;}]+)/gi)) {
   declared.set(name.trim(), value.trim());

@@ -13,6 +13,7 @@ import (
 
 var sixDigitCustomerCode = regexp.MustCompile(`^[0-9]{6}$`)
 var customerUUID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$`)
+var queryUUID = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
 
 func (a *api) customerByCode(w http.ResponseWriter, r *http.Request) {
 	var input struct {

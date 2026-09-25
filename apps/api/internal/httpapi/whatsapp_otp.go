@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,6 +16,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 type otpRequestInput struct {
@@ -53,8 +56,17 @@ func (a *api) customerOTPRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var customerID, companyID string
-	err := a.db.QueryRow(r.Context(), `SELECT c.id,c.company_id FROM customers c JOIN companies co ON co.id=c.company_id AND co.status='active' WHERE co.slug=$1 AND regexp_replace(c.phone,'\D','','g')=$2 AND c.deleted_at IS NULL`, strings.ToLower(strings.TrimSpace(in.Company)), nonDigits.ReplaceAllString(in.Phone, "")).Scan(&customerID, &companyID)
-	response := map[string]any{"sent": true, "expiresIn": 300, "channel": "whatsapp"}
+	if !telegramConfigured() {
+		fail(w, 503, "TELEGRAM_UNAVAILABLE", "Вход через Telegram временно недоступен")
+		return
+	}
+	var chatID int64
+	err := a.db.QueryRow(r.Context(), `SELECT c.id,c.company_id,l.chat_id FROM customers c JOIN companies co ON co.id=c.company_id AND co.status='active' JOIN telegram_customer_links l ON l.company_id=c.company_id AND l.customer_id=c.id WHERE co.slug=$1 AND regexp_replace(c.phone,'\D','','g')=$2 AND c.deleted_at IS NULL`, strings.ToLower(strings.TrimSpace(in.Company)), nonDigits.ReplaceAllString(in.Phone, "")).Scan(&customerID, &companyID, &chatID)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		fail(w, 503, "LOGIN_UNAVAILABLE", "Вход временно недоступен")
+		return
+	}
+	response := map[string]any{"sent": true, "expiresIn": 300, "channel": "telegram"}
 	if err == nil {
 		buf := make([]byte, 3)
 		if _, e := rand.Read(buf); e != nil {
@@ -68,14 +80,10 @@ func (a *api) customerOTPRequest(w http.ResponseWriter, r *http.Request) {
 			fail(w, 500, "OTP_ERROR", "Не удалось сохранить код")
 			return
 		}
-		if e := a.sendWhatsAppOTP(r, nonDigits.ReplaceAllString(in.Phone, ""), code); e != nil {
-			if !a.otpDevMode {
-				a.redis.Del(r.Context(), otpKey(in.Company, in.Phone))
-				fail(w, 503, "WHATSAPP_UNAVAILABLE", "WhatsApp временно недоступен. Используйте резервный вход по PIN")
-				return
-			}
-			response["delivery"] = "development"
-			response["devCode"] = code
+		if e := telegramSendMessage(r.Context(), telegramAPIBase, os.Getenv("TELEGRAM_BOT_TOKEN"), chatID, "Код входа в карту Tappix ("+strings.ToLower(strings.TrimSpace(in.Company))+"): "+code+". Действует 5 минут. Никому его не сообщайте. Если вы не запрашивали вход, проигнорируйте сообщение.", nil); e != nil {
+			a.redis.Del(r.Context(), otpKey(in.Company, in.Phone))
+			fail(w, 503, "TELEGRAM_UNAVAILABLE", "Не удалось отправить код в Telegram. Проверьте, что бот не заблокирован")
+			return
 		}
 	}
 	write(w, 200, envelope{Success: true, Data: response})
@@ -87,30 +95,20 @@ func (a *api) customerOTPVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key := otpKey(in.Company, in.Phone)
-	raw, err := a.redis.Get(r.Context(), key).Bytes()
+	raw, err := consumeCustomerOTP.Run(r.Context(), a.redis, []string{key}, otpHash(strings.TrimSpace(in.Code))).Text()
 	if err != nil {
-		fail(w, 401, "OTP_EXPIRED", "Код истёк. Запросите новый")
+		fail(w, 503, "OTP_UNAVAILABLE", "Проверка кода временно недоступна")
+		return
+	}
+	if raw == "" {
+		fail(w, 401, "OTP_INVALID", "Неверный код или срок действия истёк. Запросите новый")
 		return
 	}
 	var record otpRecord
-	if json.Unmarshal(raw, &record) != nil {
+	if json.Unmarshal([]byte(raw), &record) != nil {
 		fail(w, 401, "OTP_INVALID", "Неверный код")
 		return
 	}
-	record.Attempts++
-	if record.Attempts > 5 {
-		a.redis.Del(r.Context(), key)
-		fail(w, 429, "OTP_ATTEMPTS_EXCEEDED", "Слишком много попыток. Запросите новый код")
-		return
-	}
-	if record.CodeHash != otpHash(strings.TrimSpace(in.Code)) {
-		updated, _ := json.Marshal(record)
-		ttl := a.redis.TTL(r.Context(), key).Val()
-		a.redis.Set(r.Context(), key, updated, ttl)
-		fail(w, 401, "OTP_INVALID", "Неверный код")
-		return
-	}
-	a.redis.Del(r.Context(), key)
 	access, refresh, err := a.issueTokens(r, record.CustomerID, record.CompanyID, "customer")
 	if err != nil {
 		fail(w, 500, "TOKEN_ERROR", "Не удалось создать сессию")

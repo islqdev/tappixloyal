@@ -1,7 +1,8 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { Check, Coins, Eye, Gift, Info, Percent, QrCode, Save, Stamp, X } from "lucide-react";
-import { api } from "@/lib/api";
+import Image from "next/image";
+import { Check, Coins, Eye, Gift, ImageUp, Info, Percent, QrCode, Save, Stamp, X } from "lucide-react";
+import { api, assetUrl } from "@/lib/api";
 import { useDialogFocusTrap } from "./use-dialog-focus-trap";
 
 // Настройка программы лояльности в системе Apple HIG.
@@ -35,6 +36,11 @@ type Settings = {
   discountMax: number;
   visitsPerStep: number;
   primaryColor?: string;
+  secondaryColor?: string;
+  logoUrl?: string;
+  backgroundUrl?: string;
+  cardStyle?: string;
+  themeMode?: string;
   [key: string]: unknown;
 };
 
@@ -43,12 +49,12 @@ type Settings = {
 const defaults: Settings = {
   loyaltyMode: "points",
   programEnabled: true,
-  cashbackPercent: 5,
-  pointsLifetimeDays: 180,
-  maxRedeemPercent: 50,
+  cashbackPercent: 0,
+  pointsLifetimeDays: 0,
+  maxRedeemPercent: 0,
   stampsTarget: 6,
   stampReward: "Подарок",
-  discountValue: 10,
+  discountValue: 0,
   discountMinCheck: 0,
   discountStart: 3,
   discountStep: 2,
@@ -62,20 +68,23 @@ const modes = [
     Icon: Coins,
     title: "Бонусная система",
     short: "Кэшбэк",
+    mobileLabel: "Бонусы",
     hint: "Клиенты получают баллы за покупки и тратят их при следующих визитах — это повышает LTV и возвращаемость.",
   },
   {
     id: "discount" as const,
     Icon: Percent,
-    title: "Фиксированная скидка",
+    title: "Растущая скидка",
     short: "Скидка",
-    hint: "Клиенты получают мгновенную скидку на чек — это стимулирует быструю покупку.",
+    mobileLabel: "Скидка",
+    hint: "Скидка растёт с посещениями: задайте начальный процент, шаг и максимальное значение.",
   },
   {
     id: "stamps" as const,
     Icon: Stamp,
     title: "Подарок за визиты",
     short: "Штампы",
+    mobileLabel: "За визиты",
     hint: "Клиент приходит несколько раз и получает подарок — хорошо работает в кафе, салонах и стоматологиях.",
   },
 ];
@@ -85,27 +94,61 @@ const money = new Intl.NumberFormat("ru-RU");
 export function ProgramMechanics() {
   const [value, setValue] = useState<Settings>(defaults);
   const [saving, setSaving] = useState(false);
+  const [uploading, setUploading] = useState<"logo" | "background" | null>(null);
+  const [companyName, setCompanyName] = useState("Ваша компания");
   const [message, setMessage] = useState("");
   const [previewOpen, setPreviewOpen] = useState(false);
   const [publishOpen, setPublishOpen] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState(false);
   const segments = useRef<(HTMLButtonElement | null)[]>([]);
   const previewDialog = useDialogFocusTrap<HTMLElement>(previewOpen, () => setPreviewOpen(false));
   const publishDialog = useDialogFocusTrap<HTMLElement>(publishOpen, () => setPublishOpen(false));
 
   useEffect(() => {
     api<Partial<Settings>>("/settings/guest-portal")
-      .then((saved) => setValue({ ...defaults, ...saved }))
-      .catch((e) => setMessage(e.message));
+      .then((saved) => { setValue({ ...defaults, ...saved }); setLoaded(true); })
+      .catch((e) => { setMessage(e.message); setLoadError(true); });
+  }, []);
+
+  useEffect(() => {
+    api<{ name: string }>("/settings/company")
+      .then((company) => setCompanyName(company.name))
+      .catch(() => {});
   }, []);
 
   function update(patch: Partial<Settings>) {
+    if (!loaded) return;
     setValue((current) => ({ ...current, ...patch }));
     setDirty(true);
     setMessage("");
   }
 
+  async function uploadCardImage(file: File, kind: "logo" | "background") {
+    if (!loaded) return;
+    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type) || file.size > 10 * 1024 * 1024) {
+      setMessage("Выберите PNG, JPG или WebP размером до 10 МБ.");
+      return;
+    }
+    setUploading(kind);
+    setMessage("");
+    try {
+      const body = new FormData();
+      body.set("file", file);
+      body.set("kind", kind === "logo" ? "logo" : "asset");
+      const uploaded = await api<{ url: string }>("/upload", { method: "POST", body });
+      update({ [kind === "logo" ? "logoUrl" : "backgroundUrl"]: uploaded.url });
+      setMessage("Изображение загружено. Опубликуйте карту, чтобы его увидели клиенты.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Не удалось загрузить изображение");
+    } finally {
+      setUploading(null);
+    }
+  }
+
   async function save() {
+    if (!loaded || !dirty) return;
     setSaving(true);
     setMessage("");
     try {
@@ -135,14 +178,20 @@ export function ProgramMechanics() {
 
   const active = modes.find((mode) => mode.id === value.loyaltyMode) ?? modes[0];
   const accent = value.primaryColor || "var(--accent)";
+  const secondary = value.secondaryColor || "#1f3b64";
+  const cardStyle = value.cardStyle === "solid" || value.cardStyle === "glass" ? value.cardStyle : "gradient";
+  const background = value.backgroundUrl ? assetUrl(value.backgroundUrl) : "";
 
   const previewCard = (
     <div className="phone-preview">
       <div className="phone-top"><i /><i /><i /></div>
-      <div className="mini-pass" style={{ "--pass-accent": accent } as React.CSSProperties}>
+      <div
+        className={`mini-pass card-style-${cardStyle} ${value.themeMode === "light" ? "card-theme-light" : ""} ${background ? "has-photo" : ""}`}
+        style={{ "--pass-accent": accent, "--pass-secondary": secondary, "--pass-image": background ? `url("${background}")` : "none" } as React.CSSProperties}
+      >
         <header>
-          <span>D</span>
-          <strong>Dentline</strong>
+          <span>{value.logoUrl ? <Image src={assetUrl(value.logoUrl)} alt="" width={32} height={32} unoptimized /> : companyName.slice(0, 1)}</span>
+          <strong>{companyName}</strong>
           <i>{value.loyaltyMode === "stamps" ? "ПОСЕЩЕНИЯ" : value.loyaltyMode === "discount" ? "СКИДКА" : "БОНУСЫ"}</i>
         </header>
         {value.loyaltyMode === "points" && (
@@ -167,8 +216,8 @@ export function ProgramMechanics() {
         {value.loyaltyMode === "discount" && (
           <div className="mini-discount">
             <small>ВАША СКИДКА</small>
-            <strong>{value.discountValue}%</strong>
-            <p>{value.discountMinCheck > 0 ? `От ${money.format(value.discountMinCheck)} ₸` : "На любой чек"}</p>
+            <strong>{value.discountStart}%</strong>
+            <p>Ещё +{value.discountStep}% за каждые {value.visitsPerStep} посещения, до {value.discountMax}%</p>
           </div>
         )}
         <footer>
@@ -181,6 +230,8 @@ export function ProgramMechanics() {
 
   return (
     <div className="apple-loyalty">
+      {loadError && <p role="alert" className="apple-config-note">Не удалось загрузить настройки карты. Обновите страницу перед изменениями: публикация отключена.</p>}
+      {!loaded && !loadError && <p role="status">Загружаем настройки программы…</p>}
       {/* Заголовок раздела — h1 из SectionShell выше по дереву. Повторять его
           здесь нельзя: два заголовка с одним и тем же текстом ломают навигацию
           по заголовкам и делают локатор в product-happy-path неоднозначным.
@@ -195,7 +246,11 @@ export function ProgramMechanics() {
           </p>
           <p className="apple-loyalty-lede">
             {value.programEnabled
-              ? `Клиенты видят карту и получают ${active.short.toLowerCase()} на каждой покупке.`
+              ? value.loyaltyMode === "stamps"
+                ? "Клиенты видят карту и приближаются к подарку с каждым посещением."
+                : value.loyaltyMode === "discount"
+                  ? "Клиенты видят карту, а скидка растёт с каждым этапом посещений."
+                  : "Клиенты видят карту и получают бонусы за покупки или посещения."
               : "Начисления остановлены. Карты клиентов сохранены — программу можно включить в любой момент."}
           </p>
         </div>
@@ -209,28 +264,32 @@ export function ProgramMechanics() {
             role="switch"
             aria-checked={value.programEnabled}
             aria-labelledby="program-toggle-label"
+            disabled={!loaded}
             onClick={() => update({ programEnabled: !value.programEnabled })}
           />
         </div>
       </header>
 
       <section className="apple-mode">
-        <small>Основной сценарий</small>
-        <h3>За что клиент будет возвращаться?</h3>
+        <small>ШАГ 1 · ОСНОВНОЙ СЦЕНАРИЙ</small>
+        <h2>За что клиент будет возвращаться?</h2>
         <div className="apple-segmented" role="radiogroup" aria-label="Тип программы лояльности">
           {modes.map((mode, index) => (
             <button
               key={mode.id}
               type="button"
               role="radio"
+              aria-label={mode.title}
               aria-checked={value.loyaltyMode === mode.id}
               tabIndex={value.loyaltyMode === mode.id ? 0 : -1}
               ref={(element) => { segments.current[index] = element; }}
               onKeyDown={(event) => onSegmentKey(event, index)}
               onClick={() => update({ loyaltyMode: mode.id })}
+              disabled={!loaded}
             >
               <mode.Icon aria-hidden="true" />
-              {mode.title}
+              <span className="apple-mode-full-label">{mode.title}</span>
+              <span className="apple-mode-mobile-label" aria-hidden="true">{mode.mobileLabel}</span>
             </button>
           ))}
         </div>
@@ -241,7 +300,7 @@ export function ProgramMechanics() {
 
       <section className="apple-config">
         <header>
-          <h3>Настройки: {active.title}</h3>
+          <h2>ШАГ 2 · {active.title}</h2>
           <p>Изменения применяются ко всем филиалам после публикации.</p>
         </header>
 
@@ -305,9 +364,10 @@ export function ProgramMechanics() {
 
             <p className="apple-config-note">
               <Info aria-hidden="true" />
-              При чеке 10 000 ₸ клиент получит {money.format(Math.round(10000 * value.cashbackPercent / 100))} баллов
-              и сможет оплатить баллами{" "}
-              {value.maxRedeemPercent === 0 ? "весь чек" : `до ${money.format(10000 * value.maxRedeemPercent / 100)} ₸`}.
+              {value.cashbackPercent === 0
+                ? "Баллы за визит задаются в дополнительных правилах ниже."
+                : `При чеке 10 000 ₸ клиент получит ${money.format(Math.round(10000 * value.cashbackPercent / 100))} баллов.`}
+              {" "}Оплата баллами: {value.maxRedeemPercent === 0 ? "без лимита" : `до ${money.format(10000 * value.maxRedeemPercent / 100)} ₸ с такого чека`}.
             </p>
           </>
         )}
@@ -316,17 +376,17 @@ export function ProgramMechanics() {
           <>
             <div className="apple-row">
               <div>
-                <strong>Размер скидки</strong>
-                <small>Применяется к каждому чеку участника программы</small>
+                <strong>Начальная скидка</strong>
+                <small>Процент при регистрации клиента</small>
               </div>
               <div className="apple-field">
                 <input
                   type="number"
                   min="0"
                   max="90"
-                  value={value.discountValue}
-                  aria-label="Размер скидки в процентах"
-                  onChange={(e) => update({ discountValue: Number(e.target.value) })}
+                  value={value.discountStart}
+                  aria-label="Начальная скидка в процентах"
+                  onChange={(e) => update({ discountStart: Number(e.target.value) })}
                 />
                 <span>%</span>
               </div>
@@ -334,27 +394,35 @@ export function ProgramMechanics() {
 
             <div className="apple-row">
               <div>
-                <strong>Минимальная сумма чека</strong>
-                <small>Скидка применится начиная с этой суммы. 0 — без ограничения</small>
+                <strong>Прибавка к скидке</strong>
+                <small>На сколько процентов вырастет скидка после серии визитов</small>
               </div>
-              <div className="apple-field is-wide">
+              <div className="apple-field">
                 <input
                   type="number"
-                  min="0"
-                  step="100"
-                  value={value.discountMinCheck}
-                  aria-label="Минимальная сумма чека для скидки"
-                  onChange={(e) => update({ discountMinCheck: Number(e.target.value) })}
+                  min="1"
+                  max="90"
+                  value={value.discountStep}
+                  aria-label="Прибавка к скидке в процентах"
+                  onChange={(e) => update({ discountStep: Number(e.target.value) })}
                 />
-                <span>₸</span>
+                <span>%</span>
               </div>
+            </div>
+
+            <div className="apple-row">
+              <div><strong>Через сколько визитов</strong><small>Шаг скидки после каждых N визитов</small></div>
+              <div className="apple-field"><input type="number" min="1" max="100" value={value.visitsPerStep} aria-label="Визитов до прибавки скидки" onChange={(e) => update({ visitsPerStep: Number(e.target.value) })} /><span>визитов</span></div>
+            </div>
+
+            <div className="apple-row">
+              <div><strong>Максимальная скидка</strong><small>Выше этого значения скидка не поднимется</small></div>
+              <div className="apple-field"><input type="number" min={value.discountStart} max="90" value={value.discountMax} aria-label="Максимальная скидка в процентах" onChange={(e) => update({ discountMax: Number(e.target.value) })} /><span>%</span></div>
             </div>
 
             <p className="apple-config-note">
               <Info aria-hidden="true" />
-              {value.discountMinCheck > 0
-                ? `С чека ${money.format(value.discountMinCheck)} ₸ клиент заплатит ${money.format(Math.round(value.discountMinCheck * (100 - value.discountValue) / 100))} ₸.`
-                : `С чека 10 000 ₸ клиент заплатит ${money.format(Math.round(10000 * (100 - value.discountValue) / 100))} ₸.`}
+              Скидка начинается с {value.discountStart}% и растёт на {value.discountStep}% после каждых {value.visitsPerStep} посещений, максимум {value.discountMax}%.
             </p>
           </>
         )}
@@ -401,15 +469,52 @@ export function ProgramMechanics() {
           </>
         )}
 
+      </section>
+
+      <section className="apple-card-design" id="card-design" aria-labelledby="card-design-title">
+        <div className="apple-card-design-heading">
+          <div>
+            <small>ШАГ 3 · ВИД КАРТЫ</small>
+            <h2 id="card-design-title">Карта вашего бренда</h2>
+            <p>Оформление видно в карте клиента после публикации.</p>
+          </div>
+          <button type="button" onClick={() => setPreviewOpen(true)}><Eye aria-hidden="true" />Предпросмотр</button>
+        </div>
+        <div className="apple-card-design-layout">
+          <div className="apple-card-design-fields">
+            <div className="apple-card-uploads">
+              <label>
+                <ImageUp aria-hidden="true" />
+                <span><strong>Логотип карты</strong><small>{uploading === "logo" ? "Загружаем…" : value.logoUrl ? "Заменить изображение" : "PNG, JPG или WebP"}</small></span>
+                <input type="file" accept="image/png,image/jpeg,image/webp" disabled={!loaded || uploading !== null || saving} onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadCardImage(file, "logo"); event.target.value = ""; }} />
+              </label>
+              <label>
+                <ImageUp aria-hidden="true" />
+                <span><strong>Фото на карту</strong><small>{uploading === "background" ? "Загружаем…" : value.backgroundUrl ? "Заменить изображение" : "PNG, JPG или WebP"}</small></span>
+                <input type="file" accept="image/png,image/jpeg,image/webp" disabled={!loaded || uploading !== null || saving} onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadCardImage(file, "background"); event.target.value = ""; }} />
+              </label>
+            </div>
+            {value.backgroundUrl && <button type="button" className="apple-card-remove-photo" onClick={() => update({ backgroundUrl: "" })}>Убрать фото с карты</button>}
+            <div className="apple-card-colors">
+              <label>Основной цвет <input type="color" value={value.primaryColor || "#6352ee"} onChange={(event) => update({ primaryColor: event.target.value })} /></label>
+              <label>Дополнительный цвет <input type="color" value={value.secondaryColor || "#1f3b64"} onChange={(event) => update({ secondaryColor: event.target.value })} /></label>
+            </div>
+            <fieldset className="apple-card-choice"><legend>Стиль фона</legend>
+              {([ ["solid", "Однотонный"], ["gradient", "Градиент"], ["glass", "Стекло"] ] as const).map(([style, label]) => <label key={style}><input type="radio" name="cardStyle" checked={cardStyle === style} onChange={() => update({ cardStyle: style })} />{label}</label>)}
+            </fieldset>
+            <fieldset className="apple-card-choice"><legend>Текст на карте</legend>
+              <label><input type="radio" name="cardTheme" checked={value.themeMode !== "light"} onChange={() => update({ themeMode: "dark" })} />Светлый</label>
+              <label><input type="radio" name="cardTheme" checked={value.themeMode === "light"} onChange={() => update({ themeMode: "light" })} />Тёмный</label>
+            </fieldset>
+          </div>
+          <div className="apple-card-design-preview"><span>ГЛАЗАМИ КЛИЕНТА</span>{previewCard}</div>
+        </div>
         <div className="apple-actions">
           <span role="status">{message || (dirty ? "Есть неопубликованные изменения" : "Все изменения опубликованы")}</span>
-          <button type="button" onClick={() => setPreviewOpen(true)}>
-            <Eye aria-hidden="true" />Показать глазами клиента
-          </button>
           <button
             type="button"
             className="is-primary"
-            disabled={saving || !dirty}
+            disabled={!loaded || saving || uploading !== null || !dirty || (value.loyaltyMode === "discount" && value.discountMax < value.discountStart)}
             onClick={() => setPublishOpen(true)}
           >
             <Save aria-hidden="true" />Опубликовать
@@ -449,8 +554,9 @@ export function ProgramMechanics() {
               )}
               {value.loyaltyMode === "discount" && (
                 <>
-                  <div><dt>Скидка</dt><dd>{value.discountValue}%</dd></div>
-                  <div><dt>Минимальный чек</dt><dd>{value.discountMinCheck > 0 ? `${money.format(value.discountMinCheck)} ₸` : "Без ограничения"}</dd></div>
+                  <div><dt>Начальная скидка</dt><dd>{value.discountStart}%</dd></div>
+                  <div><dt>Рост</dt><dd>+{value.discountStep}% каждые {value.visitsPerStep} посещения</dd></div>
+                  <div><dt>Максимум</dt><dd>{value.discountMax}%</dd></div>
                 </>
               )}
               {value.loyaltyMode === "stamps" && (

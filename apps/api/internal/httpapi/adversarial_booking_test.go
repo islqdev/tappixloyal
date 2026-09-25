@@ -198,13 +198,6 @@ func TestAdversarialBookingRejectsCancelledToCompletedTransition(t *testing.T) {
 
 func TestAdversarialRegistrationCannotResetExistingCustomerPIN(t *testing.T) {
 	f := newAdversarialBookingFixture(t)
-	redisAddr := os.Getenv("TEST_REDIS_ADDR")
-	if redisAddr == "" {
-		t.Skip("set TEST_REDIS_ADDR to run session-backed adversarial tests")
-	}
-	f.api.redis = redis.NewClient(&redis.Options{Addr: redisAddr})
-	t.Cleanup(func() { _ = f.api.redis.Close() })
-	f.api.jwtSecret = []byte("adversarial-test-secret")
 	var deviceToken string
 	if err := f.db.QueryRow(t.Context(), `INSERT INTO devices(company_id,branch_id,kind,name,destination) VALUES($1,$2,'qr','Public registration QR','join') RETURNING token`, f.company, f.branch).Scan(&deviceToken); err != nil {
 		t.Fatal(err)
@@ -226,12 +219,12 @@ func TestAdversarialRegistrationCannotResetExistingCustomerPIN(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/customer/register", bytes.NewReader(body))
 	rec := httptest.NewRecorder()
 	f.api.customerRegister(rec, req)
-	var storedHash string
-	if err = f.db.QueryRow(t.Context(), `SELECT pin_hash FROM customers WHERE id=$1`, customerID).Scan(&storedHash); err != nil {
+	var storedHash, storedName string
+	if err = f.db.QueryRow(t.Context(), `SELECT pin_hash,first_name FROM customers WHERE id=$1`, customerID).Scan(&storedHash, &storedName); err != nil {
 		t.Fatal(err)
 	}
-	if rec.Code == http.StatusCreated && bcrypt.CompareHashAndPassword([]byte(storedHash), []byte("attacker-pin")) == nil {
-		t.Fatalf("registration QR reset an existing customer's PIN and issued a session: response=%d body=%s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusConflict || storedHash != string(oldHash) || storedName != "Victim" || len(rec.Result().Cookies()) != 0 {
+		t.Fatalf("registration QR changed or authenticated an existing card: response=%d body=%s", rec.Code, rec.Body.String())
 	}
 }
 

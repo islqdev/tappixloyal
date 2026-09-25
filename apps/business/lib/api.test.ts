@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { OFFLINE_MESSAGE, api, assetUrlFrom } from "./api";
+import { OFFLINE_MESSAGE, api, assetUrlFrom, checkApiCompatibility } from "./api";
 
 describe("assetUrlFrom", () => {
   // Uploaded files come back as absolute paths under /api/v1.
@@ -89,5 +89,25 @@ describe("api", () => {
       .mockResolvedValue(jsonResponse({ success: false }, 401));
 
     await expect(api("/customers")).rejects.toThrow(/Сессия истекла/);
+  });
+});
+
+describe("checkApiCompatibility", () => {
+  beforeEach(() => vi.stubGlobal("fetch", vi.fn()));
+  afterEach(() => vi.unstubAllGlobals());
+
+  test("accepts the current API contract", async () => {
+    vi.mocked(fetch).mockResolvedValue(jsonResponse({ success: true, data: { contractVersion: 1 } }));
+    await expect(checkApiCompatibility()).resolves.toBe("compatible");
+  });
+
+  test("recognizes an older API without the compatibility route", async () => {
+    vi.mocked(fetch).mockResolvedValue(jsonResponse(null, 404));
+    await expect(checkApiCompatibility()).resolves.toBe("outdated");
+  });
+
+  test("does not claim a network failure is a version mismatch", async () => {
+    vi.mocked(fetch).mockRejectedValue(new TypeError("Failed to fetch"));
+    await expect(checkApiCompatibility()).resolves.toBe("unavailable");
   });
 });

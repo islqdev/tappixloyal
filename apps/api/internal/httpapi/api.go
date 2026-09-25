@@ -74,6 +74,7 @@ func New(db *pgxpool.Pool, redisClient *redis.Client, jwtSecret string) http.Han
 	a := &api{db: db, redis: redisClient, jwtSecret: []byte(jwtSecret), whatsappToken: os.Getenv("WHATSAPP_ACCESS_TOKEN"), whatsappPhoneID: os.Getenv("WHATSAPP_PHONE_NUMBER_ID"), whatsappTemplate: envOr("WHATSAPP_OTP_TEMPLATE", "tappix_login_code"), whatsappGraphVersion: envOr("WHATSAPP_GRAPH_VERSION", "v23.0"), whatsappAPIBase: envOr("WHATSAPP_API_BASE", "https://graph.facebook.com"), otpDevMode: os.Getenv("OTP_DEV_MODE") == "true", integrationService: posintegration.NewService(db), integrationKey: integrationEncryptionKey(jwtSecret)}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", a.health)
+	mux.HandleFunc("GET /api/v1/system/compatibility", a.compatibility)
 	mux.HandleFunc("GET /metrics", a.metrics)
 	mux.HandleFunc("POST /api/v1/auth/login", a.login)
 	mux.HandleFunc("POST /api/v1/auth/refresh", a.refresh)
@@ -84,6 +85,9 @@ func New(db *pgxpool.Pool, redisClient *redis.Client, jwtSecret string) http.Han
 	mux.HandleFunc("POST /api/v1/customer/login", a.customerLogin)
 	mux.HandleFunc("POST /api/v1/customer/otp/request", a.customerOTPRequest)
 	mux.HandleFunc("POST /api/v1/customer/otp/verify", a.customerOTPVerify)
+	mux.HandleFunc("POST /api/v1/customer/email/login/request", a.customerEmailLoginRequest)
+	mux.HandleFunc("POST /api/v1/customer/email/login/verify", a.customerEmailLoginVerify)
+	mux.HandleFunc("POST /api/v1/customer/telegram/exchange", a.telegramWalletExchange)
 	mux.HandleFunc("GET /api/v1/integrations/whatsapp/status", a.whatsAppStatusWebhook)
 	mux.HandleFunc("POST /api/v1/integrations/whatsapp/status", a.whatsAppStatusWebhook)
 	mux.HandleFunc("GET /api/v1/public/guest/{token}", a.publicGuestPortal)
@@ -95,6 +99,7 @@ func New(db *pgxpool.Pool, redisClient *redis.Client, jwtSecret string) http.Han
 	mux.HandleFunc("GET /api/v1/public/reports/{id}", a.publicReportArtifact)
 	mux.HandleFunc("POST /api/v1/integrations/inbound/{key}", a.integrationInboundWebhook)
 	mux.HandleFunc("POST /api/v1/integrations/poster/{key}", a.posterWebhook)
+	mux.HandleFunc("POST /api/v1/telegram/webhook", a.telegramWebhook)
 	mux.Handle("POST /api/v1/integrations/transactions/quote", a.authenticateAPIKey("transactions.read", http.HandlerFunc(a.canonicalTransactionQuote)))
 	mux.Handle("POST /api/v1/integrations/transactions", a.authenticateAPIKey("transactions.write", http.HandlerFunc(a.canonicalTransactionCreate)))
 	mux.Handle("GET /api/v1/integrations/transactions/{id}", a.authenticateAPIKey("transactions.read", http.HandlerFunc(a.canonicalTransactionGet)))
@@ -172,6 +177,12 @@ func New(db *pgxpool.Pool, redisClient *redis.Client, jwtSecret string) http.Han
 	protected.Handle("GET /api/v1/customer/history", a.requireRoles(http.HandlerFunc(a.customerHistory), "customer"))
 	protected.Handle("GET /api/v1/customer/rewards", a.requireModule("loyalty", a.requireRoles(http.HandlerFunc(a.customerOwnRewards), "customer")))
 	protected.Handle("GET /api/v1/customer/wallet", a.requireRoles(http.HandlerFunc(a.customerWallet), "customer"))
+	protected.Handle("GET /api/v1/customer/email", a.requireRoles(http.HandlerFunc(a.customerEmailStatus), "customer"))
+	protected.Handle("POST /api/v1/customer/email/request", a.requireRoles(http.HandlerFunc(a.customerEmailRequest), "customer"))
+	protected.Handle("POST /api/v1/customer/email/confirm", a.requireRoles(http.HandlerFunc(a.customerEmailConfirm), "customer"))
+	protected.Handle("GET /api/v1/customer/telegram", a.requireRoles(http.HandlerFunc(a.customerTelegramStatus), "customer"))
+	protected.Handle("POST /api/v1/customer/telegram/link", a.requireRoles(http.HandlerFunc(a.customerTelegramLink), "customer"))
+	protected.Handle("DELETE /api/v1/customer/telegram", a.requireRoles(http.HandlerFunc(a.customerTelegramUnlink), "customer"))
 	protected.Handle("POST /api/v1/customer/wheel/spin", a.requireRoles(http.HandlerFunc(a.customerWheelSpin), "customer"))
 	protected.Handle("GET /api/v1/settings/guest-portal", a.requireRoles(http.HandlerFunc(a.getGuestPortalSettings), "company_owner"))
 	protected.Handle("PATCH /api/v1/settings/guest-portal", a.requireRoles(http.HandlerFunc(a.updateGuestPortalSettings), "company_owner"))
@@ -239,12 +250,13 @@ func New(db *pgxpool.Pool, redisClient *redis.Client, jwtSecret string) http.Han
 	protected.Handle("GET /api/v1/integration-connections/{id}/inbound-webhook", a.requirePermission("integrations.read", http.HandlerFunc(a.getInboundWebhook)))
 	protected.Handle("POST /api/v1/webhook-endpoints", a.requirePermission("integrations.manage", http.HandlerFunc(a.createOutboundWebhook)))
 	protected.Handle("GET /api/v1/webhook-deliveries", a.requirePermission("integrations.read", http.HandlerFunc(a.listWebhookDeliveries)))
-	protected.Handle("GET /api/v1/campaigns", a.requireModule("email", a.requireRoles(http.HandlerFunc(a.listCampaigns), "company_owner")))
-	protected.Handle("GET /api/v1/campaigns/{id}/analytics", a.requireModule("email", a.requirePermission("campaigns.analytics", http.HandlerFunc(a.campaignAnalytics))))
-	protected.Handle("POST /api/v1/campaigns/{id}/events", a.requireModule("email", a.requireRoles(http.HandlerFunc(a.recordCampaignEvent), "company_owner")))
-	protected.Handle("POST /api/v1/campaigns", a.requireModule("email", a.requireRoles(http.HandlerFunc(a.createCampaign), "company_owner")))
-	protected.Handle("GET /api/v1/campaigns/{id}/preview", a.requireModule("email", a.requireRoles(http.HandlerFunc(a.previewCampaign), "company_owner")))
-	protected.Handle("POST /api/v1/campaigns/{id}/send", a.requireModule("email", a.requireRoles(http.HandlerFunc(a.sendCampaign), "company_owner")))
+	protected.Handle("GET /api/v1/campaigns", a.requireCampaignModule(a.requireRoles(http.HandlerFunc(a.listCampaigns), "company_owner")))
+	protected.Handle("GET /api/v1/campaigns/delivery-status", a.requireCampaignModule(a.requireRoles(http.HandlerFunc(a.campaignDeliveryStatus), "company_owner")))
+	protected.Handle("GET /api/v1/campaigns/{id}/analytics", a.requireCampaignModule(a.requirePermission("campaigns.analytics", http.HandlerFunc(a.campaignAnalytics))))
+	protected.Handle("POST /api/v1/campaigns/{id}/events", a.requireCampaignModule(a.requireRoles(http.HandlerFunc(a.recordCampaignEvent), "company_owner")))
+	protected.Handle("POST /api/v1/campaigns", a.requireCampaignModule(a.requireRoles(http.HandlerFunc(a.createCampaign), "company_owner")))
+	protected.Handle("GET /api/v1/campaigns/{id}/preview", a.requireCampaignModule(a.requireRoles(http.HandlerFunc(a.previewCampaign), "company_owner")))
+	protected.Handle("POST /api/v1/campaigns/{id}/send", a.requireCampaignModule(a.requireRoles(http.HandlerFunc(a.sendCampaign), "company_owner")))
 	protected.Handle("GET /api/v1/campaign-automations", a.requirePermission("automations.read", http.HandlerFunc(a.listCampaignAutomations)))
 	protected.Handle("PATCH /api/v1/campaign-automations/{id}", a.requirePermission("automations.manage", http.HandlerFunc(a.updateCampaignAutomation)))
 	protected.Handle("POST /api/v1/campaign-automations/run", a.requirePermission("automations.manage", http.HandlerFunc(a.runCampaignAutomations)))
@@ -291,6 +303,10 @@ func (a *api) health(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	write(w, 200, envelope{Success: true, Data: map[string]any{"status": "ok", "checks": checks, "release": release, "migrationVersion": migrationVersion, "time": time.Now().UTC()}})
+}
+
+func (a *api) compatibility(w http.ResponseWriter, r *http.Request) {
+	write(w, http.StatusOK, envelope{Success: true, Data: map[string]int{"contractVersion": 1}})
 }
 
 func (a *api) dashboard(w http.ResponseWriter, r *http.Request) {
@@ -382,6 +398,18 @@ func (a *api) listCustomers(w http.ResponseWriter, r *http.Request) {
 	birthday := strings.TrimSpace(r.URL.Query().Get("birthday"))
 	registeredFrom := strings.TrimSpace(r.URL.Query().Get("registeredFrom"))
 	registeredTo := strings.TrimSpace(r.URL.Query().Get("registeredTo"))
+	if branch != "" && !queryUUID.MatchString(branch) {
+		fail(w, 422, "INVALID_BRANCH", "Некорректный идентификатор филиала")
+		return
+	}
+	for _, value := range []string{registeredFrom, registeredTo} {
+		if value != "" {
+			if _, err := time.Parse("2006-01-02", value); err != nil {
+				fail(w, 422, "INVALID_DATE", "Некорректная дата регистрации")
+				return
+			}
+		}
+	}
 	segment := strings.TrimSpace(r.URL.Query().Get("segment"))
 	status := strings.TrimSpace(r.URL.Query().Get("status"))
 	lastVisit := strings.TrimSpace(r.URL.Query().Get("lastVisit"))

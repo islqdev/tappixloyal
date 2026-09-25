@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
 const api = vi.fn();
-vi.mock("@/lib/api", () => ({ api: (path: string, init?: RequestInit) => api(path, init) }));
+vi.mock("@/lib/api", () => ({ api: (path: string, init?: RequestInit) => api(path, init), assetUrl: (path: string) => path }));
 vi.mock("./section-shell", () => ({
   SectionShell: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
 }));
@@ -76,5 +76,16 @@ describe("MVPSettingsPage — плашка результата", () => {
     expect(alert).toHaveTextContent("Нет связи с сервером");
     expect(alert).toHaveClass("is-error");
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  test("не перезаписывает карту значениями по умолчанию при ошибке загрузки", async () => {
+    api.mockImplementation((path: string) => path === "/settings/guest-portal"
+      ? Promise.reject(new Error("Карта недоступна"))
+      : Promise.resolve(path === "/modules" ? [] : path === "/subscription" ? subscription : company));
+    render(<MVPSettingsPage />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Карта недоступна");
+    expect(screen.getByRole("button", { name: "Сохранить Guest Portal" })).toBeDisabled();
+    expect(api.mock.calls.some(([, init]) => init?.method === "PATCH")).toBe(false);
   });
 });

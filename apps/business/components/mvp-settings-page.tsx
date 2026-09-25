@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import Image from "next/image";
 import { FormEvent, useEffect, useState } from "react";
 import {
   AlertTriangle,
@@ -19,7 +20,8 @@ import {
   Store,
   Users,
 } from "lucide-react";
-import { api } from "@/lib/api";
+import { api, assetUrl } from "@/lib/api";
+import { POS_INTEGRATIONS_ENABLED } from "@/lib/pos-integrations";
 import { subscriptionStatusLabel } from "@/lib/labels";
 import { SectionShell } from "./section-shell";
 type Company = {
@@ -108,21 +110,6 @@ const extensionMeta: Record<
     description: "Персональные письма и сегменты",
     href: "/campaigns",
   },
-  sms: {
-    label: "SMS",
-    description: "Транзакционные сообщения",
-    href: "/notifications",
-  },
-  telegram: {
-    label: "Telegram",
-    description: "Бот и уведомления",
-    href: "/integrations",
-  },
-  api: {
-    label: "API",
-    description: "Подключение внешних систем",
-    href: "/api-keys",
-  },
   booking: {
     label: "Онлайн-запись",
     description: "Публичная форма записи",
@@ -162,20 +149,22 @@ export function MVPSettingsPage() {
     // операцию» выглядело как успешно выполненная операция. Ошибка,
     // оформленная как успех, хуже и просто ошибки, и отсутствия сообщения.
     [notice, setNotice] = useState<{ text: string; ok: boolean } | null>(null),
+    [guestLoaded, setGuestLoaded] = useState(false),
     [saving, setSaving] = useState(false);
   useEffect(() => {
     Promise.all([
       api<Company>("/settings/company"),
       api<Module[]>("/modules"),
       api<Subscription>("/subscription"),
-      api<Partial<GuestSettings>>("/settings/guest-portal"),
     ])
-      .then(([c, m, s, g]) => {
+      .then(([c, m, s]) => {
         setValue(c);
         setModules(m);
         setSubscription(s);
-        setGuest({ ...guestDefaults, ...g });
       })
+      .catch((e) => setNotice({ text: e.message, ok: false }));
+    api<Partial<GuestSettings>>("/settings/guest-portal")
+      .then((g) => { setGuest({ ...guestDefaults, ...g }); setGuestLoaded(true); })
       .catch((e) => setNotice({ text: e.message, ok: false }));
   }, []);
   async function save(e: FormEvent) {
@@ -197,6 +186,7 @@ export function MVPSettingsPage() {
   }
   async function saveGuest(e: FormEvent) {
     e.preventDefault();
+    if (!guestLoaded) return;
     setSaving(true);
     try {
       setGuest(
@@ -213,6 +203,11 @@ export function MVPSettingsPage() {
     }
   }
   async function uploadBrand(file: File, kind: "logo" | "background") {
+    if (!guestLoaded) return;
+    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type) || file.size > 10 * 1024 * 1024) {
+      setNotice({ text: "Выберите PNG, JPG или WebP размером до 10 МБ.", ok: false });
+      return;
+    }
     setSaving(true);
     try {
       const body = new FormData();
@@ -226,7 +221,7 @@ export function MVPSettingsPage() {
         ...current,
         [kind === "logo" ? "logoUrl" : "backgroundUrl"]: uploaded.url,
       }));
-      setNotice({ text: kind === "logo" ? "Логотип загружен" : "Фон загружен", ok: true });
+      setNotice({ text: "Изображение загружено. Сохраните настройки гостевого портала, чтобы его увидели клиенты.", ok: true });
     } catch (e) {
       setNotice({
         text: e instanceof Error ? e.message : "Не удалось загрузить изображение",
@@ -236,7 +231,7 @@ export function MVPSettingsPage() {
       setSaving(false);
     }
   }
-  const extensions = modules.filter((m) => !m.core && extensionMeta[m.code]);
+  const extensions = modules.filter((m) => !m.core && extensionMeta[m.code] && (m.code !== "integrations" || POS_INTEGRATIONS_ENABLED));
   const active = extensions.filter((m) => m.enabled);
   return (
     <SectionShell
@@ -410,6 +405,7 @@ export function MVPSettingsPage() {
                 <input
                   type="file"
                   accept="image/png,image/jpeg,image/webp"
+                  disabled={!guestLoaded || saving}
                   onChange={(e) =>
                     e.target.files?.[0] &&
                     void uploadBrand(e.target.files[0], "logo")
@@ -429,6 +425,7 @@ export function MVPSettingsPage() {
                 <input
                   type="file"
                   accept="image/png,image/jpeg,image/webp"
+                  disabled={!guestLoaded || saving}
                   onChange={(e) =>
                     e.target.files?.[0] &&
                     void uploadBrand(e.target.files[0], "background")
@@ -528,23 +525,23 @@ export function MVPSettingsPage() {
             </div>
             <form onSubmit={saveGuest}>
               <div
-                className="guest-settings-preview"
+                className={`guest-settings-preview ${guest.backgroundUrl ? "has-photo" : ""}`}
                 style={
                   {
                     "--preview-color": guest.primaryColor,
+                    "--preview-secondary": guest.secondaryColor,
+                    "--preview-photo": guest.backgroundUrl ? `url("${assetUrl(guest.backgroundUrl)}")` : "none",
                   } as React.CSSProperties
                 }
               >
                 <div>
-                  <Palette />
+                  {guest.logoUrl ? <Image src={assetUrl(guest.logoUrl)} alt="" width={36} height={36} unoptimized /> : <Palette />}
                   <span>
                     <small>Предпросмотр карты</small>
                     <strong>{value.name || "Ваша компания"}</strong>
                   </span>
                 </div>
-                <b>
-                  420 <small>бонусов</small>
-                </b>
+                <b>{guest.loyaltyMode === "discount" ? `${guest.discountStart}%` : guest.loyaltyMode === "stamps" ? `1/${guest.stampsTarget}` : "420"} <small>{guest.loyaltyMode === "discount" ? "скидка" : guest.loyaltyMode === "stamps" ? "визитов" : "бонусов"}</small></b>
               </div>
               <div className="mvp-settings-grid">
                 <label>
@@ -734,7 +731,7 @@ export function MVPSettingsPage() {
                   </label>
                 </div>
               </details>
-              <button disabled={saving}>
+              <button disabled={!guestLoaded || saving}>
                 {saving ? "Публикуем…" : "Сохранить Guest Portal"}
               </button>
             </form>

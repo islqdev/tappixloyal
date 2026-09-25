@@ -217,8 +217,8 @@ export function CustomerDetailPage({ id }: { id: string }) {
         </div>
         <div className="customer-command-actions">
           <button className="primary-action" onClick={() => setBonus("credit")}>Начислить бонусы</button>
-          <button onClick={() => setBonus("debit")}>Списать</button>
-          <button onClick={archive}>Архивировать</button>
+          <button onClick={() => setBonus("debit")}>Списать бонусы</button>
+          <button className="danger-action" onClick={archive}>Архивировать</button>
         </div>
       </section>
       <section className="customer-activity-guide"><div><small>СЛЕДУЮЩЕЕ ДЕЙСТВИЕ</small><strong>{value.totalVisits===0?"Познакомьте клиента с программой":"Продолжайте отмечать визиты"}</strong><p>{value.totalVisits===0?"После первого визита появится прогресс и следующая награда.":"История визитов и наград обновляется после каждой операции сотрудника."}</p></div><span>{value.totalVisits===0?"Старт":"В работе"}</span></section>
@@ -264,15 +264,6 @@ export function CustomerDetailPage({ id }: { id: string }) {
         </article>
       </div>
       {risks.some(item=>item.status==="open")&&<section className="customer-risk-callout" role="status"><ShieldAlert/><div><strong>Нужна проверка операций</strong><p>{risks.filter(item=>item.status==="open").length} подозрительных действий остановлено автоматически. Бонусы и посещения клиента не изменились.</p></div></section>}
-      <div className="customer-actions">
-        <button className="primary-action" onClick={() => setBonus("credit")}>
-          Начислить бонусы
-        </button>
-        <button onClick={() => setBonus("debit")}>Списать бонусы</button>
-        <button className="danger-action" onClick={archive}>
-          Архивировать
-        </button>
-      </div>
       <div className="detail-grid">
         <form className="settings-card" onSubmit={save}>
           <h2>Профиль</h2>

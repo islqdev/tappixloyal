@@ -14,6 +14,8 @@ npm run db:migrate
 
 Бизнес-панель: `http://localhost:8088`. API: `http://localhost:8080/api/v1`. Тестовая почта: `http://localhost:8025`.
 
+POS-интеграции временно выключены по умолчанию: каталог скрыт, API не принимает новые подключения и не запускает импорт Poster. Данные подключений сохраняются. Для повторного включения задайте `NEXT_PUBLIC_POS_INTEGRATIONS_ENABLED=true` при сборке веба и `TAPPIX_POS_INTEGRATIONS_ENABLED=true` для API; включайте оба флага вместе.
+
 Перед внешним развёртыванием скопируйте `.env.example` в `.env`, установите `APP_ENV=production`, `OTP_DEV_MODE=false`, задайте уникальные `POSTGRES_PASSWORD`, `JWT_SECRET`, `METRICS_TOKEN`, SMTP с TLS, WhatsApp credentials и публичный HTTPS `APP_URL`. API завершит запуск с понятной ошибкой, если production-конфигурация небезопасна. Файл `.env` не попадает в репозиторий.
 
 Для разработки только frontend используйте `npm run dev` и откройте `http://localhost:3000`.

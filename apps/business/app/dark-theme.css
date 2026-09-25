@@ -1,0 +1,112 @@
+html[data-theme="dark"] .product-shell .apple-config > header,
+html[data-theme="dark"] .product-shell .loyalty-launch-path > header {
+  background: var(--surface);
+  color: var(--text);
+}
+
+html[data-theme="dark"] .apple-overview .apple-period button[aria-checked="true"],
+html[data-theme="dark"] .apple-overview .apple-tile > header a,
+html[data-theme="dark"] .product-shell .staff-lookup-header small,
+html[data-theme="dark"] .product-shell .apple-card-design-heading small,
+html[data-theme="dark"] .product-shell .apple-card-design-preview > span,
+html[data-theme="dark"] .product-shell .loyalty-launch-path > header small {
+  color: var(--focus);
+}
+
+html[data-theme="dark"] .product-shell .design-presets button,
+html[data-theme="dark"] .product-shell .brand-upload,
+html[data-theme="dark"] .product-shell .loyalty-mode-picker > div > label,
+html[data-theme="dark"] .product-shell .program-preview-dialog,
+html[data-theme="dark"] .product-shell .program-publish-dialog,
+html[data-theme="dark"] .product-shell .phone-preview {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+html[data-theme="dark"] .product-shell .design-presets button.selected,
+html[data-theme="dark"] .product-shell .loyalty-mode-picker > div > label.selected {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+html[data-theme="dark"] .product-shell input:not([type="radio"]):not([type="checkbox"]):not([type="range"]):not([type="color"]):not([type="file"]),
+html[data-theme="dark"] .product-shell textarea,
+html[data-theme="dark"] .product-shell select {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+html[data-theme="dark"] .product-shell .program-preview-dialog > header,
+html[data-theme="dark"] .product-shell .program-publish-dialog > header {
+  background: var(--surface);
+}
+
+html[data-theme="dark"] .product-shell .loyalty-next-actions > a,
+html[data-theme="dark"] .product-shell .loyalty-secondary-section,
+html[data-theme="dark"] .product-shell .loyalty-secondary-section > summary,
+html[data-theme="dark"] .product-shell .loyalty-secondary-section > div {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+html[data-theme="dark"] .product-shell .loyalty-next-actions small,
+html[data-theme="dark"] .product-shell .loyalty-secondary-section small {
+  color: var(--text-muted);
+}
+
+html[data-theme="dark"] .product-shell .loyalty-next-actions > a:hover {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+html[data-theme="dark"] .product-shell .staff-lookup-workspace,
+html[data-theme="dark"] .product-shell .staff-lookup-divider span {
+  background: var(--surface);
+  color: var(--text);
+}
+
+html[data-theme="dark"] .product-shell .staff-lookup-workspace {
+  border-color: var(--border);
+}
+
+html[data-theme="dark"] .product-shell .staff-scan-primary,
+html[data-theme="dark"] .product-shell .staff-lookup-divider {
+  border-color: var(--border-strong);
+  color: var(--text-muted);
+}
+
+html[data-theme="dark"] .product-shell .staff-scan-primary strong {
+  color: var(--text);
+}
+
+html[data-theme="dark"] .product-shell .apple-card-uploads input[type="file"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.product-shell .guest-settings-preview {
+  background: linear-gradient(135deg, var(--preview-secondary), var(--preview-color));
+}
+
+.product-shell .guest-settings-preview.has-photo {
+  background-image: var(--preview-photo);
+  background-color: var(--preview-color);
+  background-size: cover;
+  background-position: center;
+  box-shadow: inset 0 0 0 1000px rgb(9 13 25 / 55%);
+}
+
+.product-shell .guest-settings-preview img {
+  width: 36px;
+  height: 36px;
+  object-fit: cover;
+  border-radius: 8px;
+}
