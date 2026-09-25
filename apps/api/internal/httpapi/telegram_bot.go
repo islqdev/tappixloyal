@@ -282,7 +282,9 @@ func (a *api) telegramShowCards(ctx context.Context, userID, chatID int64) error
 		var keyboard any
 		if telegramWalletPublicURL(envOr("APP_URL", "http://localhost:8088")) {
 			url, err := a.telegramWalletURL(ctx, company, customer, userID)
-			if err != nil { return err }
+			if err != nil {
+				return err
+			}
 			keyboard = map[string]any{"inline_keyboard": [][]map[string]string{{{"text": "Открыть карту (2 минуты)", "url": url}}}}
 		} else {
 			text += "\nПокажите QR сотруднику. Открытие сайта из бота появится после подключения публичного адреса Tappix."

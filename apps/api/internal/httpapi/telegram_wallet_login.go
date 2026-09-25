@@ -4,8 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http"
 	"net"
+	"net/http"
 	"net/url"
 	"strings"
 	"time"
@@ -19,10 +19,16 @@ type telegramWalletSession struct {
 
 func telegramWalletPublicURL(raw string) bool {
 	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") { return false }
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") {
+		return false
+	}
 	host := strings.ToLower(u.Hostname())
-	if host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".local") || !strings.Contains(host, ".") { return false }
-	if ip := net.ParseIP(host); ip != nil { return !ip.IsLoopback() && !ip.IsPrivate() && !ip.IsUnspecified() }
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".local") || !strings.Contains(host, ".") {
+		return false
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return !ip.IsLoopback() && !ip.IsPrivate() && !ip.IsUnspecified()
+	}
 	return host != ""
 }
 

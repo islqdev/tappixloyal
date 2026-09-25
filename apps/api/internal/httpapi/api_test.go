@@ -63,7 +63,7 @@ func TestCompatibilityReportsContractVersion(t *testing.T) {
 	}
 	var response struct {
 		Success bool `json:"success"`
-		Data struct {
+		Data    struct {
 			ContractVersion int `json:"contractVersion"`
 		} `json:"data"`
 	}

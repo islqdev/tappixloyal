@@ -40,8 +40,12 @@ func telegramSendCard(ctx context.Context, base, token string, chatID int64, cod
 	}
 	if keyboard != nil {
 		markup, err := json.Marshal(keyboard)
-		if err != nil { return err }
-		if err = writer.WriteField("reply_markup", string(markup)); err != nil { return err }
+		if err != nil {
+			return err
+		}
+		if err = writer.WriteField("reply_markup", string(markup)); err != nil {
+			return err
+		}
 	}
 	file, err := writer.CreateFormFile("photo", "tappix-card.png")
 	if err != nil {
@@ -64,7 +68,7 @@ func telegramSendCard(ctx context.Context, base, token string, chatID int64, cod
 	}
 	defer response.Body.Close()
 	var result struct {
-		OK bool `json:"ok"`
+		OK          bool   `json:"ok"`
 		Description string `json:"description"`
 	}
 	if json.NewDecoder(io.LimitReader(response.Body, 65536)).Decode(&result) != nil || response.StatusCode != http.StatusOK || !result.OK {
