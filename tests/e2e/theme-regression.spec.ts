@@ -41,7 +41,7 @@ for (const theme of ["light", "dark"] as const) {
     test(`key screens have readable ${theme} theme at ${width}px`, async ({ page }, testInfo) => {
       test.slow();
       await page.setViewportSize({ width, height: width === 375 ? 812 : 1000 });
-      await page.context().addCookies([{ name: "tappix_access", value: "visual-test", domain: "127.0.0.1", path: "/" }]);
+      await page.context().addCookies([{ name: "tappix_access", value: "visual-test", url: testInfo.project.use.baseURL! }]);
       await page.addInitScript(saved => localStorage.setItem("tappix:theme", saved), theme);
       await page.route("**/api/v1/**", async route => {
         const url = new URL(route.request().url());

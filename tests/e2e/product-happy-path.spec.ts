@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
+import { registerCustomer } from "./helpers/session";
 
 async function expectNoSeriousAccessibilityViolations(page: Page) {
   const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
@@ -9,11 +10,7 @@ async function expectNoSeriousAccessibilityViolations(page: Page) {
 
 test("tenant owner can enter the workspace and navigate core tasks", async ({ page }, testInfo) => {
   const mobile = testInfo.project.name.startsWith("mobile");
-  await page.goto("/customer?company=dentline");
-  await page.getByRole("button", { name: /^(Войти по резервному коду|У меня есть PIN-код)$/ }).click();
-  await page.getByLabel("Телефон").fill("+7 700 333 33 33");
-  await page.getByLabel(/^(Резервный код|PIN-код)$/).fill("1234");
-  await page.getByRole("button", { name: "Открыть карту" }).click();
+  await registerCustomer(page);
   await page.getByRole("button", { name: /Показать карту на кассе/ }).click();
   const cashierDialog = page.getByRole("dialog", { name: "Покажите этот код сотруднику" });
   const customerCode = (await cashierDialog.getByText(/^\d{3} \d{3}$/).textContent())?.trim();
@@ -64,14 +61,14 @@ test("tenant owner can enter the workspace and navigate core tasks", async ({ pa
   await expectNoSeriousAccessibilityViolations(page);
 
   if (mobile) await page.getByRole("button", { name: "Открыть меню" }).click();
-  await page.getByRole("link", { name: "Staff Mode", exact: true }).click();
+  await page.getByRole("link", { name: "Обслуживание", exact: true }).click();
   await expect(page).toHaveURL(/\/scanner/);
   await expect(page.getByRole("heading", { name: "Рабочее место сотрудника" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Сканировать QR" })).toBeEnabled();
   await expect(page.getByText("Нет активного филиала")).toHaveCount(0);
   await page.getByLabel(/Код клиента или телефон/).fill(customerCode!);
   await page.getByRole("button", { name: "Найти", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Мадина Тест" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Клиент E2E" })).toBeVisible();
   await expect(page.getByRole("button", { name: /Добавить посещение/ })).toBeEnabled();
   await expect(page.getByRole("button", { name: "Начислить бонусы" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Списать бонусы" })).toBeVisible();
@@ -81,11 +78,7 @@ test("tenant owner can enter the workspace and navigate core tasks", async ({ pa
 });
 
 test("customer opens the wallet and shows cashier QR with fallback code", async ({ page }) => {
-  await page.goto("/customer?company=dentline");
-  await page.getByRole("button", { name: /^(Войти по резервному коду|У меня есть PIN-код)$/ }).click();
-  await page.getByLabel("Телефон").fill("+7 700 333 33 33");
-  await page.getByLabel(/^(Резервный код|PIN-код)$/).fill("1234");
-  await page.getByRole("button", { name: "Открыть карту" }).click();
+  await registerCustomer(page);
 
   await expect(page.getByRole("button", { name: /Показать карту на кассе/ })).toBeVisible();
   await page.getByRole("button", { name: /Показать карту на кассе/ }).click();
