@@ -36,7 +36,7 @@
 }
 
 .connection button svg { width: 17px; height: 17px; }
-.connection button:disabled { opacity: .55; cursor: wait; }
+.connection button:disabled { opacity: .55; cursor: not-allowed; }
 .primary { border: 1px solid var(--guest-primary, var(--accent)); background: var(--guest-primary, var(--accent)); color: #fff; }
 .secondary { border: 1px solid color-mix(in srgb, currentColor 30%, transparent); background: transparent; color: inherit; }
 .connection button:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
