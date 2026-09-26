@@ -25,13 +25,14 @@ export function TelegramConnect() {
   const [status, setStatus] = useState<TelegramStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [statusError, setStatusError] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
       setStatus(await telegramRequest("") as TelegramStatus);
-      setMessage("");
+      setStatusError(false);
     } catch {
-      setMessage("Не удалось проверить подключение Telegram.");
+      setStatusError(true);
     }
   }, []);
 
@@ -41,8 +42,6 @@ export function TelegramConnect() {
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
   }, [refresh]);
-
-  if (!status || (!status.configured && !status.linked)) return null;
 
   async function connect() {
     setBusy(true);
@@ -73,23 +72,33 @@ export function TelegramConnect() {
     <section className={styles.connection} aria-label="Telegram">
       <Send aria-hidden="true" />
       <div className={styles.copy}>
-        <strong>{status.linked ? "Telegram подключён" : "Карта в Telegram"}</strong>
-        <p>{status.linked
+        <strong>{status?.linked ? "Telegram подключён" : "Карта в Telegram"}</strong>
+        <p>{statusError
+          ? "Не удалось проверить подключение. Попробуйте ещё раз."
+          : !status
+          ? "Проверяем доступность бота…"
+          : status.linked
           ? !status.configured
             ? "Бот сейчас недоступен. Вы можете отключить связь с этой картой."
             : status.subscribed
             ? "Сообщения этого бизнеса включены. Отключить их можно командой /stop в боте."
             : "Подтвердите согласие в боте. Если вы уже нажали /stop, отключите Telegram здесь и подключите заново."
-          : "Сначала подтвердите свой номер в боте. Предложения включаются только с вашего согласия."}</p>
+          : status.configured
+          ? "Подтвердите свой номер в боте. Предложения включаются только с вашего согласия."
+          : "Бот сейчас недоступен. Карта продолжит работать в браузере."}</p>
         {message && <small role="alert">{message}</small>}
       </div>
-      {status.linked ? (
+      {statusError ? (
+        <button className={styles.secondary} type="button" onClick={() => void refresh()} disabled={busy}>
+          Повторить
+        </button>
+      ) : status?.linked ? (
         <button className={styles.secondary} type="button" onClick={() => void disconnect()} disabled={busy} title="Отключить Telegram">
           {status.subscribed ? <Check aria-hidden="true" /> : <Unlink aria-hidden="true" />}
           Отключить
         </button>
       ) : (
-        <button className={styles.primary} type="button" onClick={() => void connect()} disabled={busy}>
+        <button className={styles.primary} type="button" onClick={() => void connect()} disabled={busy || !status?.configured}>
           <Send aria-hidden="true" /> Добавить карту в Telegram
         </button>
       )}
