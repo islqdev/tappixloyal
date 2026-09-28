@@ -12,12 +12,14 @@ import {
   Plus,
   RotateCcw,
   ScanLine,
+  Search,
   ShieldCheck,
   UserRound,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { SectionShell } from "./section-shell";
 import { useConfirm } from "./use-confirm";
+import styles from "./staff-scanner.module.css";
 type Customer = {
   id: string;
   firstName: string;
@@ -260,7 +262,7 @@ export function StaffScanner() {
       >
         <main className="staff-operational-screen">
           <header className="staff-service-header">
-            <button onClick={reset}>
+            <button type="button" className={styles.secondary} onClick={reset}>
               <RotateCcw />
               Следующий клиент
             </button>
@@ -475,8 +477,9 @@ export function StaffScanner() {
               />
               <small>Введите 6 цифр с карты или полный номер телефона</small>
             </label>
-            <button disabled={busy}>
-              {busy ? <LoaderCircle className="spin" /> : "Найти"}
+            <button type="submit" className={styles.primary} disabled={busy} aria-busy={busy}>
+              {busy ? <LoaderCircle className="spin" aria-hidden="true" /> : <Search aria-hidden="true" />}
+              Найти
             </button>
           </form>
         </section>

@@ -14,8 +14,13 @@ export function CustomerEmailAccess({ login=false, company="", onAuthenticated }
  const [message,setMessage]=useState("");
  const [delivery,setDelivery]=useState("");
  async function request(path:string,body?:unknown) {
-  const response=await fetch(`${API_URL}/customer/email${path}`,{credentials:"include",method:body?"POST":"GET",headers:{...csrfHeaders("guest"),"Content-Type":"application/json"},...(body?{body:JSON.stringify(body)}:{})});
-  const result=await response.json();
+  let response: Response;
+  try {
+   response=await fetch(`${API_URL}/customer/email${path}`,{credentials:"include",method:body?"POST":"GET",headers:{...csrfHeaders("guest"),"Content-Type":"application/json"},...(body?{body:JSON.stringify(body)}:{})});
+  } catch {
+   throw new Error("Нет связи с сервером. Повторите попытку.");
+  }
+  const result=await response.json().catch(()=>{throw new Error("Сервер вернул неожиданный ответ. Повторите попытку.");});
   if(!response.ok || !result.success)throw new Error(result.error?.message || "Email временно недоступен");
   return result.data;
  }

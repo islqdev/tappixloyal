@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
 API_URL="${API_URL:-http://localhost:8080/api/v1}"
+MAILPIT_URL="${MAILPIT_URL:-http://localhost:8025}"
 fixture_dir=$(mktemp -d)
 trap 'rm -rf "$fixture_dir"' EXIT INT TERM
 
@@ -87,7 +88,7 @@ campaign=$(curl -fsS -X POST -H "Authorization: Bearer $token" -H 'Content-Type:
 campaign_id=$(printf '%s' "$campaign" | jq -r '.data.id')
 curl -fsS -H "Authorization: Bearer $token" "$API_URL/campaigns/$campaign_id/preview" | jq -e '.data.total >= 1' >/dev/null
 curl -fsS -X POST -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '{}' "$API_URL/campaigns/$campaign_id/send" | jq -e '.data.status == "sent" and .data.sent >= 1 and .data.failed == 0' >/dev/null
-curl -fsS http://localhost:8025/api/v1/messages | jq -e --arg subject "$campaign_subject" '.messages | any(.Subject == $subject)' >/dev/null
+curl -fsS "$MAILPIT_URL/api/v1/messages" | jq -e --arg subject "$campaign_subject" '.messages | any(.Subject == $subject)' >/dev/null
 assert_get_json campaign-automations /campaign-automations '.data | length == 6 and ([.[].triggerType] | sort) == (["birthday_bonus","bonus_expiry_3d","winback_30d","near_reward","reward_unlocked","nfc_registration"] | sort)'
 invalid_holdout=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$API_URL/campaigns" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '{"name":"Invalid holdout","subject":"Test","body":"Test","segment":"all","holdoutPercent":3}')
 test "$invalid_holdout" = "422"
