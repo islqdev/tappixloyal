@@ -26,6 +26,7 @@ func (a *api) uploadFile(w http.ResponseWriter, r *http.Request) {
 		fail(w, 413, "FILE_TOO_LARGE", "Файл превышает 10 МБ")
 		return
 	}
+	defer r.MultipartForm.RemoveAll()
 	file, header, err := r.FormFile("file")
 	if err != nil {
 		fail(w, 422, "FILE_REQUIRED", "Выберите файл")
@@ -38,6 +39,14 @@ func (a *api) uploadFile(w http.ResponseWriter, r *http.Request) {
 	extension, ok := allowedContentTypes[contentType]
 	if !ok {
 		fail(w, 422, "FILE_TYPE_NOT_ALLOWED", "Разрешены JPG, PNG, WebP и PDF")
+		return
+	}
+	kind := r.FormValue("kind")
+	if kind == "" || contentType == "application/pdf" {
+		kind = "document"
+	}
+	if kind != "document" && kind != "asset" && kind != "logo" {
+		fail(w, 422, "FILE_KIND_NOT_ALLOWED", "Выберите тип файла: документ, изображение или логотип")
 		return
 	}
 	if _, err = file.Seek(0, io.SeekStart); err != nil {
@@ -66,10 +75,6 @@ func (a *api) uploadFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	claims, _ := r.Context().Value(identityKey).(tokenClaims)
-	kind := r.FormValue("kind")
-	if kind == "" {
-		kind = "asset"
-	}
 	var id string
 	err = a.db.QueryRow(r.Context(), `INSERT INTO files(company_id,uploaded_by,kind,original_name,storage_name,content_type,size_bytes) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id`, claims.CompanyID, claims.Subject, kind, filepath.Base(header.Filename), storageName, contentType, size).Scan(&id)
 	if err != nil {
@@ -80,22 +85,46 @@ func (a *api) uploadFile(w http.ResponseWriter, r *http.Request) {
 	write(w, 201, envelope{Success: true, Data: map[string]any{"id": id, "name": header.Filename, "contentType": contentType, "size": size, "url": "/api/v1/public/files/" + id}})
 }
 func (a *api) publicFile(w http.ResponseWriter, r *http.Request) {
-	var storageName, contentType string
-	err := a.db.QueryRow(r.Context(), `SELECT storage_name,content_type FROM files WHERE id=$1 AND deleted_at IS NULL`, r.PathValue("id")).Scan(&storageName, &contentType)
+	var storageName, contentType, tenant, kind string
+	err := a.db.QueryRow(r.Context(), `SELECT storage_name,content_type,company_id,kind FROM files WHERE id=$1 AND deleted_at IS NULL`, r.PathValue("id")).Scan(&storageName, &contentType, &tenant, &kind)
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
+	cacheControl := "public, max-age=31536000, immutable"
+	// Only explicitly public branding assets may bypass tenant authorization.
+	publicImage := (kind == "asset" || kind == "logo") &&
+		(contentType == "image/jpeg" || contentType == "image/png" || contentType == "image/webp")
+	if !publicImage {
+		cacheControl = "private, no-store"
+		w.Header().Set("Cache-Control", cacheControl)
+		allowed := false
+		a.authenticate(a.requirePermission("files.read", http.HandlerFunc(func(w http.ResponseWriter, authenticated *http.Request) {
+			if companyID(authenticated) != tenant {
+				http.NotFound(w, authenticated)
+				return
+			}
+			allowed = true
+		}))).ServeHTTP(w, r)
+		if !allowed {
+			return
+		}
+	}
 	path := filepath.Join(envValue("UPLOAD_DIR", "/data/uploads"), filepath.Base(storageName))
-	data, err := os.ReadFile(path)
+	file, err := os.Open(path)
 	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer file.Close()
+	stat, err := file.Stat()
+	if err != nil || !stat.Mode().IsRegular() {
 		http.NotFound(w, r)
 		return
 	}
 	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-	w.WriteHeader(200)
-	_, _ = w.Write(data)
+	w.Header().Set("Cache-Control", cacheControl)
+	http.ServeContent(w, r, storageName, stat.ModTime(), file)
 }
 func (a *api) listFiles(w http.ResponseWriter, r *http.Request) {
 	rows, err := a.db.Query(r.Context(), `SELECT id,kind,original_name,content_type,size_bytes,created_at FROM files WHERE company_id=$1 AND deleted_at IS NULL ORDER BY created_at DESC`, companyID(r))

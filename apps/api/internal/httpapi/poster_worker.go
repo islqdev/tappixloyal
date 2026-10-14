@@ -15,6 +15,9 @@ import (
 )
 
 func queuePosterDaily(ctx context.Context, db *pgxpool.Pool) error {
+	if !posIntegrationsEnabled() {
+		return nil
+	}
 	_, err := db.Exec(ctx, `INSERT INTO integration_jobs(company_id,connection_id,job_type,resource,idempotency_key,payload)
 		SELECT company_id,id,'poster_reconciliation','transactions','poster-daily:'||id||':'||current_date,jsonb_build_object('date',current_date)
 		FROM integration_connections WHERE provider='poster' AND status IN('active','degraded') AND deleted_at IS NULL
@@ -23,6 +26,9 @@ func queuePosterDaily(ctx context.Context, db *pgxpool.Pool) error {
 }
 
 func processNextPosterJob(ctx context.Context, db *pgxpool.Pool, key []byte, client *http.Client) error {
+	if !posIntegrationsEnabled() {
+		return nil
+	}
 	var jobID, companyID, connectionID, jobType, externalAccount string
 	var encrypted []byte
 	var config json.RawMessage

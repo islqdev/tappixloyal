@@ -1,0 +1,43 @@
+groups:
+  - name: tappix-probes
+    rules:
+      - alert: TappixEndpointDown
+        expr: probe_success{job=~"tappix-web|tappix-health|tappix-public"} == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "Tappix endpoint is unavailable"
+          description: "{{ $labels.instance }} failed HTTP, content or TLS checks for two minutes. Check DNS, proxy and /health."
+          runbook_url: "docs/runbooks/tappix-alerts.md#endpoint-down"
+      - alert: TappixProbeMissing
+        expr: up{job=~"tappix-web|tappix-health|tappix-public"} == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "Tappix availability probe is not reporting"
+          description: "Check the blackbox container and Prometheus targets; this is a monitoring failure, not proof of an application outage."
+          runbook_url: "docs/runbooks/tappix-alerts.md#monitoring-down"
+      - alert: TappixTLSExpiring
+        expr: (probe_ssl_earliest_cert_expiry{job="tappix-public"} - time() < 7 * 86400) and on(instance, job) (probe_success{job="tappix-public"} == 1)
+        for: 30m
+        labels: {severity: warning}
+        annotations:
+          summary: "Tappix TLS certificate expires in less than seven days"
+          description: "Check Caddy renewal, ACME reachability and DNS before HTTPS expires."
+          runbook_url: "docs/runbooks/tappix-alerts.md#tls-expiring"
+      - alert: TappixAlertmanagerDown
+        expr: up{job="alertmanager"} == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "Alertmanager is unavailable"
+          description: "This alert cannot reliably use the failed receiver. Check the independent external monitor and alertmanager logs."
+          runbook_url: "docs/runbooks/tappix-alerts.md#monitoring-down"
+      - alert: TappixNotificationFailures
+        expr: sum(increase(alertmanager_notifications_failed_total[10m])) > 0
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: "Alert notifications are failing"
+          description: "Check receiver credentials, chat access and outbound connectivity; verify through an independent channel."
+          runbook_url: "docs/runbooks/tappix-alerts.md#monitoring-down"

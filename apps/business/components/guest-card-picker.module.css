@@ -1,0 +1,17 @@
+.backdrop { position: fixed; inset: 0; z-index: 120; background: #0009; padding: 16px; display: grid; place-items: center; }
+.dialog { width: min(100%, 448px); max-height: calc(100dvh - 32px); overflow: auto; padding: 20px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); }
+.dialog header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.dialog h2 { margin: 0; font-size: 22px; }
+.dialog button { min-width: 44px; min-height: 44px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-subtle); color: var(--text); display: inline-flex; gap: 8px; align-items: center; justify-content: center; }
+.dialog p { font-size: 14px; line-height: 1.5; color: var(--text-muted); }
+.cards { display: grid; gap: 10px; margin: 20px 0; }
+.cards a { display: flex; align-items: center; gap: 12px; padding: 16px 12px; border: 1px solid var(--border); border-radius: 8px; color: var(--text); background: var(--surface-subtle); text-decoration: none; }
+.cards a[aria-current] { border-color: var(--focus); }
+.cards a > span:nth-child(2) { flex: 1; min-width: 0; }
+.cards strong { display: block; font-size: 15px; overflow-wrap: anywhere; }
+.cards small { display: block; margin-top: 5px; color: var(--text-muted); font-size: 12px; }
+.cards svg { width: 20px; flex: none; }
+.mark { display: grid; place-items: center; width: 36px; height: 40px; color: var(--focus); flex: none; }
+.dialog details { border-top: 1px solid var(--border); padding-top: 14px; }
+.dialog summary { cursor: pointer; padding: 8px 0; font-size: 14px; }
+@media(max-width:360px) { .dialog { padding: 16px; } .mark { display: none; } }

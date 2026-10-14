@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/tappix/platform/apps/api/internal/testutil"
 )
 
 func TestStaffCustomerLookupSupportsCodeQRAndPhone(t *testing.T) {
@@ -21,13 +22,13 @@ func TestStaffCustomerLookupSupportsCodeQRAndPhone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	t.Cleanup(db.Close)
 
 	var company, staff, customer, definition, rule string
 	if err = db.QueryRow(t.Context(), `INSERT INTO companies(name,slug) VALUES('Staff Mode QA','staff-mode-'||replace(gen_random_uuid()::text,'-','')) RETURNING id`).Scan(&company); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _, _ = db.Exec(context.Background(), `DELETE FROM companies WHERE id=$1`, company) })
+	testutil.CompanyCleanup(t, db, company, "audit_logs", "customer_rewards", "customer_reward_progress", "reward_rules", "reward_definitions", "customers", "users")
 	if err = db.QueryRow(t.Context(), `INSERT INTO users(company_id,first_name,email,password_hash,role,status) VALUES($1,'Cashier','cashier-'||gen_random_uuid()::text||'@example.com','test','employee','active') RETURNING id`, company).Scan(&staff); err != nil {
 		t.Fatal(err)
 	}
@@ -77,5 +78,28 @@ func TestStaffCustomerLookupSupportsCodeQRAndPhone(t *testing.T) {
 				t.Fatalf("staff response exposed the full phone: %q", body.Data.PhoneMasked)
 			}
 		})
+	}
+}
+
+func TestStaffModeFixtureCleanup(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("requires isolated database")
+	}
+	db, err := pgxpool.New(t.Context(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var before, after int
+	if err := db.QueryRow(t.Context(), `SELECT count(*) FROM companies WHERE name='Staff Mode QA'`).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("fixture", TestStaffCustomerLookupSupportsCodeQRAndPhone)
+	if err := db.QueryRow(t.Context(), `SELECT count(*) FROM companies WHERE name='Staff Mode QA'`).Scan(&after); err != nil {
+		t.Fatal(err)
+	}
+	if after != before {
+		t.Fatal("staff fixture leaked a company after cleanup")
 	}
 }

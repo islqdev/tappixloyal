@@ -1,0 +1,12 @@
+.confetti { position: fixed; inset: 0; overflow: hidden; z-index: 140; pointer-events: none; contain: strict; }
+.confetti i { position: absolute; top: -20px; left: var(--x); width: 7px; height: 12px; border-radius: 1px; animation: fall 2600ms cubic-bezier(.2,.5,.65,1) var(--delay) both; }
+.confetti i:nth-child(3n) { width: 9px; height: 9px; border-radius: 50%; }
+.confetti i:nth-child(4n) { width: 5px; height: 16px; }
+.notice { position: fixed; bottom: calc(114px + env(safe-area-inset-bottom,0px)); left: 50%; transform: translateX(-50%); z-index: 141; width: max-content; max-width: calc(100% - 32px); display: flex; align-items: center; gap: 12px; padding: 14px 18px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); box-shadow: 0 8px 30px #0002; pointer-events: none; }
+.notice svg { width: 24px; flex: none; color: var(--focus); }
+.notice strong { display: block; font-size: 15px; }
+.notice small { display: block; margin-top: 4px; font-size: 12px; color: var(--text-muted); }
+@keyframes fall { 0% { opacity: 0; transform: translate3d(0,-20px,0) rotate(0); } 12% { opacity: 1; } 80% { opacity: 1; } 100% { opacity: 0; transform: translate3d(var(--drift),100dvh,0) rotate(var(--turn)); } }
+.notice { animation: notice-in 240ms ease-out both; }
+@keyframes notice-in { from { translate: 0 10px; } to { translate: 0 0; } }
+@media(prefers-reduced-motion:reduce) { .confetti { display: none; } .notice { animation: none; } }

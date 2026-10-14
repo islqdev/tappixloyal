@@ -60,7 +60,7 @@ describe("LoyaltyMetrics", () => {
     // Длина дорожек должна соответствовать отношению сумм, иначе картинка
     // противоречит подписям рядом с ней. Значение безразмерное — оно уходит
     // в scaleX(), и «%» здесь сломал бы трансформацию молча.
-    const [member, guest] = [...container.querySelectorAll(".apple-compare i")];
+    const [member, guest] = [...container.querySelectorAll<HTMLElement>(".apple-compare i")];
     expect(member.style.getPropertyValue("--al-fill")).toBe("1.000");
     expect(guest.style.getPropertyValue("--al-fill")).toBe("0.605");
   });

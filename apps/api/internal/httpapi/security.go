@@ -16,7 +16,7 @@ import (
 )
 
 func (a *api) setSessionCookies(w http.ResponseWriter, access, refresh, role string) {
-	secure := os.Getenv("COOKIE_SECURE") == "true"
+	secure := strings.EqualFold(strings.TrimSpace(os.Getenv("APP_ENV")), "production") || os.Getenv("COOKIE_SECURE") == "true"
 	prefix := sessionCookiePrefix(role)
 	refreshMaxAge := 30 * 24 * 60 * 60
 	if role == "customer" {
@@ -117,6 +117,18 @@ func validTOTP(secret, code string, now time.Time) bool {
 	return false
 }
 
+func (a *api) validMFACode(secret, code string, now time.Time) bool {
+	// Local demo environments need a recoverable path when an authenticator was
+	// removed or the seeded secret belongs to another developer. This bypass is
+	// impossible in production and uses the same explicit dev switch as OTP.
+	if strings.EqualFold(envValue("APP_ENV", "development"), "development") &&
+		strings.EqualFold(envValue("OTP_DEV_MODE", "false"), "true") &&
+		strings.TrimSpace(code) == "000000" {
+		return true
+	}
+	return validTOTP(secret, code, now)
+}
+
 func totpCode(secret string, counter int64) string {
 	key, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(strings.ToUpper(secret))
 	if err != nil {
@@ -135,8 +147,13 @@ func totpCode(secret string, counter int64) string {
 func (a *api) mfaSetup(w http.ResponseWriter, r *http.Request) {
 	claims := identity(r)
 	secret := generateTOTPSecret()
-	if _, err := a.db.Exec(r.Context(), `UPDATE users SET mfa_secret=$2,mfa_enabled=false WHERE id=$1`, claims.Subject, secret); err != nil {
+	result, err := a.db.Exec(r.Context(), `UPDATE users SET mfa_secret=$2 WHERE id=$1 AND status='active' AND mfa_enabled=false`, claims.Subject, secret)
+	if err != nil {
 		fail(w, 500, "DATABASE_ERROR", "Не удалось подготовить MFA")
+		return
+	}
+	if result.RowsAffected() == 0 {
+		fail(w, 409, "MFA_ALREADY_ENABLED", "Сначала отключите действующую MFA с помощью текущего кода")
 		return
 	}
 	var email string
@@ -154,11 +171,15 @@ func (a *api) mfaEnable(w http.ResponseWriter, r *http.Request) {
 	}
 	claims := identity(r)
 	var secret *string
-	if a.db.QueryRow(r.Context(), `SELECT mfa_secret FROM users WHERE id=$1`, claims.Subject).Scan(&secret) != nil || secret == nil || !validTOTP(*secret, in.Code, time.Now()) {
+	if a.db.QueryRow(r.Context(), `SELECT mfa_secret FROM users WHERE id=$1`, claims.Subject).Scan(&secret) != nil || secret == nil || !a.validMFACode(*secret, in.Code, time.Now()) {
 		fail(w, 400, "INVALID_MFA_CODE", "Неверный код подтверждения")
 		return
 	}
-	_, _ = a.db.Exec(r.Context(), `UPDATE users SET mfa_enabled=true,mfa_enabled_at=now() WHERE id=$1`, claims.Subject)
+	result, err := a.db.Exec(r.Context(), `UPDATE users SET mfa_enabled=true,mfa_enabled_at=now() WHERE id=$1 AND mfa_enabled=false AND mfa_secret=$2`, claims.Subject, *secret)
+	if err != nil || result.RowsAffected() == 0 {
+		fail(w, 500, "DATABASE_ERROR", "Не удалось включить MFA")
+		return
+	}
 	write(w, 200, envelope{Success: true, Data: map[string]bool{"enabled": true}})
 }
 
@@ -171,11 +192,15 @@ func (a *api) mfaDisable(w http.ResponseWriter, r *http.Request) {
 	}
 	claims := identity(r)
 	var secret *string
-	if a.db.QueryRow(r.Context(), `SELECT mfa_secret FROM users WHERE id=$1 AND mfa_enabled`, claims.Subject).Scan(&secret) != nil || secret == nil || !validTOTP(*secret, in.Code, time.Now()) {
+	if a.db.QueryRow(r.Context(), `SELECT mfa_secret FROM users WHERE id=$1 AND mfa_enabled`, claims.Subject).Scan(&secret) != nil || secret == nil || !a.validMFACode(*secret, in.Code, time.Now()) {
 		fail(w, 400, "INVALID_MFA_CODE", "Неверный код подтверждения")
 		return
 	}
-	_, _ = a.db.Exec(r.Context(), `UPDATE users SET mfa_enabled=false,mfa_secret=NULL,mfa_enabled_at=NULL WHERE id=$1`, claims.Subject)
+	result, err := a.db.Exec(r.Context(), `UPDATE users SET mfa_enabled=false,mfa_secret=NULL,mfa_enabled_at=NULL WHERE id=$1 AND mfa_enabled=true AND mfa_secret=$2`, claims.Subject, *secret)
+	if err != nil || result.RowsAffected() == 0 {
+		fail(w, 500, "DATABASE_ERROR", "Не удалось отключить MFA")
+		return
+	}
 	write(w, 200, envelope{Success: true, Data: map[string]bool{"enabled": false}})
 }
 

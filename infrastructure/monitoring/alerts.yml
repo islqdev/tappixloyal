@@ -1,33 +1,60 @@
 groups:
   - name: tappix
     rules:
+      - alert: TappixTrafficRejected
+        expr: sum(increase(tappix_traffic_rejections_total{reason=~"rate_limit|capacity"}[5m])) > 100
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: "Tappix is rejecting sustained excess traffic"
+          runbook_url: "docs/runbooks/traffic-and-spending.md"
+      - alert: TappixTrafficProtectionUnavailable
+        expr: sum(increase(tappix_traffic_rejections_total{reason="limiter_unavailable"}[5m])) > 0
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: "Tappix is failing closed because traffic protection is unavailable"
+          runbook_url: "docs/runbooks/traffic-and-spending.md"
       - alert: TappixAPIDown
         expr: up{job="tappix-api"} == 0
         for: 2m
         labels: {severity: critical}
-        annotations: {summary: "Tappix API metrics endpoint is unavailable"}
+        annotations:
+          summary: "Tappix API metrics endpoint is unavailable"
+          description: "Check API readiness and the metrics token; a metrics authorization error is not necessarily an API outage."
+          runbook_url: "docs/runbooks/tappix-alerts.md#api-and-dependencies"
       - alert: TappixAPI5xx
         expr: sum(increase(tappix_http_requests_total{status_class="5xx"}[5m])) > 5
         for: 5m
         labels: {severity: warning}
-        annotations: {summary: "Tappix API is returning elevated 5xx responses"}
+        annotations:
+          summary: "Tappix API is returning elevated 5xx responses"
+          runbook_url: "docs/runbooks/tappix-alerts.md#errors-and-latency"
       - alert: TappixWorkersNotReady
         expr: tappix_workers_ready == 0
         for: 5m
         labels: {severity: critical}
-        annotations: {summary: "Tappix background workers are not ready"}
+        annotations:
+          summary: "Tappix background workers are not ready"
+          runbook_url: "docs/runbooks/tappix-alerts.md#api-and-dependencies"
       - alert: TappixDependencyDown
         expr: tappix_dependency_up == 0
         for: 2m
         labels: {severity: critical}
-        annotations: {summary: "A required Tappix dependency is unavailable"}
+        annotations:
+          summary: "A required Tappix dependency is unavailable"
+          runbook_url: "docs/runbooks/tappix-alerts.md#api-and-dependencies"
       - alert: TappixAPILatencyHigh
         expr: sum(rate(tappix_http_request_duration_seconds_sum[5m])) / sum(rate(tappix_http_requests_total[5m])) > 1
         for: 10m
         labels: {severity: warning}
-        annotations: {summary: "Tappix average API latency is above one second"}
+        annotations:
+          summary: "Tappix average API latency is above one second"
+          runbook_url: "docs/runbooks/tappix-alerts.md#errors-and-latency"
       - alert: TappixIntegrationFailures
         expr: tappix_integration_jobs_failed_last_hour > 0
         for: 5m
         labels: {severity: warning}
-        annotations: {summary: "Tappix integration jobs are failing"}
+        annotations:
+          summary: "Tappix integration jobs are failing"
+          runbook_url: "docs/runbooks/tappix-alerts.md#api-and-dependencies"

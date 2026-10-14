@@ -1,10 +1,12 @@
 [Unit]
 Description=Daily Tappix PostgreSQL backup
+# Installing this unit does not enable it. Enable explicitly after a manual drill.
 
 [Timer]
 OnCalendar=*-*-* 02:15:00 UTC
 Persistent=true
 RandomizedDelaySec=15m
+Unit=tappix-backup.service
 
 [Install]
 WantedBy=timers.target

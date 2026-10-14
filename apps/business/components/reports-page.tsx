@@ -373,12 +373,10 @@ export function ReportsPage() {
             if (event.target === event.currentTarget) setOpen(false);
           }}
         >
+          <div className="report-dialog-frame" role="dialog" aria-modal="true" aria-labelledby="report-dialog-title">
           <form
             ref={reportDialog}
             className="report-dialog"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="report-dialog-title"
             onSubmit={create}
           >
             <header>
@@ -490,6 +488,7 @@ export function ReportsPage() {
               </button>
             </footer>
           </form>
+          </div>
         </div>
       )}
     {dialog}</SectionShell>

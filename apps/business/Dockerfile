@@ -2,14 +2,20 @@ FROM node:22-alpine AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY apps/business/package.json apps/business/package.json
+COPY packages/next-lint-glob ./packages/next-lint-glob
 RUN npm ci
 
 FROM node:22-alpine AS build
 WORKDIR /app
 ARG NEXT_PUBLIC_API_URL=/api/v1
+ARG NEXT_PUBLIC_POS_INTEGRATIONS_ENABLED=false
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
+ENV NEXT_PUBLIC_POS_INTEGRATIONS_ENABLED=$NEXT_PUBLIC_POS_INTEGRATIONS_ENABLED
 COPY --from=deps /app/node_modules ./node_modules
-COPY . .
+COPY --from=deps /app/apps/business ./apps/business
+COPY --from=deps /app/packages/next-lint-glob ./packages/next-lint-glob
+COPY package.json package-lock.json ./
+COPY apps/business ./apps/business
 RUN npm --workspace @tappix/business run build
 
 FROM node:22-alpine AS runner

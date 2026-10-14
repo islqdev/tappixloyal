@@ -1,0 +1,46 @@
+.login-public-nav {
+  position: absolute;
+  top: 16px;
+  left: 20px;
+  right: 20px;
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.login-public-nav a { color: var(--ink); min-height: 44px; display: inline-flex; align-items: center; }
+.business-login { position: relative; padding-top: 76px; }
+.guest-recovery {
+  max-width: 480px;
+  margin: 48px auto;
+  padding: 24px;
+  display: grid;
+  gap: 16px;
+  color: var(--ink);
+}
+.guest-recovery h1 { font-size: 26px; line-height: 1.2; margin: 0; }
+.guest-recovery p { line-height: 1.6; margin: 0; }
+.guest-recovery a { color: inherit; min-height: 44px; display: flex; align-items: center; }
+.guest-recovery button { min-height: 44px; padding: 10px 16px; border: 1px solid currentColor; border-radius: 8px; color: inherit; background: transparent; font: inherit; }
+.nfc-grid > *, .nfc-card header > div, .nfc-card-stats,
+.mvp-settings-layout > *, .mvp-settings-main > *, .mvp-settings-grid > *,
+.file-layout > *, .upload-card label { min-width: 0; }
+.nfc-card h2, .nfc-card header small, .nfc-status { overflow-wrap: anywhere; }
+.nfc-status { flex-wrap: wrap; }
+.nfc-link { min-width: 0; max-width: 100%; }
+.nfc-link button, .nfc-link a { flex-shrink: 0; }
+.mvp-settings-card input:not([type=checkbox]):not([type=radio]):not([type=color]),
+.mvp-settings-card textarea, .mvp-settings-card select,
+.upload-card input { width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; }
+.mvp-settings-title > div, .mvp-settings-links span, .mvp-extension-grid span { min-width: 0; overflow-wrap: anywhere; }
+.mvp-settings-title > span { flex-shrink: 0; }
+.brand-upload { position: relative; min-width: 0; }
+.brand-upload input[type=file] { inset: 0; width: 100%; height: 100%; }
+@media (max-width: 900px) { .nfc-grid { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 920px) { .mvp-settings-layout { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 800px) { .file-layout { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 620px) {
+  .mvp-settings-grid { grid-template-columns: minmax(0, 1fr); }
+  .nfc-card > footer { flex-wrap: wrap; }
+  .nfc-visual { gap: 12px; padding: 12px; }
+}

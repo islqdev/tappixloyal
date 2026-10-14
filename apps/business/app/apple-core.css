@@ -46,7 +46,7 @@
   --ap-spring: 420ms cubic-bezier(.32, .72, 0, 1);
   --ap-quick: 180ms cubic-bezier(.32, .72, 0, 1);
 
-  --ap-sidebar: 268px;
+  --ap-sidebar: 252px;
   --ap-gutter: clamp(20px, 3vw, 40px);
 
   /* 44pt — минимальная цель нажатия по HIG. Держится переменной, чтобы её
@@ -114,8 +114,8 @@
 .product-shell .product-sidebar {
   display: flex;
   flex-direction: column;
-  gap: 20px;
-  padding: 20px 12px;
+  gap: 18px;
+  padding: 18px 12px;
   background: var(--nav);
   border-right: 1px solid var(--nav-border);
   color: var(--nav-text);
@@ -538,13 +538,33 @@
   min-height: var(--ap-touch);
   padding: 0 12px;
   border: 1px solid var(--ap-hairline);
-  border-radius: 999px;
+  border-radius: var(--ap-radius-control);
   background: var(--surface);
   font: inherit;
   font-size: var(--ap-caption);
   color: var(--text-muted);
   cursor: pointer;
   transition: background var(--ap-quick), border-color var(--ap-quick);
+}
+.product-shell .product-theme-toggle {
+  display: grid;
+  place-items: center;
+  width: var(--ap-touch);
+  height: var(--ap-touch);
+  flex: none;
+  border: 1px solid var(--ap-hairline);
+  border-radius: var(--ap-radius-control);
+  background: var(--surface);
+  color: var(--text-muted);
+}
+.product-shell .product-theme-toggle:hover {
+  background: var(--surface-subtle);
+  color: var(--text);
+}
+.product-shell .product-theme-toggle svg { width: 18px; height: 18px; }
+.product-shell .product-theme-toggle:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
 }
 .product-shell .product-command:hover {
   background: var(--surface-subtle);
@@ -569,15 +589,20 @@
   gap: 7px;
   min-height: var(--ap-touch);
   padding: 0 16px;
-  border-radius: 999px;
-  background: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--border));
+  border-radius: var(--ap-radius-control);
+  background: var(--surface);
   font-size: var(--ap-caption);
   font-weight: 550;
-  color: #fff;
+  color: var(--accent);
   text-decoration: none;
   transition: background var(--ap-quick), transform var(--ap-quick);
 }
-.product-shell .header-scanner:hover { background: var(--accent-hover); }
+.product-shell .header-scanner:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-hover);
+}
 .product-shell .header-scanner:active { transform: scale(.97); }
 .product-shell .header-scanner svg {
   width: 16px;
@@ -659,7 +684,7 @@
   background: var(--ap-wash);
   font-family: inherit;
   font-size: var(--ap-micro);
-  color: var(--text-muted);
+  color: var(--text);
   flex: none;
 }
 .product-shell .command-panel > div {
@@ -790,20 +815,61 @@
 
 @media (max-width: 620px) {
 .product-shell .ui-page-header {
+    display: grid;
+    grid-template-columns: var(--ap-touch) minmax(0, 1fr) calc(var(--ap-touch) * 2 + 8px);
+    align-items: center;
+    gap: 8px;
+    height: auto;
+    min-height: 72px;
     padding: 12px 18px;
+  }
+  .product-shell .ui-page-heading {
+    grid-column: 2;
+    order: initial;
+    flex-basis: auto;
+  }
+  .product-shell .ui-page-actions {
+    grid-column: 3;
+    order: initial;
+    width: auto;
+    margin-left: 0;
+    overflow: visible;
+  }
+  .product-shell .product-user {
+    gap: 8px;
+  }
+  .product-shell .product-command {
+    width: var(--ap-touch);
+    height: var(--ap-touch);
+    padding: 0;
+    justify-content: center;
   }
 .product-shell .product-main > section {
     padding: 20px 18px 56px;
   }
 
-  /* Подпись «Сканер» намеренно остаётся: это голый текстовый узел, и он же
-   * служит доступным именем ссылки. Спрятать его — повторить ошибку, из-за
-   * которой кнопка поиска осталась без имени (см. aria-label в section-shell). */
+  /* На телефоне остаётся только пиктограмма: доступное имя ссылки продолжает
+   * давать её текстовый узел, скрытый визуально через нулевой кегль. */
 .product-shell .header-scanner {
-    padding: 0 13px;
+    width: var(--ap-touch);
+    padding: 0;
+    justify-content: center;
+    overflow: hidden;
+    font-size: 0;
   }
 }
 
+
+@media (max-width: 380px) {
+  .product-shell .loyalty-page-v11 > .ui-page-header .ui-page-heading {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .product-shell .loyalty-page-v11 > .ui-page-header .product-menu-toggle,
+  .product-shell .loyalty-page-v11 > .ui-page-header .ui-page-actions {
+    grid-row: 1;
+  }
+}
 
 /* ────────────  Шапка раздела аналитики  ──────────── */
 /* premium-v12 красит .analytics-workspace-header коричневым градиентом
@@ -1154,4 +1220,22 @@
 }
 .product-shell .nfc-overview p {
   color: var(--text-muted);
+}
+
+.product-shell .pricing-card .pricing-contact {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--app-accent);
+  color: #fff;
+  font-weight: 750;
+  text-align: center;
+  text-decoration: none;
+}
+.product-shell .pricing-card .pricing-contact:focus-visible {
+  outline: 3px solid var(--app-accent);
+  outline-offset: 3px;
 }

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { connection } from "next/server";
 import "./tokens.css";
 import "./globals.css";
 import "./modal.css";
@@ -53,16 +54,19 @@ import "./product-polish-v10.css";
 import "./confirm-dialog.css";
 import "./auth-gate.css";
 import "./product-redesign-v11.css";
-import "./marketing.css";
 import "./stage2.css";
 import "./premium-v12.css";
 import "./apple-core.css";
 import "./apple-loyalty.css";
 import "./apple-overview.css";
 import "./apple-customers.css";
+import "./dark-theme.css";
+import "./release-hardening.css";
 
 export const metadata: Metadata = { title: "Tappix — бизнес-панель", description: "Управление клиентами и программой лояльности" };
 
-export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+  // Per-request CSP nonces must also be applied to Next's inline bootstrap scripts.
+  await connection();
   return <html lang="ru"><body>{children}</body></html>;
 }

@@ -4,41 +4,55 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import {
   BarChart3,
+  Bell,
   Building2,
+  CalendarDays,
   Camera,
   Check,
   ChevronDown,
   CreditCard,
+  FileText,
   Gift,
   Menu,
   LayoutDashboard,
   LogOut,
+  Moon,
   Plug,
   Search,
   Send,
   Settings,
+  ShieldCheck,
+  Smartphone,
+  Sun,
   Users,
   X,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { api, logout } from "@/lib/api";
+import { api, checkApiCompatibility, logout } from "@/lib/api";
+import type { ApiCompatibility } from "@/lib/api";
 import { workspaceRoleLabel } from "@/lib/labels";
+import { POS_INTEGRATIONS_ENABLED } from "@/lib/pos-integrations";
 import { PageHeader } from "./ui-system";
 import { useDialogFocusTrap } from "./use-dialog-focus-trap";
 
 const items: readonly (readonly [string, readonly (readonly [string, LucideIcon, string])[]])[] = [
-  ["Работа", [["/", LayoutDashboard, "Обзор"], ["/customers", Users, "Клиенты"], ["/loyalty", Gift, "Программа лояльности"], ["/campaigns", Send, "Кампании"], ["/analytics", BarChart3, "Аналитика"]]],
-  ["Управление", [["/integrations", Plug, "Интеграции"], ["/scanner", Camera, "Staff Mode"], ["/branches", Building2, "Филиалы"]]],
+  ["Работа", [["/", LayoutDashboard, "Обзор"], ["/customers", Users, "Клиенты"], ["/scanner", Camera, "Обслуживание"], ["/loyalty", Gift, "Программа лояльности"]]],
+  ["Рост бизнеса", [["/campaigns", Send, "Рассылки"], ["/analytics", BarChart3, "Аналитика"], ["/reports", FileText, "Отчёты по клиентам"]]],
+  ["Организация", [["/branches", Building2, "Филиалы"], ["/employees", Users, "Команда"], ["/devices", Smartphone, "QR и NFC"], ...(POS_INTEGRATIONS_ENABLED ? [["/integrations", Plug, "Интеграции"] as const] : [])]],
   ["Аккаунт", [["/settings", Settings, "Настройки"], ["/subscription", CreditCard, "Тариф и оплата"]]],
 ] as const;
-const settingsRoutes = new Set([
-  "/employees",
-  "/bookings",
-  "/api-keys",
-  "/files",
-  "/modules",
-  "/audit",
-]);
+const extraItems: readonly (readonly [string, LucideIcon, string])[] = [
+  ["/bookings", CalendarDays, "Онлайн-запись"],
+  ["/notifications", Bell, "Уведомления"],
+  ["/risk-center", ShieldCheck, "Проверка операций"],
+  ["/audit", FileText, "Журнал действий"],
+  ["/website", LayoutDashboard, "Сайт компании"],
+  ["/reviews", Users, "Отзывы"],
+  ["/referrals", Users, "Рекомендации"],
+  ["/files", FileText, "Файлы"],
+  ["/modules", Plug, "Дополнения"],
+  ["/onboarding", Check, "Настройка запуска"],
+];
 type Workspace = {
   id: string;
   name: string;
@@ -51,12 +65,6 @@ type Identity = {
   role: string;
   firstName: string;
   lastName: string;
-};
-type SwitchResult = {
-  accessToken: string;
-  refreshToken: string;
-  companyId: string;
-  role: string;
 };
 
 export function SectionShell({
@@ -74,12 +82,17 @@ export function SectionShell({
 }) {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [switchingWorkspace, setSwitchingWorkspace] = useState(false);
+  const [switchError, setSwitchError] = useState("");
   const [navOpen, setNavOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
   const [commandQuery, setCommandQuery] = useState("");
   const [identity, setIdentity] = useState<Identity | null>(null);
   const [checkingSession, setCheckingSession] = useState(true);
   const [unreachable, setUnreachable] = useState(false);
+  const [compatibility, setCompatibility] = useState<ApiCompatibility | "checking">("checking");
+  const [theme, setTheme] = useState<"light" | "dark">("light");
+  const [themeReady, setThemeReady] = useState(false);
   const commandTrigger = useRef<HTMLButtonElement>(null);
   const commandDialog = useDialogFocusTrap<HTMLDivElement>(commandOpen, closeCommand);
   useEffect(() => {
@@ -97,7 +110,25 @@ export function SectionShell({
       .catch(() => setUnreachable(true))
       .finally(() => setCheckingSession(false));
   }, []);
+  useEffect(() => {
+    let active = true;
+    void checkApiCompatibility().then((status) => {
+      if (active) setCompatibility(status);
+    });
+    return () => { active = false; };
+  }, []);
+  useEffect(() => {
+    const saved = window.localStorage.getItem("tappix:theme");
+    if (saved === "light" || saved === "dark") setTheme(saved);
+    setThemeReady(true);
+  }, []);
+  useEffect(() => {
+    if (!themeReady) return;
+    document.documentElement.dataset.theme = theme;
+    window.localStorage.setItem("tappix:theme", theme);
+  }, [theme, themeReady]);
   const fullName = identity ? [identity.firstName, identity.lastName].filter(Boolean).join(" ") : "";
+  const compatibilityProblem = compatibility === "outdated" || compatibility === "unavailable";
   // The shortcut listener is bound once, so it reads the palette's state here
   // rather than from a stale closure.
   const commandOpenRef = useRef(commandOpen);
@@ -123,15 +154,16 @@ export function SectionShell({
   }, []);
   const current =
     workspaces.find((workspace) => workspace.current) || workspaces[0];
-  const selected = settingsRoutes.has(active) && active !== "/employees" ? "/settings" : active;
+  // Each destination owns its selected state. Grouping service routes under
+  // Settings made navigation feel as if another tab had opened.
+  const selected = active;
   // Until the role is confirmed, show only the group both roles share. Rendering
   // the full owner navigation first briefly offered an employee links they
   // cannot use.
   const visibleItems = !identity ? [items[0]] : identity.role === "employee"
     ? [["Работа", [["/scanner", Camera, "Staff Mode"]]]] as const
     : items;
-  const commandItems = visibleItems
-    .flatMap(([, links]) => links)
+  const commandItems = [...visibleItems.flatMap(([, links]) => links), ...(identity?.role === "company_owner" ? extraItems : [])]
     .filter(([, , label]) => label.toLocaleLowerCase("ru-RU").includes(commandQuery.trim().toLocaleLowerCase("ru-RU")));
   function closeCommand() {
     setCommandOpen(false);
@@ -150,14 +182,16 @@ export function SectionShell({
       setMenuOpen(false);
       return;
     }
-    const result = await api<SwitchResult>(`/workspaces/${id}/switch`, {
-      method: "POST",
-    });
-    sessionStorage.setItem("tappix_access", result.accessToken);
-    sessionStorage.setItem("tappix_refresh", result.refreshToken);
-    // The profile is read back from /auth/me after the reload, so there is no
-    // cached copy to keep in sync here.
-    window.location.assign("/");
+    setSwitchingWorkspace(true);
+    setSwitchError("");
+    try {
+      await api(`/workspaces/${id}/switch`, { method: "POST" });
+      // Reload all tenant-scoped state without retaining the previous workspace.
+      window.location.replace("/");
+    } catch (error) {
+      setSwitchError(error instanceof Error ? error.message : "Не удалось сменить компанию");
+      setSwitchingWorkspace(false);
+    }
   }
   if (checkingSession) {
     return <main className="session-check" aria-busy="true" aria-live="polite"><span className="session-check-mark">T</span><strong>Проверяем доступ…</strong></main>;
@@ -188,10 +222,12 @@ export function SectionShell({
           {menuOpen && (
             <div className="workspace-menu" role="menu">
               <small>Рабочие пространства</small>
+              {switchError && <p role="alert">{switchError}</p>}
               {workspaces.map((workspace) => (
                 <button
                   role="menuitem"
                   key={workspace.id}
+                  disabled={switchingWorkspace}
                   onClick={() => void switchWorkspace(workspace.id)}
                 >
                   <span className="workspace-logo">
@@ -230,13 +266,14 @@ export function SectionShell({
             <Link aria-current={selected === href ? "page" : undefined} className={selected === href ? "current" : ""} href={href} key={href} onClick={() => setNavOpen(false)}><Icon />{label}</Link>
           ))}</div></div>)}
         </nav>
-        <div className={`sidebar-meta ${unreachable ? "is-offline" : ""}`} role="status">
-          <span className={unreachable ? "offline-dot" : identity ? "online-dot" : "pending-dot"} />
-          {unreachable ? "Нет связи с сервером" : identity ? "Система работает" : "Проверяем соединение…"}
+        <div className={`sidebar-meta ${unreachable || compatibilityProblem ? "is-offline" : ""}`} role="status" aria-live="polite">
+          <span className={unreachable || compatibilityProblem ? "offline-dot" : compatibility === "compatible" ? "online-dot" : "pending-dot"} />
+          {unreachable ? "Нет связи с сервером" : compatibility === "outdated" ? "Нужна новая версия API" : compatibility === "unavailable" ? "API недоступен" : compatibility === "compatible" ? "API доступен и совместим" : "Проверяем API…"}
         </div>
       </aside>
       <main className={`product-main ${className || ""}`.trim()}>
         <PageHeader eyebrow={current?.name || "Рабочее пространство"} title={title} subtitle={subtitle} leading={<button className="product-menu-toggle" aria-label="Открыть меню" onClick={() => setNavOpen(true)}><Menu/></button>} actions={<div className="product-user">
+            <button type="button" className="product-theme-toggle" aria-label={theme === "dark" ? "Включить светлую тему" : "Включить тёмную тему"} aria-pressed={theme === "dark"} title={theme === "dark" ? "Светлая тема" : "Тёмная тема"} onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? <Sun aria-hidden="true"/> : <Moon aria-hidden="true"/>}</button>
             <button ref={commandTrigger} className="product-command" aria-label="Найти раздел" onClick={() => setCommandOpen(true)}><Search/><span>Найти</span><kbd>⌘ K</kbd></button>
             <Link className="header-scanner" href="/scanner"><Camera/>Сканер</Link>
             {identity && <><span>{fullName.slice(0, 1)}</span>

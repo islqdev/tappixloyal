@@ -10,8 +10,15 @@ permissions:
   packages: write
 
 jobs:
+  verify:
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
   images:
+    needs: verify
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
@@ -21,14 +28,42 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - uses: docker/build-push-action@v6
+        id: api
         with:
           context: ./apps/api
           push: true
           tags: ghcr.io/${{ github.repository }}/api:${{ github.sha }}
       - uses: docker/build-push-action@v6
+        id: web
         with:
           context: .
           file: apps/business/Dockerfile
           push: true
           build-args: NEXT_PUBLIC_API_URL=/api/v1
           tags: ghcr.io/${{ github.repository }}/web:${{ github.sha }}
+      - name: Record immutable registry references
+        env:
+          RELEASE_SHA: ${{ github.sha }}
+          REPOSITORY: ${{ github.repository }}
+          API_DIGEST: ${{ steps.api.outputs.digest }}
+          WEB_DIGEST: ${{ steps.web.outputs.digest }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { writeFileSync } from 'node:fs';
+          const { RELEASE_SHA, REPOSITORY, API_DIGEST, WEB_DIGEST } = process.env;
+          for (const digest of [API_DIGEST, WEB_DIGEST]) {
+            if (!/^sha256:[a-f0-9]{64}$/.test(digest)) throw new Error('Missing immutable image digest');
+          }
+          writeFileSync('release-images.json', JSON.stringify({
+            releaseSha: RELEASE_SHA,
+            api: `ghcr.io/${REPOSITORY}/api@${API_DIGEST}`,
+            web: `ghcr.io/${REPOSITORY}/web@${WEB_DIGEST}`,
+            status: 'ci-passed-images-built-not-deployed',
+          }, null, 2));
+          NODE
+      - name: Save release references
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-images-${{ github.sha }}
+          path: release-images.json
+          retention-days: 30

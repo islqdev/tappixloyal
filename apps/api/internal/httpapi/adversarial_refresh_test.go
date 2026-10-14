@@ -6,24 +6,20 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/redis/go-redis/v9"
 )
 
 func TestAdversarialRefreshTokenConcurrentCallsRemainSingleUse(t *testing.T) {
-	redisAddr := os.Getenv("TEST_REDIS_ADDR")
-	if redisAddr == "" {
-		t.Skip("set TEST_REDIS_ADDR to run refresh lifecycle test")
-	}
-	client := redis.NewClient(&redis.Options{Addr: redisAddr})
-	t.Cleanup(func() { _ = client.Close() })
-	a := &api{redis: client, jwtSecret: []byte("refresh-lifecycle-test-secret")}
+	a, user, company := authFixture(t)
+	client := a.redis
 	initialRequest := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", nil)
-	_, refreshToken, err := a.issueTokens(initialRequest, "refresh-test-user", "refresh-test-company", "company_owner")
+	_, refreshToken, err := a.issueTokens(initialRequest, user, company, "company_owner")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +29,25 @@ func TestAdversarialRefreshTokenConcurrentCallsRemainSingleUse(t *testing.T) {
 		t.Fatalf("test session was not created: exists=%d err=%v", exists, err)
 	}
 
-	const callers = 2
+	const callers = 20
+	// Force every request to read the same old credential before any can rotate
+	// it, so this reproduces GET/DEL implementations regardless of scheduling.
+	var reads atomic.Int32
+	readBarrier := make(chan struct{})
+	client.AddHook(authRedisHook{process: func(ctx context.Context, cmd redis.Cmder, next redis.ProcessHook) error {
+		err := next(ctx, cmd)
+		if cmd.Name() == "get" && len(cmd.Args()) > 1 && cmd.Args()[1] == oldKey {
+			if reads.Add(1) == callers {
+				close(readBarrier)
+			}
+			select {
+			case <-readBarrier:
+			case <-time.After(5 * time.Second):
+				return context.DeadlineExceeded
+			}
+		}
+		return err
+	}})
 	ready := sync.WaitGroup{}
 	ready.Add(callers)
 	start := make(chan struct{})
@@ -74,7 +88,7 @@ func TestAdversarialRefreshTokenConcurrentCallsRemainSingleUse(t *testing.T) {
 			t.Fatal(err)
 		}
 		if !envelope.Success || envelope.Data.RefreshToken == "" {
-			t.Fatalf("successful refresh did not return a new token: %s", rec.Body.String())
+			t.Fatal("successful refresh did not return a new token")
 		}
 		newTokens = append(newTokens, envelope.Data.RefreshToken)
 	}
@@ -91,7 +105,7 @@ func TestAdversarialRefreshTokenConcurrentCallsRemainSingleUse(t *testing.T) {
 			newSessionCount++
 		}
 	}
-	if len(newTokens) != 1 || codes[0] != http.StatusOK || codes[1] != http.StatusUnauthorized || oldExists != 0 || newSessionCount != 1 {
+	if len(newTokens) != 1 || codes[0] != http.StatusOK || codes[1] != http.StatusUnauthorized || codes[callers-1] != http.StatusUnauthorized || oldExists != 0 || newSessionCount != 1 {
 		t.Fatalf("single-use refresh invariant violated: response_codes=%v new_tokens=%d live_new_sessions=%d old_token_exists=%d", codes, len(newTokens), newSessionCount, oldExists)
 	}
 }

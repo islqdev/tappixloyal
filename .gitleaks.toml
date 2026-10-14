@@ -1,0 +1,16 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Synthetic production-configuration unit-test keys, never deployed"
+condition = "AND"
+paths = ['''^apps/api/cmd/server/main_test\.go$''']
+regexTarget = "secret"
+regexes = ['''^(a7c4e1f8b5d2g9h6k3m0p7s4v1y8B5E2|d1f4a7b0c3e6h9k2m5p8s1v4y7B0E3H6)$''']
+
+[[allowlists]]
+description = "Documented Docker image references, not credentials"
+condition = "AND"
+paths = ['''^docs/(ui-qa-improvements-2026-09-30|marketing-reference-2026-10-01)\.md$''']
+regexTarget = "secret"
+regexes = ['''^(campaign-visits-20261001|before-ui-qa-20260930)$''']

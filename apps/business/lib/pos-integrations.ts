@@ -1,0 +1,1 @@
+export const POS_INTEGRATIONS_ENABLED = process.env.NEXT_PUBLIC_POS_INTEGRATIONS_ENABLED === "true";

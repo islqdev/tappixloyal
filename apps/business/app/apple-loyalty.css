@@ -19,10 +19,10 @@
   --al-caption: 13px;
   --al-micro: 11px;
 
-  /* Радиусы HIG: контролы 12, карточки 20, секции 28. */
+  /* Компактные радиусы для рабочих поверхностей. */
   --al-radius-control: 12px;
-  --al-radius-card: 20px;
-  --al-radius-section: 28px;
+  --al-radius-card: 12px;
+  --al-radius-section: 12px;
 
   /* Канон (MASTER.md) запрещает glassmorphism: поверхности сплошные,
    * глубину даёт граница и тень. */
@@ -33,14 +33,14 @@
   --al-hairline: color-mix(in srgb, var(--text) 10%, transparent);
   --al-hairline-soft: color-mix(in srgb, var(--text) 6%, transparent);
 
-  --al-shadow-card: 0 1px 2px rgba(23, 25, 22, .04), 0 8px 24px rgba(23, 25, 22, .05);
+  --al-shadow-card: none;
   --al-shadow-raised: 0 1px 3px rgba(23, 25, 22, .08), 0 12px 32px rgba(23, 25, 22, .09);
   --al-spring: 420ms cubic-bezier(.32, .72, 0, 1);
 
   display: flex;
   flex-direction: column;
-  gap: 28px;
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", system-ui, sans-serif;
+  gap: 18px;
+  font-family: inherit;
   font-size: var(--al-body);
   color: var(--text);
   -webkit-font-smoothing: antialiased;
@@ -64,11 +64,37 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: 24px;
-  padding: 28px 30px;
+  padding: 20px 24px;
   background: var(--al-glass);
   border: 1px solid var(--al-hairline);
   border-radius: var(--al-radius-section);
   box-shadow: var(--al-shadow-card);
+}
+
+.product-shell .loyalty-page-v11 .apple-loyalty-header,
+.product-shell .loyalty-page-v11 .apple-config > header,
+.product-shell .loyalty-page-v11 .loyalty-launch-path > header {
+  position: static;
+  height: auto;
+  min-height: 0;
+}
+
+.product-shell .loyalty-page-v11 .apple-config > header,
+.product-shell .loyalty-page-v11 .loyalty-launch-path > header {
+  display: block;
+}
+
+.product-shell .loyalty-page-v11 .apple-loyalty-header > div:first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.product-shell .loyalty-page-v11 .apple-loyalty-status {
+  display: flex;
+}
+
+.product-shell .loyalty-page-v11 .apple-loyalty-lede {
+  display: block;
 }
 
 /* Ведущая строка панели. Заголовок раздела живёт в общей шапке SectionShell,
@@ -195,9 +221,9 @@
 .apple-mode {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 18px;
-  padding: 32px 30px 30px;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 22px 24px;
   background: var(--al-glass);
   border: 1px solid var(--al-hairline);
   border-radius: var(--al-radius-section);
@@ -215,12 +241,11 @@
   color: var(--text-muted);
 }
 
-.apple-mode h3 {
+.apple-mode h2 {
   margin: 0;
-  font-size: var(--al-heading);
+  font-size: 19px;
   font-weight: 600;
-  letter-spacing: -.018em;
-  text-align: center;
+  text-align: left;
   color: var(--text);
 }
 
@@ -232,12 +257,16 @@
   grid-auto-columns: 1fr;
   gap: 4px;
   width: 100%;
-  max-width: 640px;
+  max-width: 720px;
   margin: 0;
   padding: 4px;
   border: none;
   border-radius: 16px;
   background: color-mix(in srgb, var(--text) 5%, transparent);
+}
+
+.apple-mode-mobile-label {
+  display: none;
 }
 
 .apple-segmented button {
@@ -288,7 +317,7 @@
   margin: 0;
   font-size: var(--al-caption);
   line-height: 1.5;
-  text-align: center;
+  text-align: left;
   color: var(--text-muted);
   letter-spacing: -.004em;
 }
@@ -308,11 +337,11 @@
 }
 
 .apple-config > header {
-  padding: 24px 28px 18px;
+  padding: 20px 24px 16px;
   border-bottom: 1px solid var(--al-hairline-soft);
 }
 
-.apple-config > header h3 {
+.apple-config > header h2 {
   margin: 0;
   font-size: 17px;
   font-weight: 600;
@@ -939,4 +968,164 @@
   .apple-actions button {
     justify-content: center;
   }
+}
+
+@media (max-width: 620px) {
+  .apple-loyalty-header {
+    gap: 14px;
+    padding: 18px;
+  }
+
+  .apple-loyalty-status.is-lead {
+    font-size: 17px;
+    line-height: 1.35;
+  }
+
+  .apple-mode {
+    padding: 18px;
+  }
+
+  .apple-mode h2 {
+    font-size: 18px;
+    line-height: 1.35;
+  }
+
+  .apple-segmented {
+    grid-auto-flow: column;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 2px;
+    max-width: none;
+    border-radius: var(--al-radius-control);
+  }
+
+  .apple-segmented button {
+    justify-content: center;
+    min-width: 0;
+    min-height: 44px;
+    padding: 7px 3px;
+    border-radius: 8px;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+
+  .apple-segmented button svg,
+  .apple-mode-full-label {
+    display: none;
+  }
+
+  .apple-mode-mobile-label {
+    display: inline;
+  }
+
+  .apple-config > header {
+    padding: 18px;
+  }
+
+  .apple-config > header h2 {
+    font-size: 16px;
+    line-height: 1.35;
+  }
+}
+
+.apple-card-design {
+  padding: 22px 24px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.apple-card-design-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 20px;
+}
+.apple-card-design-heading small,
+.apple-card-design-preview > span { color: var(--accent); font-size: 12px; font-weight: 700; }
+.apple-card-design-heading h2 { margin: 5px 0; font-size: 19px; }
+.apple-card-design-heading p { margin: 0; color: var(--text-muted); }
+.apple-card-design-heading > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
+}
+.apple-card-design-heading > button svg { width: 17px; height: 17px; }
+.apple-card-design-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 340px); gap: 24px; align-items: start; }
+.apple-card-design-fields { display: grid; gap: 18px; min-width: 0; }
+.apple-card-uploads { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.apple-card-uploads label {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 72px;
+  padding: 11px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface-subtle);
+  cursor: pointer;
+}
+.apple-card-uploads label:focus-within { outline: 3px solid var(--focus); outline-offset: 2px; }
+.apple-card-uploads label > svg { flex: none; width: 20px; height: 20px; color: var(--accent); }
+.apple-card-uploads label > span { display: grid; gap: 3px; min-width: 0; }
+.apple-card-uploads strong { color: var(--text); font-size: 13px; }
+.apple-card-uploads small { color: var(--text-muted); font-size: 12px; }
+.apple-card-uploads input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.apple-card-uploads input:disabled { cursor: wait; }
+.apple-card-remove-photo { justify-self: start; min-height: 44px; padding: 0; border: 0; background: none; color: var(--danger); font-weight: 600; }
+.apple-card-colors { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.apple-card-colors label { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; font-weight: 600; }
+.apple-card-colors input { flex: none; width: 44px; height: 44px; padding: 3px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.apple-card-choice { display: flex; flex-wrap: wrap; gap: 8px 16px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.apple-card-choice legend { margin-bottom: 8px; color: var(--text-muted); font-size: 12px; font-weight: 700; }
+.apple-card-choice label { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; color: var(--text); font-size: 13px; cursor: pointer; }
+.apple-card-choice input { width: 17px; height: 17px; accent-color: var(--accent); }
+.apple-card-design-preview { min-width: 0; padding: 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-subtle); }
+.apple-card-design-preview .phone-preview { width: 100%; margin-top: 10px; }
+.apple-card-design > .apple-actions { margin: 20px -24px -22px; border-radius: 0 0 12px 12px; }
+.mini-pass.card-style-gradient { background: linear-gradient(145deg, var(--pass-accent), var(--pass-secondary)); }
+.mini-pass.card-style-solid { background: var(--pass-accent); }
+.mini-pass.card-style-glass { background: linear-gradient(145deg, color-mix(in srgb, var(--pass-accent) 70%, white), var(--pass-secondary)); }
+.mini-pass.has-photo { background-image: var(--pass-image); background-size: cover; background-position: center; box-shadow: inset 0 0 0 1000px rgb(9 13 25 / 55%); }
+.mini-pass.card-theme-light { color: var(--card-dark-ink); background: linear-gradient(145deg, color-mix(in srgb, var(--pass-accent) 22%, white), color-mix(in srgb, var(--pass-secondary) 20%, white)); }
+.mini-pass.card-theme-light.has-photo { background-image: var(--pass-image); box-shadow: inset 0 0 0 1000px rgb(255 255 255 / 72%); }
+.mini-pass.card-theme-light .mini-balance small,
+.mini-pass.card-theme-light .mini-balance span,
+.mini-pass.card-theme-light .mini-discount small,
+.mini-pass.card-theme-light .mini-discount p,
+.mini-pass.card-theme-light footer small { color: inherit; opacity: .7; }
+.mini-pass.card-theme-light header > i,
+.mini-pass.card-theme-light .mini-stamps span { border-color: currentColor; }
+.mini-pass.card-theme-light .mini-stamps span.filled { color: white; }
+.mini-pass header > span { overflow: hidden; }
+.mini-pass header > span img { display: block; width: 100%; height: 100%; object-fit: cover; }
+
+.consumer-loyalty-hero.card-style-gradient { background: linear-gradient(145deg, var(--consumer-brand), var(--consumer-secondary)); }
+.consumer-loyalty-hero.card-style-solid { background: var(--consumer-brand); }
+.consumer-loyalty-hero.card-style-glass { background: linear-gradient(145deg, color-mix(in srgb, var(--consumer-brand) 70%, white), var(--consumer-secondary)); }
+.consumer-loyalty-hero.has-photo { background-image: var(--consumer-card-photo); background-size: cover; background-position: center; box-shadow: inset 0 0 0 1000px rgb(9 13 25 / 55%); }
+.consumer-loyalty-hero.card-theme-light { color: var(--card-dark-ink); background: linear-gradient(145deg, color-mix(in srgb, var(--consumer-brand) 22%, white), color-mix(in srgb, var(--consumer-secondary) 20%, white)); }
+.consumer-loyalty-hero.card-theme-light.has-photo { background-image: var(--consumer-card-photo); box-shadow: inset 0 0 0 1000px rgb(255 255 255 / 72%); }
+.consumer-loyalty-hero.card-theme-light > small,
+.consumer-loyalty-hero.card-theme-light > p { color: inherit; }
+.consumer-loyalty-hero.card-theme-light .consumer-progress-dots i { border-color: currentColor; }
+.consumer-loyalty-hero.card-theme-light .consumer-reward-line { border-color: currentColor; }
+
+@media (max-width: 760px) {
+  .apple-card-design { padding: 18px; }
+  .apple-card-design > .apple-actions { margin: 18px -18px -18px; }
+  .apple-card-design-layout { grid-template-columns: minmax(0, 1fr); }
+  .apple-card-design-preview { order: -1; }
+}
+@media (max-width: 430px) {
+  .apple-card-design-heading { align-items: stretch; flex-direction: column; }
+  .apple-card-uploads, .apple-card-colors { grid-template-columns: minmax(0, 1fr); }
 }

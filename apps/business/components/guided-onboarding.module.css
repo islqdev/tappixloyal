@@ -1,0 +1,19 @@
+.launch .stageLabel { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+.launch .stageLabel small { color: var(--text-muted); font-size: 12px; font-weight: 400; line-height: 1.4; }
+.launch :global(.guided-shell) > aside li > span > svg { width: 16px; height: 16px; }
+.launch .checkVisit {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.launch .checkVisit:disabled { opacity: .6; cursor: wait; }

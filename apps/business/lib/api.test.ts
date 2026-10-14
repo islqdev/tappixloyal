@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { OFFLINE_MESSAGE, api, assetUrlFrom } from "./api";
+import { OFFLINE_MESSAGE, api, assetUrlFrom, checkApiCompatibility, logout } from "./api";
 
 describe("assetUrlFrom", () => {
   // Uploaded files come back as absolute paths under /api/v1.
@@ -83,11 +83,87 @@ describe("api", () => {
   });
 
   test("throws when the session cannot be refreshed, so callers stop", async () => {
+    const replace = vi.fn();
+    vi.stubGlobal("window", { location: { replace } });
     vi.mocked(fetch)
       .mockResolvedValueOnce(jsonResponse({ success: false }, 401))
       .mockResolvedValueOnce(jsonResponse({ success: false }, 401)) // refresh failed
       .mockResolvedValue(jsonResponse({ success: false }, 401));
 
     await expect(api("/customers")).rejects.toThrow(/Сессия истекла/);
+    expect(replace).toHaveBeenCalledWith("/login");
+  });
+
+  test("logout replaces the authenticated history entry with the login page", async () => {
+    const replace = vi.fn();
+    vi.stubGlobal("window", { location: { replace } });
+    vi.mocked(fetch).mockResolvedValue(jsonResponse({ success: true }));
+    await logout();
+    expect(replace).toHaveBeenCalledWith("/login");
+  });
+
+  test("shares one refresh across simultaneous expired requests", async () => {
+    let release!: (response: Response) => void;
+    const refresh = new Promise<Response>(resolve => { release = resolve; });
+    const counts = new Map<string, number>();
+    vi.mocked(fetch).mockImplementation(async input => {
+      const url = String(input);
+      counts.set(url, (counts.get(url) || 0) + 1);
+      if (url.endsWith("/auth/refresh")) return refresh;
+      return counts.get(url) === 1
+        ? jsonResponse({ success: false }, 401)
+        : jsonResponse({ success: true, data: url });
+    });
+    const results = Promise.all([api("/customers"), api("/branches")]);
+    await vi.waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).endsWith("/auth/refresh"))).toBe(true));
+    release(jsonResponse({ success: true }));
+    await results;
+    expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith("/auth/refresh"))).toHaveLength(1);
+  });
+
+  test("does not rotate again for a late 401 from before successful refresh", async () => {
+    let late!: (response: Response) => void;
+    const delayed = new Promise<Response>(resolve => { late = resolve; });
+    const counts = new Map<string, number>();
+    vi.mocked(fetch).mockImplementation(async input => {
+      const url = String(input);
+      counts.set(url, (counts.get(url) || 0) + 1);
+      if (url.endsWith("/auth/refresh")) return jsonResponse({ success: true });
+      if (url.endsWith("/branches") && counts.get(url) === 1) return delayed;
+      if (url.endsWith("/customers") && counts.get(url) === 1) return jsonResponse({ success: false }, 401);
+      return jsonResponse({ success: true, data: "ok" });
+    });
+    const branch = api("/branches");
+    await api("/customers");
+    late(jsonResponse({ success: false }, 401));
+    await expect(branch).resolves.toBe("ok");
+    expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith("/auth/refresh"))).toHaveLength(1);
+  });
+
+  test("temporary refresh failure is not reported as an expired session", async () => {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(jsonResponse({ success: false }, 401))
+      .mockResolvedValueOnce(jsonResponse({ success: false }, 503));
+    await expect(api("/customers")).rejects.toThrow(/временно недоступ/);
+  });
+});
+
+describe("checkApiCompatibility", () => {
+  beforeEach(() => vi.stubGlobal("fetch", vi.fn()));
+  afterEach(() => vi.unstubAllGlobals());
+
+  test("accepts the current API contract", async () => {
+    vi.mocked(fetch).mockResolvedValue(jsonResponse({ success: true, data: { contractVersion: 1 } }));
+    await expect(checkApiCompatibility()).resolves.toBe("compatible");
+  });
+
+  test("recognizes an older API without the compatibility route", async () => {
+    vi.mocked(fetch).mockResolvedValue(jsonResponse(null, 404));
+    await expect(checkApiCompatibility()).resolves.toBe("outdated");
+  });
+
+  test("does not claim a network failure is a version mismatch", async () => {
+    vi.mocked(fetch).mockRejectedValue(new TypeError("Failed to fetch"));
+    await expect(checkApiCompatibility()).resolves.toBe("unavailable");
   });
 });

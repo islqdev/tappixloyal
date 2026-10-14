@@ -1,20 +1,24 @@
 "use client";
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
+  Coffee,
+  CreditCard,
   ChevronRight,
   Copy,
   Gift,
   History,
-  Home,
-  LockKeyhole,
   LogOut,
   MessageCircle,
-  MoreHorizontal,
+  Moon,
   QrCode,
+  RefreshCw,
   Share2,
+  Settings,
+  Store,
   ShieldCheck,
   Sparkles,
+  Sun,
   Trophy,
   WalletCards,
   X,
@@ -22,9 +26,16 @@ import {
 import { QRCodeSVG } from "qrcode.react";
 import Image from "next/image";
 import { csrfHeaders } from "@/lib/csrf";
+import { sessionFetch } from "@/lib/session-fetch";
 import { useDialogFocusTrap } from "./use-dialog-focus-trap";
-import { ConsumerWalletHome } from "./consumer-wallet-home";
-import { API_URL as base } from "@/lib/api";
+import { TelegramConnect } from "./telegram-connect";
+import { CustomerEmailAccess } from "./customer-email-access";
+import { WalletInstall } from "./wallet-install";
+import { GuestAvatarPicker } from "./guest-avatar-picker";
+import { GuestCardPicker } from "./guest-card-picker";
+import { GuestRewardCelebration, guestMilestone } from "./guest-reward-celebration";
+import { API_URL as base, assetUrl } from "@/lib/api";
+import styles from "./premium-guest-wallet.module.css";
 type Profile = {
   id: string;
   firstName: string;
@@ -32,12 +43,16 @@ type Profile = {
   phone: string;
   points: number;
   visits: number;
+  lastVisit?: string | null;
   level: string;
   company: string;
   companySlug: string;
   logoUrl: string;
   portal: {
     primaryColor?: string;
+    backgroundUrl?: string;
+    logoUrl?: string;
+    cardStyle?: string;
     secondaryColor?: string;
     themeMode?: string;
     loyaltyMode?: string;
@@ -99,14 +114,17 @@ const guestFetch = (url: string, init?: RequestInit) =>
     headers: { ...csrfHeaders("guest"), ...init?.headers },
   });
 const COMPANY_KEY = "tappix_guest_company";
+function remainingVisits(count: number) {
+  const form = new Intl.PluralRules("ru").select(count);
+  return `Ещё ${count} ${form === "one" ? "посещение" : form === "few" ? "посещения" : "посещений"}`;
+}
 function walletError(error: unknown) {
-  const text = error instanceof Error ? error.message : "";
-  if (/401|session|expired|истек/i.test(text))
-    return "Сессия истекла. Откройте карту ещё раз.";
-  if (/404|not found|не найден/i.test(text)) return "Карта клиента не найдена.";
-  if (/429|too many|лимит/i.test(text))
+  const code = error instanceof Error ? error.message : "";
+  if (code === "OTP_INVALID") return "Неверный или истёкший код. Проверьте код или запросите новый.";
+  if (code === "429")
     return "Слишком много попыток. Попробуйте через минуту.";
-  return "Не удалось выполнить действие. Попробуйте ещё раз.";
+  if (code === "VALIDATION_ERROR") return "Укажите компанию и корректный телефон.";
+  return "Вход через Telegram временно недоступен. Повторите попытку позже или войдите по подтверждённому email.";
 }
 
 export function PremiumGuestWallet() {
@@ -114,48 +132,125 @@ export function PremiumGuestWallet() {
     [wallet, setWallet] = useState<Wallet | null>(null),
     [history, setHistory] = useState<Entry[]>([]),
     [rewards, setRewards] = useState<CustomerReward[]>([]),
+    [rewardsCheckedAt, setRewardsCheckedAt] = useState(0),
     [authenticated, setAuthenticated] = useState(false),
-    [mode, setMode] = useState<"whatsapp" | "code" | "pin">("whatsapp"),
+    [mode, setMode] = useState<"telegram" | "code">("telegram"),
     [identity, setIdentity] = useState({ company: "", phone: "" }),
-    [devCode, setDevCode] = useState(""),
     [message, setMessage] = useState(""),
+    [loginBusy, setLoginBusy] = useState(false),
     [initializing, setInitializing] = useState(true),
-    [tab, setTab] = useState<"home" | "rewards" | "history">("home"),
-    [cashierOpen, setCashierOpen] = useState(false),
-    [menuOpen, setMenuOpen] = useState(false);
-  const cashierDialog = useDialogFocusTrap<HTMLDivElement>(cashierOpen, () =>
-    setCashierOpen(false),
-  );
-  async function load(allowRefresh = true) {
-    let responses = await Promise.all([
-      guestFetch(`${base}/customer/me`),
-      guestFetch(`${base}/customer/wallet`),
-      guestFetch(`${base}/customer/history`),
-      guestFetch(`${base}/customer/rewards`),
-    ]);
-    if (responses[0].status === 401 && allowRefresh) {
-      const refreshed = await guestFetch(`${base}/auth/refresh?aud=guest`, {
-        method: "POST",
-      });
-      if (refreshed.ok) return load(false);
-    }
-    const [p, w, a, rewardData] = await Promise.all(
-      responses.map((r) => r.json()),
-    );
-    if (!p.success) throw new Error(p.error?.message || "Сессия истекла");
-    setAuthenticated(true);
-    setProfile(p.data);
-    setWallet(w.data);
-    setHistory(a.data || []);
-    setRewards(rewardData.success ? rewardData.data || [] : []);
-    if (p.data?.companySlug)
-      localStorage.setItem(COMPANY_KEY, p.data.companySlug);
-  }
+    [loadFailed, setLoadFailed] = useState(false),
+    [tab, setTab] = useState<"home" | "rewards" | "history" | "settings">("home"),
+    [cashierOpen, setCashierOpen] = useState(false);
+  const [theme, setTheme] = useState<"light" | "dark">("light");
+  const [refreshFailed, setRefreshFailed] = useState(false);
+  const loadingRequest = useRef<AbortController | null>(null);
+  const refreshQueued = useRef(false);
   useEffect(() => {
-    load()
-      .catch(() => setAuthenticated(false))
-      .finally(() => setInitializing(false));
+    const inherited = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+    try {
+      const saved = localStorage.getItem("tappix:guest-theme");
+      setTheme(saved === "dark" || saved === "light" ? saved : inherited);
+    } catch { setTheme(inherited); }
   }, []);
+  function toggleTheme() {
+    const next = theme === "dark" ? "light" : "dark";
+    setTheme(next);
+    try { localStorage.setItem("tappix:guest-theme", next); } catch { /* The in-memory preference still works. */ }
+  }
+  const load = useCallback(async function refreshWallet(background = false) {
+    if (loadingRequest.current) {
+      if (background) refreshQueued.current = true;
+      return;
+    }
+    const controller = new AbortController();
+    loadingRequest.current = controller;
+    if (!background) {
+      setInitializing(true);
+      setLoadFailed(false);
+    }
+    try {
+      const results = await Promise.allSettled([
+        sessionFetch(base, "/customer/me", { signal: controller.signal }, "guest"),
+        sessionFetch(base, "/customer/wallet", { signal: controller.signal }, "guest"),
+        sessionFetch(base, "/customer/history", { signal: controller.signal }, "guest"),
+        sessionFetch(base, "/customer/rewards", { signal: controller.signal }, "guest"),
+      ]);
+      if (controller.signal.aborted) return;
+      // A transport failure must not hide a confirmed authentication failure.
+      if (results.some(result => result.status === "fulfilled" && result.value.status === 401)) {
+        refreshQueued.current = false;
+        setAuthenticated(false);
+        setProfile(null);
+        setWallet(null);
+        return;
+      }
+      const responses = results.map(result => {
+        if (result.status === "rejected") throw result.reason;
+        if (!result.value.ok) throw new Error("Wallet request failed");
+        return result.value;
+      });
+      const [p, w, a, rewardData] = await Promise.all(responses.map(response => response.json()));
+      if (controller.signal.aborted) return;
+      if (![p, w, a, rewardData].every(result => result?.success === true)
+        || !p.data?.portal || !w.data?.loyalty || !w.data?.level || !w.data?.nextReward
+        || !Array.isArray(a.data) || !Array.isArray(rewardData.data)) {
+        throw new Error("Incomplete wallet response");
+      }
+      setAuthenticated(true);
+      setProfile(p.data);
+      setWallet(w.data);
+      setHistory(a.data);
+      setRewards(rewardData.data);
+      setRewardsCheckedAt(Date.now());
+      setRefreshFailed(false);
+      try {
+        if (p.data.companySlug) localStorage.setItem(COMPANY_KEY, p.data.companySlug);
+      } catch { /* The card remains usable without persistent browser storage. */ }
+    } catch {
+      if (!controller.signal.aborted) {
+        if (background) setRefreshFailed(true);
+        else setLoadFailed(true);
+      }
+    } finally {
+      if (loadingRequest.current === controller) {
+        loadingRequest.current = null;
+        if (!background) setInitializing(false);
+        if (refreshQueued.current) {
+          refreshQueued.current = false;
+          void refreshWallet(true);
+        }
+      }
+    }
+  }, []);
+  function closeCashier() {
+    setCashierOpen(false);
+    void load(true);
+  }
+  const cashierDialog = useDialogFocusTrap<HTMLDivElement>(cashierOpen, closeCashier);
+  useEffect(() => {
+    void load();
+    return () => {
+      loadingRequest.current?.abort();
+      loadingRequest.current = null;
+      refreshQueued.current = false;
+    };
+  }, [load]);
+  useEffect(() => {
+    if (!authenticated) return;
+    const refresh = () => {
+      if (document.visibilityState === "visible") void load(true);
+    };
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    // Only poll while the guest is presenting their QR to a staff member.
+    const interval = cashierOpen ? window.setInterval(refresh, 10_000) : undefined;
+    return () => {
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+      if (interval !== undefined) window.clearInterval(interval);
+    };
+  }, [authenticated, cashierOpen, load]);
   // Which company's card this is. The slug used to be hardcoded, so a returning
   // guest of any other company could never sign back in.
   useEffect(() => {
@@ -166,57 +261,52 @@ export function PremiumGuestWallet() {
     if (slug) setIdentity((current) => ({ ...current, company: slug }));
   }, []);
   function accept() {
-    setAuthenticated(true);
     void load();
   }
   async function requestOtp(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (loginBusy) return;
+    setLoginBusy(true);
     setMessage("");
     try {
       const value = Object.fromEntries(new FormData(e.currentTarget)) as {
         company: string;
         phone: string;
       };
-      const r = await fetch(`${base}/customer/otp/request`, {
+      const response = await fetch(`${base}/customer/otp/request`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(value),
-      }).then((x) => x.json());
-      if (!r.success) throw new Error(r.error?.message);
+      });
+      const r = await response.json();
+      if (!response.ok || r?.success !== true) throw new Error(response.status === 429 ? "429" : r?.error?.code);
       setIdentity(value);
-      setDevCode(r.data.devCode || "");
       setMode("code");
     } catch (error) {
       setMessage(walletError(error));
+    } finally {
+      setLoginBusy(false);
     }
   }
   async function verify(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (loginBusy) return;
+    setLoginBusy(true);
+    setMessage("");
     try {
       const code = String(new FormData(e.currentTarget).get("code"));
-      const r = await guestFetch(`${base}/customer/otp/verify`, {
+      const response = await guestFetch(`${base}/customer/otp/verify`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...identity, code }),
-      }).then((x) => x.json());
-      if (!r.success) throw new Error(r.error?.message);
+      });
+      const r = await response.json();
+      if (!response.ok || r?.success !== true || r.data?.authenticated !== true) throw new Error(response.status === 429 ? "429" : r?.error?.code);
       accept();
     } catch (error) {
       setMessage(walletError(error));
-    }
-  }
-  async function pinLogin(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    try {
-      const r = await guestFetch(`${base}/customer/login`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(Object.fromEntries(new FormData(e.currentTarget))),
-      }).then((x) => x.json());
-      if (!r.success) throw new Error(r.error?.message);
-      accept();
-    } catch (error) {
-      setMessage(walletError(error));
+    } finally {
+      setLoginBusy(false);
     }
   }
   async function signOut() {
@@ -251,6 +341,21 @@ export function PremiumGuestWallet() {
         <span />
       </main>
     );
+  if (loadFailed)
+    return (
+      <main className="premium-auth">
+        <div className="premium-auth-brand">
+          <span><WalletCards /></span>
+          <strong>Tappix Wallet</strong>
+        </div>
+        <form onSubmit={event => { event.preventDefault(); void load(); }}>
+          <h1 role="alert">Не удалось загрузить карту</h1>
+          <p>Проверьте соединение и попробуйте ещё раз.</p>
+          <button type="submit"><RefreshCw aria-hidden="true" />Повторить</button>
+          <a href="/customer">Вернуться к основной карте</a>
+        </form>
+      </main>
+    );
   if (!authenticated || !profile || !wallet)
     return (
       <GuestLogin
@@ -258,10 +363,10 @@ export function PremiumGuestWallet() {
         setMode={setMode}
         identity={identity}
         message={message}
-        devCode={devCode}
+        busy={loginBusy}
         requestOtp={requestOtp}
+        onAuthenticated={accept}
         verify={verify}
-        pinLogin={pinLogin}
       />
     );
   const primary = profile.portal.primaryColor || "#6352ee",
@@ -272,109 +377,98 @@ export function PremiumGuestWallet() {
     reward = wallet.loyalty.rewardTitle,
     discount = wallet.loyalty.discountPercent || 0,
     discountMax = wallet.loyalty.target;
-  if (authenticated && profile && wallet)
-    return (
-      <ConsumerWalletHome
-        profile={profile}
-        wallet={wallet}
-        rewards={rewards}
-        history={history}
-        qrOpen={cashierOpen}
-        setQrOpen={setCashierOpen}
-        tab={tab}
-        setTab={setTab}
-        signOut={signOut}
-      />
-    );
+  const usableRewards = rewards
+    .filter(item => (item.status === "available" || item.status === "reserved")
+      && (!item.expiresAt || Date.parse(item.expiresAt) > rewardsCheckedAt))
+    .sort((a, b) => {
+      if (a.status !== b.status) return a.status === "available" ? -1 : 1;
+      return (a.expiresAt ? Date.parse(a.expiresAt) : Infinity)
+        - (b.expiresAt ? Date.parse(b.expiresAt) : Infinity);
+    });
+  const nearestReward = usableRewards[0];
+  // nextReward is a legacy, generic visit milestone, not a configured reward.
+  const upcomingReward = mechanic === "stamps" && stampTarget > 0 && reward.trim()
+    && (remaining > 0 || wallet.loyalty.eligible)
+    ? { title: reward, detail: wallet.loyalty.eligible && remaining === 0
+      ? "Условия выполнены. Покажите карту сотруднику"
+      : remaining === 1 ? "Остался 1 визит" : `Осталось ${remaining} посещений` }
+    : null;
+  const latestVisit = profile.lastVisit && Number.isFinite(Date.parse(profile.lastVisit)) ? new Date(profile.lastVisit) : null;
+  const BusinessIcon = /коф|coffee/i.test(profile.company) ? Coffee : Store;
+  // Tenant brand colors can be pale; use readable ink on solid cards.
+  const rgb = /^#[\da-f]{6}$/i.test(primary) ? [1, 3, 5].map(offset => parseInt(primary.slice(offset, offset + 2), 16) / 255) : [0.39, 0.32, 0.93];
+  const luminance = rgb.map(value => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4)
+    .reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index], 0);
+  const cardInk = profile.portal.backgroundUrl || luminance < 0.179 ? "#ffffff" : "#111214";
   return (
     <main
-      className="customer-app wallet-redesign-v11"
-      style={{ "--customer-brand": primary } as React.CSSProperties}
+      className={`customer-app wallet-redesign-v11 ${styles.wallet}`}
+      data-wallet-theme={theme}
+      style={{ "--customer-brand": primary, "--wallet-card-ink": cardInk } as React.CSSProperties}
     >
-      <section className="wallet-focus-line">
-        <span>Ваша карта</span>
-        <small>{profile.company}</small>
-      </section>
       <header className="customer-header">
-        <div className="customer-brand">
-          <span className="customer-logo">
-            {profile.logoUrl ? (
-            <Image src={profile.logoUrl} alt="" width={36} height={36} unoptimized />
-            ) : (
-              profile.company.slice(0, 1)
-            )}
-          </span>
-          <span className="customer-brand-copy">
-            <strong>{profile.company}</strong>
-            <small>Ваша карта клиента</small>
-          </span>
+        <div className={styles.tappixBrand}>
+          <Image src="/tappix-mark.png" alt="" width={32} height={32} />
+          <strong>Tappix</strong>
         </div>
-        <button
-          aria-label="Дополнительные действия"
-          aria-expanded={menuOpen}
-          onClick={() => setMenuOpen(!menuOpen)}
-        >
-          <MoreHorizontal />
+        <span className={styles.headerCaption}>Карта гостя</span>
+        <div className={styles.headerActions}>
+        <GuestCardPicker current={profile.id} />
+        <button type="button" onClick={toggleTheme} aria-label={theme === "dark" ? "Включить светлую тему" : "Включить тёмную тему"}>
+          {theme === "dark" ? <Sun aria-hidden="true" /> : <Moon aria-hidden="true" />}
         </button>
-        {menuOpen && (
-          <div className="customer-menu">
-            <button
-              onClick={() =>
-                navigator.share?.({
-                  title: `Карта ${profile.company}`,
-                  url: location.href,
-                })
-              }
-            >
-              <Share2 />
-              Поделиться картой
-            </button>
-            <button onClick={signOut}>
-              <LogOut />
-              Выйти
-            </button>
-          </div>
-        )}
+        <button
+          aria-label="Настройки карты"
+          title="Настройки карты"
+          aria-current={tab === "settings" ? "page" : undefined}
+          onClick={() => setTab("settings")}
+        >
+          <Settings aria-hidden="true" />
+        </button>
+        </div>
       </header>
-      <div className="customer-screen">
+      {refreshFailed && <div className={styles.refreshNotice} role="status">
+        <span>Не удалось обновить карту. Показаны последние загруженные данные.</span>
+        <button type="button" onClick={() => void load(true)}><RefreshCw aria-hidden="true" size={18} />Повторить</button>
+      </div>}
+      <GuestRewardCelebration
+        account={`${profile.companySlug}:${profile.id || wallet.customerCode}`}
+        milestone={guestMilestone({ mode: mechanic, target: stampTarget, visits: profile.visits, progress: stamps, eligible: wallet.loyalty.eligible, reward })}
+        active={tab === "home" && !cashierOpen && !refreshFailed}
+      />
+      <div className="customer-screen" key={tab}>
         {tab === "home" && (
           <>
-            <section className={`customer-hero mode-${mechanic}`}>
-              <small>{profile.firstName}</small>
+            <div className={styles.greeting}>
+              <div><span>Добрый день</span><strong>{profile.firstName}</strong></div>
+              <GuestAvatarPicker key={`${profile.companySlug}:${profile.id || wallet.customerCode}`} accountKey={`${profile.companySlug}:${profile.id || wallet.customerCode}`} initial={profile.firstName?.slice(0, 1)} />
+            </div>
+            <section className={`customer-hero mode-${mechanic}`} style={profile.portal.backgroundUrl ? {
+              backgroundImage: `linear-gradient(#000a, #000b), url("${assetUrl(profile.portal.backgroundUrl)}")`,
+              backgroundSize: "cover",
+              backgroundPosition: "center",
+            } : undefined}>
+              <div className={styles.cardBrand}>
+                {profile.portal.logoUrl || profile.logoUrl ? <span className="customer-logo"><Image src={assetUrl(profile.portal.logoUrl || profile.logoUrl)} alt="" width={24} height={24} unoptimized /></span> : <BusinessIcon size={22} aria-hidden="true" />}
+                <span>{profile.company}</span>
+              </div>
               {mechanic === "stamps" ? (
                 <>
-                  <p>До подарка</p>
-                  <h1>
-                    {remaining === 0
-                      ? "Награда доступна"
-                      : `Ещё ${remaining} посещений`}
-                  </h1>
+                  <p>Ваша следующая награда</p>
+                  <h1>{reward.trim() || "Карта посещений"}</h1>
+                  <span className={styles.cardProgress}>{remaining > 0 ? remainingVisits(remaining) : wallet.loyalty.eligible ? "Условия выполнены" : `${stamps} из ${stampTarget} посещений`}</span>
                   <div
                     className="customer-stamps"
+                    style={{ gridTemplateColumns: `repeat(${Math.max(4, Math.min(6, stampTarget))}, minmax(0, 1fr))` }}
                     role="img"
                     aria-label={`${stamps} из ${stampTarget} посещений`}
                   >
                     {Array.from({ length: stampTarget }, (_, i) => (
-                      <span className={i < stamps ? "filled" : ""} key={i}>
-                        {i < stamps ? <Check /> : null}
+                      <span className={i < stamps ? "filled" : ""} key={`${i}:${i < stamps}`}
+                        style={{ "--stamp-delay": `${Math.min(i, 3) * 45}ms` } as React.CSSProperties}>
+                        {i < stamps ? <Check aria-hidden="true" /> : i === stampTarget - 1 ? <Gift aria-hidden="true" /> : i + 1}
                       </span>
                     ))}
-                  </div>
-                  {remaining === 1 && (
-                    <div className="customer-almost">
-                      <Sparkles />
-                      <span>
-                        <strong>Подарок уже близко</strong>
-                        <small>Ещё один визит — и вы получите «{reward}»</small>
-                      </span>
-                    </div>
-                  )}
-                  <div className="customer-hero-reward">
-                    <Gift />
-                    <span>
-                      <small>После {stampTarget}-го посещения</small>
-                      <strong>{reward}</strong>
-                    </span>
                   </div>
                 </>
               ) : mechanic === "tier" ? (
@@ -387,11 +481,14 @@ export function PremiumGuestWallet() {
                   <div className="customer-hero-reward">
                     <Trophy />
                     <span>
-                      <small>До уровня {wallet.level.next}</small>
-                      <strong>
-                        Ещё {wallet.level.remaining.toLocaleString("ru-RU")} ₸
-                        покупок
-                      </strong>
+                      {wallet.level.next === wallet.level.current ? (
+                        <strong>Максимальный уровень</strong>
+                      ) : (
+                        <>
+                          <small>До уровня {wallet.level.next}</small>
+                          <strong>Ещё {wallet.level.remaining.toLocaleString("ru-RU")} бонусов</strong>
+                        </>
+                      )}
                     </span>
                   </div>
                 </>
@@ -401,7 +498,7 @@ export function PremiumGuestWallet() {
                   <h1>{discount}%</h1>
                   <div className="customer-progress">
                     <i
-                      style={{ width: `${(discount / discountMax) * 100}%` }}
+                      style={{ width: `${discountMax > 0 ? Math.min(100, (discount / discountMax) * 100) : 0}%` }}
                     />
                   </div>
                   <div className="customer-hero-reward">
@@ -417,7 +514,7 @@ export function PremiumGuestWallet() {
                   <p>Ваш баланс</p>
                   <h1>
                     {Math.round(
-                      wallet.bonusValue || profile.points,
+                      wallet.bonusValue ?? 0,
                     ).toLocaleString("ru-RU")}{" "}
                     ₸
                   </h1>
@@ -440,39 +537,38 @@ export function PremiumGuestWallet() {
                   )}
                 </>
               )}
-              <button
-                className="customer-cashier-button"
-                onClick={() => setCashierOpen(true)}
-              >
-                <QrCode />
-                Показать карту на кассе
-              </button>
             </section>
-            <section className="customer-next">
-              <span>
-                <Gift />
-              </span>
-              <div>
-                <small>Ближайшая награда</small>
-                <h2>
-                  {mechanic === "stamps" ? reward : wallet.nextReward.title}
-                </h2>
-                <p>
-                  {mechanic === "stamps"
-                    ? remaining === 0
-                      ? "Уже доступна"
-                      : remaining === 1
-                        ? "Остался 1 визит"
-                        : `Осталось ${remaining} посещений`
-                    : wallet.nextReward.remaining === 0
-                      ? "Уже доступна"
-                      : wallet.nextReward.remaining === 1
-                        ? "Остался 1 визит"
-                        : `Осталось ${wallet.nextReward.remaining} посещений`}
-                </p>
-              </div>
+              <section className={styles.nearestReward} aria-label="Ближайшая награда">
+                <Gift aria-hidden="true" />
+                <div>
+                  {nearestReward && <small>{nearestReward.status === "reserved" ? "Зарезервирована" : "Уже доступна"}</small>}
+                  <h2>{nearestReward?.name || (upcomingReward ? "Ваша награда" : "Наград пока нет")}</h2>
+                  <p>{nearestReward
+                    ? nearestReward.expiresAt
+                      ? `Используйте до ${new Date(nearestReward.expiresAt).toLocaleDateString("ru-RU", { day: "numeric", month: "long" })}`
+                      : "Покажите карту сотруднику"
+                    : upcomingReward ? `${upcomingReward.title} после ${stampTarget}-го визита` : "Здесь появятся ваши подарки"}</p>
+                  {upcomingReward && wallet.loyalty.eligible && <p>{upcomingReward.detail}</p>}
+                </div>
+                <button type="button" aria-label="Награды" title="Все награды" onClick={() => setTab("rewards")}><ChevronRight aria-hidden="true" /></button>
+              </section>
+            <section className={styles.recent} aria-label="Последний визит">
+              <header><h2>Последний визит</h2><button type="button" aria-label="Вся история" title="Вся история" onClick={() => setTab("history")}><ChevronRight size={20} aria-hidden="true" /></button></header>
+              {latestVisit ? <div className={styles.recentRow}>
+                <span><Check size={23} aria-hidden="true" /></span>
+                <div><strong>Визит отмечен</strong><small>{latestVisit.toLocaleString("ru-RU", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" })}</small></div>
+                <b>+1</b>
+              </div> : <p>Ваш первый визит ещё впереди</p>}
+              {mechanic === "stamps" && <small className={styles.visitProgress}>{stamps} из {stampTarget} посещений</small>}
             </section>
-            {wallet.level.next !== wallet.level.current && (
+          </>
+        )}
+        {tab === "settings" && <section className={styles.settings}>
+            <div><h1>Настройки карты</h1><p>{profile.company}</p></div>
+            <TelegramConnect />
+            <CustomerEmailAccess />
+            <WalletInstall />
+            {wallet.level.next && wallet.level.next !== wallet.level.current && (
               <section className="customer-level">
                 <header>
                   <span>
@@ -510,26 +606,23 @@ export function PremiumGuestWallet() {
               </span>
               <ChevronRight />
             </button>
-          </>
-        )}
+            <button className={styles.settingsAction} type="button" onClick={() => navigator.share?.({ title: `Карта ${profile.company}`, url: location.href })}><Share2 aria-hidden="true" />Поделиться картой</button>
+            <button className={styles.settingsAction} type="button" onClick={signOut}><LogOut aria-hidden="true" />Выйти</button>
+          </section>}
         {tab === "rewards" && (
           <section className="customer-page">
             <header>
               <small>Ваши награды</small>
               <h1>Подарки за визиты</h1>
             </header>
-            {rewards
-              .filter(
-                (x) => x.status === "available" || x.status === "reserved",
-              )
-              .map((item) => (
+            {usableRewards.map((item) => (
                 <article
                   className="customer-reward-card reward-available"
                   key={item.id}
                 >
                   <Gift />
                   <div>
-                    <small>Можно использовать</small>
+                    <small>{item.status === "reserved" ? "Зарезервирована" : "Можно использовать"}</small>
                     <h2>{item.name}</h2>
                     <p>
                       {item.expiresAt
@@ -539,28 +632,14 @@ export function PremiumGuestWallet() {
                   </div>
                 </article>
               ))}
-            <article className="customer-reward-card">
+            {upcomingReward && <article className="customer-reward-card">
               <Gift />
               <div>
                 <small>Следующий подарок</small>
-                <h2>
-                  {mechanic === "stamps" ? reward : wallet.nextReward.title}
-                </h2>
-                <p>
-                  {mechanic === "stamps"
-                    ? remaining === 0
-                      ? "Можно получить сейчас"
-                      : remaining === 1
-                        ? "Остался 1 визит"
-                        : `Ещё ${remaining} посещений`
-                    : wallet.nextReward.remaining === 0
-                      ? "Можно получить сейчас"
-                      : wallet.nextReward.remaining === 1
-                        ? "Остался 1 визит"
-                        : `Ещё ${wallet.nextReward.remaining} посещений`}
-                </p>
+                <h2>{upcomingReward.title}</h2>
+                <p>{upcomingReward.detail}</p>
               </div>
-            </article>
+            </article>}
             {rewards
               .filter((x) => x.status === "redeemed" || x.status === "expired")
               .map((item) => (
@@ -579,7 +658,7 @@ export function PremiumGuestWallet() {
                   </div>
                 </article>
               ))}
-            {!rewards.length && remaining > 0 && (
+            {!usableRewards.length && !upcomingReward && (
               <div className="customer-empty">
                 <Gift />
                 <strong>Подарков пока нет</strong>
@@ -639,16 +718,17 @@ export function PremiumGuestWallet() {
           aria-current={tab === "home" ? "page" : undefined}
           onClick={() => setTab("home")}
         >
-          <Home />
-          <span>Главная</span>
+          <CreditCard aria-hidden="true" />
+          <span>Карта гостя</span>
         </button>
         <button
-          className={tab === "rewards" ? "current" : ""}
-          aria-current={tab === "rewards" ? "page" : undefined}
-          onClick={() => setTab("rewards")}
+          className={`customer-cashier-button ${styles.qrDock}`}
+          aria-label="Показать QR"
+          aria-haspopup="dialog"
+          onClick={() => setCashierOpen(true)}
         >
-          <Gift />
-          <span>Награды</span>
+          <QrCode aria-hidden="true" />
+          <span>QR</span>
         </button>
         <button
           className={tab === "history" ? "current" : ""}
@@ -672,7 +752,7 @@ export function PremiumGuestWallet() {
               <strong>{profile.company}</strong>
               <small>Карта клиента</small>
             </div>
-            <button onClick={() => setCashierOpen(false)} aria-label="Закрыть">
+            <button onClick={closeCashier} aria-label="Закрыть">
               <X />
             </button>
           </header>
@@ -680,7 +760,8 @@ export function PremiumGuestWallet() {
             <h1 id="cashier-title">Покажите этот код сотруднику</h1>
             <span className="cashier-qr">
               <QRCodeSVG
-                value={`tappix:customer:${profile.companySlug}:${profile.id}`}
+                title="QR карты для сотрудника"
+                value={wallet.customerCode}
                 size={240}
                 level="M"
               />
@@ -709,45 +790,40 @@ export function PremiumGuestWallet() {
 }
 
 type LoginProps = {
-  mode: "whatsapp" | "code" | "pin";
-  setMode: (m: "whatsapp" | "code" | "pin") => void;
+  onAuthenticated: () => void;
+  mode: "telegram" | "code";
+  setMode: (m: "telegram" | "code") => void;
   identity: { company: string; phone: string };
   message: string;
-  devCode: string;
+  busy: boolean;
   requestOtp: (e: FormEvent<HTMLFormElement>) => void;
   verify: (e: FormEvent<HTMLFormElement>) => void;
-  pinLogin: (e: FormEvent<HTMLFormElement>) => void;
 };
 function GuestLogin({
+  onAuthenticated,
   mode,
   setMode,
   identity,
   message,
-  devCode,
+  busy,
   requestOtp,
   verify,
-  pinLogin,
 }: LoginProps) {
+  const [emailLogin, setEmailLogin] = useState(false);
+  if (emailLogin) return <main className="premium-auth"><CustomerEmailAccess login company={identity.company} onAuthenticated={onAuthenticated}/><button type="button" className="auth-link" onClick={()=>setEmailLogin(false)}>Войти через Telegram</button><p>Нет доступа к email? Откройте карту на прежнем устройстве или обратитесь в заведение.</p></main>;
   const content =
-    mode === "whatsapp"
+    mode === "telegram"
       ? {
           Icon: MessageCircle,
           label: "ЦИФРОВАЯ КАРТА",
           title: "Откройте свою карту",
-          text: "Получите одноразовый код в WhatsApp — без пароля.",
+          text: "Получите одноразовый код в Telegram, подключённый к вашей карте.",
         }
-      : mode === "code"
-        ? {
+      : {
             Icon: ShieldCheck,
             label: "БЕЗОПАСНЫЙ ВХОД",
-            title: "Проверьте WhatsApp",
-            text: `Код отправлен на ${identity.phone} и действует 5 минут.`,
-          }
-        : {
-            Icon: LockKeyhole,
-            label: "РЕЗЕРВНЫЙ ВХОД",
-            title: "Войти по короткому коду",
-            text: "Используйте код, который вы получили при регистрации.",
+            title: "Проверьте Telegram",
+            text: `Запрос принят для номера ${identity.phone}. Если код придёт в бота Tappix, введите его здесь. Он действует 5 минут. Нет кода? Повторите запрос позже или выберите вход по подтверждённому email.`,
           };
   return (
     <main className="premium-auth">
@@ -759,7 +835,7 @@ function GuestLogin({
       </div>
       <form
         onSubmit={
-          mode === "whatsapp" ? requestOtp : mode === "code" ? verify : pinLogin
+          mode === "telegram" ? requestOtp : verify
         }
       >
         <span className="auth-orb">
@@ -782,6 +858,7 @@ function GuestLogin({
             <input
               name="company"
               required
+              readOnly={busy}
               autoCapitalize="none"
               spellCheck={false}
               placeholder="например, dentline"
@@ -791,12 +868,14 @@ function GuestLogin({
             </small>
           </label>
         )}
-        {mode === "whatsapp" && (
+        {mode === "telegram" && (
           <label>
-            Номер WhatsApp
+            Телефон, указанный в карте
             <input
               name="phone"
               type="tel"
+              defaultValue={identity.phone}
+              readOnly={busy}
               placeholder="+7 700 000 00 00"
               required
             />
@@ -804,17 +883,11 @@ function GuestLogin({
         )}
         {mode === "code" && (
           <>
-            <>
-              {devCode && (
-                <div className="premium-dev">
-                  Тестовый код <b>{devCode}</b>
-                </div>
-              )}
-            </>
             <label>
               6-значный код
               <input
                 name="code"
+                readOnly={busy}
                 inputMode="numeric"
                 pattern="[0-9]{6}"
                 maxLength={6}
@@ -824,29 +897,20 @@ function GuestLogin({
             </label>
           </>
         )}
-        {mode === "pin" && (
-          <>
-            <label>
-              Телефон
-              <input name="phone" type="tel" required />
-            </label>
-            <label>
-              Резервный код
-              <input name="pin" inputMode="numeric" type="password" required />
-            </label>
-          </>
-        )}
-        <button>
-          {mode === "whatsapp" ? "Получить код" : "Открыть карту"}
+        <button disabled={busy}>
+          {busy ? "Подождите…" : mode === "telegram" ? "Получить код в Telegram" : "Открыть карту"}
           <ChevronRight />
         </button>
-        <button
+        {mode === "code" && <button
           type="button"
           className="auth-link"
-          onClick={() => setMode(mode === "pin" ? "whatsapp" : "pin")}
+          disabled={busy}
+          onClick={() => setMode("telegram")}
         >
-          {mode === "pin" ? "Войти через WhatsApp" : "Войти по резервному коду"}
-        </button>
+          Изменить номер или запросить новый код
+        </button>}
+        <button type="button" className="auth-link" disabled={busy} onClick={()=>setEmailLogin(true)}>Войти по подтверждённому email</button>
+        <p>Нет подключённого Telegram или email? Откройте карту на прежнем устройстве или обратитесь в заведение.</p>
       </form>
     </main>
   );

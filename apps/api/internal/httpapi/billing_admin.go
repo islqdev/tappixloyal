@@ -1,9 +1,12 @@
 package httpapi
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 type adminSubscriptionInput struct {
@@ -13,9 +16,11 @@ type adminSubscriptionInput struct {
 	BillingPeriod string   `json:"billingPeriod"`
 	PeriodEndsAt  string   `json:"periodEndsAt"`
 	Modules       []string `json:"modules"`
+	Reason        string   `json:"reason,omitempty"`
 }
 type companyStatusInput struct {
 	Status string `json:"status"`
+	Reason string `json:"reason"`
 }
 
 func (a *api) adminCompanyDetail(w http.ResponseWriter, r *http.Request) {
@@ -62,6 +67,9 @@ func (a *api) adminCompanyDetail(w http.ResponseWriter, r *http.Request) {
 func (a *api) adminUpdateSubscription(w http.ResponseWriter, r *http.Request) {
 	var in adminSubscriptionInput
 	if !decode(w, r, &in) {
+		return
+	}
+	if !validateSensitiveReason(w, &in.Reason) {
 		return
 	}
 	if in.Plan == "" || in.Amount < 0 {
@@ -112,6 +120,26 @@ func (a *api) adminUpdateSubscription(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(r.Context())
+	var company string
+	err = tx.QueryRow(r.Context(), `SELECT id FROM companies WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, r.PathValue("id")).Scan(&company)
+	if errors.Is(err, pgx.ErrNoRows) {
+		fail(w, 404, "COMPANY_NOT_FOUND", "Компания не найдена")
+		return
+	}
+	var before map[string]any
+	if err == nil {
+		_, err = tx.Exec(r.Context(), `SELECT id FROM subscriptions WHERE company_id=$1 FOR UPDATE`, company)
+	}
+	if err == nil {
+		_, err = tx.Exec(r.Context(), `SELECT module_code FROM company_modules WHERE company_id=$1 FOR UPDATE`, company)
+	}
+	if err == nil {
+		err = tx.QueryRow(r.Context(), subscriptionAuditSnapshot, company).Scan(&before)
+	}
+	if err != nil {
+		fail(w, 500, "SUBSCRIPTION_UPDATE_FAILED", "Не удалось загрузить подписку")
+		return
+	}
 	_, err = tx.Exec(r.Context(), `UPDATE subscriptions SET status='cancelled',cancelled_at=now(),updated_at=now() WHERE company_id=$1 AND status IN('trial','active','past_due')`, r.PathValue("id"))
 	if err == nil {
 		_, err = tx.Exec(r.Context(), `INSERT INTO subscriptions(company_id,plan_code,status,amount,currency,billing_period,current_period_ends_at) VALUES($1,$2,$3,$4,'KZT',$5,$6)`, r.PathValue("id"), planCode, in.Status, in.Amount, in.BillingPeriod, period)
@@ -126,6 +154,13 @@ func (a *api) adminUpdateSubscription(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 		}
+	}
+	var after map[string]any
+	if err == nil {
+		err = tx.QueryRow(r.Context(), subscriptionAuditSnapshot, company).Scan(&after)
+	}
+	if err == nil {
+		err = appendSensitiveAudit(r, tx, company, "platform.subscription.updated", "company", company, in.Reason, before, after)
 	}
 	if err != nil || tx.Commit(r.Context()) != nil {
 		fail(w, 500, "SUBSCRIPTION_UPDATE_FAILED", "Не удалось обновить подписку")
@@ -175,14 +210,38 @@ func (a *api) adminUpdateCompanyStatus(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
+	if !validateSensitiveReason(w, &in.Reason) {
+		return
+	}
 	if in.Status != "active" && in.Status != "blocked" && in.Status != "archived" {
 		fail(w, 422, "VALIDATION_ERROR", "Некорректный статус компании")
 		return
 	}
-	tag, err := a.db.Exec(r.Context(), `UPDATE companies SET status=$2,updated_at=now() WHERE id=$1 AND deleted_at IS NULL`, r.PathValue("id"), in.Status)
-	if err != nil || tag.RowsAffected() == 0 {
+	tx, err := a.db.Begin(r.Context())
+	if err != nil {
+		fail(w, 500, "DATABASE_ERROR", "Не удалось начать операцию")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	var before string
+	err = tx.QueryRow(r.Context(), `SELECT status FROM companies WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, r.PathValue("id")).Scan(&before)
+	if errors.Is(err, pgx.ErrNoRows) {
 		fail(w, 404, "COMPANY_NOT_FOUND", "Компания не найдена")
+		return
+	}
+	if err == nil {
+		_, err = tx.Exec(r.Context(), `UPDATE companies SET status=$2,updated_at=now() WHERE id=$1 AND deleted_at IS NULL`, r.PathValue("id"), in.Status)
+	}
+	if err == nil {
+		err = appendSensitiveAudit(r, tx, r.PathValue("id"), "platform.company.status_changed", "company", r.PathValue("id"), in.Reason, map[string]any{"status": before}, map[string]any{"status": in.Status})
+	}
+	if err != nil || tx.Commit(r.Context()) != nil {
+		fail(w, 500, "COMPANY_STATUS_UPDATE_FAILED", "Не удалось обновить статус компании")
 		return
 	}
 	write(w, 200, envelope{Success: true, Data: in})
 }
+
+const subscriptionAuditSnapshot = `SELECT jsonb_build_object(
+	'subscriptions',coalesce((SELECT jsonb_agg(jsonb_build_object('id',id,'plan',plan_code,'status',status,'amount',amount,'currency',currency,'billingPeriod',billing_period,'periodEndsAt',current_period_ends_at) ORDER BY created_at,id) FROM subscriptions WHERE company_id=$1),'[]'::jsonb),
+	'modules',coalesce((SELECT jsonb_agg(module_code ORDER BY module_code) FROM company_modules WHERE company_id=$1 AND enabled),'[]'::jsonb))`

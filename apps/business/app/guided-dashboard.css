@@ -1,4 +1,56 @@
 .guided-dashboard-card { padding: 28px; }
+.guided-owner-launch { background: var(--surface-subtle); color: var(--text); }
+.guided-owner-launch * { letter-spacing: 0; }
+.guided-owner-launch .guided-topbar, .guided-owner-launch .guided-content { background: var(--surface); color: var(--text); }
+.guided-owner-launch .guided-content { border: 0; border-radius: 0; min-width: 0; }
+.guided-owner-launch a { color: var(--focus); font-size: 14px; font-weight: 600; text-underline-offset: 3px; }
+.guided-owner-launch .guided-topbar > a { color: var(--text); }
+.guided-owner-launch .guided-qr-result > a, .guided-owner-launch .guided-trial-links > a, .guided-owner-launch .guided-actions > a { width: fit-content; max-width: 100%; box-sizing: border-box; padding: 10px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-subtle); color: var(--text); text-decoration: none; min-height: 44px; display: flex; align-items: center; }
+.guided-owner-launch a:hover { color: var(--focus); }
+.guided-owner-launch .guided-shell > aside { border: 0; border-radius: 0; background: transparent; }
+.guided-owner-launch .guided-shell > aside > small, .guided-owner-launch .guided-step > small, .guided-owner-launch .guided-shell > aside li.current { color: var(--focus); }
+.guided-owner-launch .guided-step > h1 { font-size: 28px; letter-spacing: 0; }
+.guided-owner-launch .guided-form { border: 0; padding: 0; margin: 0; min-width: 0; flex: 1; display: flex; flex-direction: column; }
+.guided-owner-launch label { display: grid; gap: 6px; min-width: 0; }
+.guided-owner-launch input, .guided-owner-launch textarea, .guided-owner-launch select { width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; background: var(--surface); color: var(--text); border-color: var(--border); font: inherit; }
+.guided-owner-launch input[type="color"] { width: 64px; height: 44px; padding: 3px; }
+.guided-owner-launch .brand-layout > div:first-child { display: grid; align-content: start; gap: 16px; min-width: 0; }
+.guided-owner-launch .guided-details { border-top: 1px solid var(--border); margin-top: 20px; padding-top: 12px; }
+.guided-owner-launch summary { cursor: pointer; min-height: 44px; padding-block: 10px; font-weight: 650; }
+.guided-owner-launch .guided-details p { color: var(--text-muted); font-size: 13px; line-height: 1.5; }
+.guided-owner-launch .industry-grid button, .guided-owner-launch .goal-grid button { border-radius: 8px; min-width: 0; }
+.guided-owner-launch .industry-grid button, .guided-owner-launch .goal-grid button, .guided-owner-launch .guided-actions button:not(.primary), .guided-owner-launch .customer-card-preview button { background: var(--surface); color: var(--text); }
+.guided-owner-launch .industry-grid button.selected, .guided-owner-launch .goal-grid button.selected { background: var(--accent-soft); color: var(--text); border-color: var(--focus); }
+.guided-owner-launch .touchpoint-preview > b { background: var(--warning-soft); color: var(--warning); }
+.guided-owner-launch .industry-grid strong { font-size: 13px; overflow-wrap: anywhere; }
+.guided-owner-launch .guided-error { border-left: 3px solid var(--danger); padding: 12px; margin-bottom: 16px; color: var(--danger); background: var(--surface-subtle); }
+.guided-owner-launch .guided-brand-assets { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 12px; }
+.guided-owner-launch .guided-brand-assets img { object-fit: contain; max-width: 100%; }
+.guided-owner-launch .guided-progress-preview { margin: 0; min-width: 0; }
+.guided-owner-launch .guided-progress-preview figcaption { margin-bottom: 10px; color: var(--text-muted); font-size: 12px; line-height: 1.5; }
+.guided-owner-launch .guided-qr-result { display: grid; justify-items: start; gap: 14px; }
+.guided-owner-launch .guided-qr-result > svg { width: 192px; height: 192px; max-width: 100%; }
+.guided-owner-launch .guided-qr-result code { overflow-wrap: anywhere; max-width: 100%; }
+.guided-owner-launch .guided-trial-links { display: grid; gap: 12px; }
+.guided-owner-launch .guided-trial-links a, .guided-owner-launch .guided-actions a { display: flex; gap: 8px; align-items: center; min-height: 44px; }
+.guided-owner-launch .guided-trial-links svg { width: 20px; flex: none; }
+.guided-owner-launch .guided-actions { gap: 12px; }
+.guided-owner-launch .guided-actions button { border-radius: 8px; white-space: normal; }
+.guided-owner-launch :is(a, button, summary, input, textarea, select):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+@media(max-width:850px){
+  .guided-owner-launch .guided-shell > aside ol { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .guided-owner-launch .guided-shell > aside li { font-size: 12px; flex-direction: column; text-align: center; gap: 5px; }
+}
+@media(max-width:650px){
+  .guided-owner-launch .guided-shell > aside ol { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .guided-owner-launch .guided-shell > aside li { flex-direction: row; justify-content: flex-start; text-align: left; min-height: 44px; }
+  .guided-owner-launch .guided-shell > aside li > span { flex: none; }
+  .guided-owner-launch .guided-step > h1 { font-size: 24px; }
+  .guided-owner-launch .guided-actions { flex-wrap: wrap; }
+  .guided-owner-launch .guided-actions button { padding: 10px; font-size: 12px; }
+  .guided-owner-launch .touchpoint-preview { flex-wrap: wrap; }
+  .guided-owner-launch .touchpoint-preview > div { min-width: 120px; overflow-wrap: anywhere; }
+}
 .guided-dashboard-card .onboarding-head small { color: var(--accent); font-size: 10px; font-weight: 850; letter-spacing: .12em; }
 .guided-dashboard-card .onboarding-head h2 { margin-top: 5px; font-size: 22px; letter-spacing: -.025em; }
 .guided-dashboard-card .onboarding-steps { grid-template-columns: repeat(5, minmax(0, 1fr)); }

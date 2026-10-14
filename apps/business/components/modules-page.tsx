@@ -2,6 +2,8 @@
 import { useEffect, useState } from "react";
 import { Check, Gift, LockKeyhole, ShieldCheck } from "lucide-react";
 import { api } from "@/lib/api";
+import { POS_INTEGRATIONS_ENABLED } from "@/lib/pos-integrations";
+import { isCommerciallyVisibleModule } from "@/lib/plans";
 import { SectionShell } from "./section-shell";
 import Link from "next/link";
 import { Module, Notice } from "./management-shared";
@@ -23,11 +25,8 @@ export function ModulesPage() {
     reviews: "Start",
     analytics: "Pro",
     email: "Pro",
-    sms: "Pro",
-    telegram: "Pro",
     booking: "Pro",
     website: "Pro",
-    api: "Pro",
   };
   return (
     <SectionShell
@@ -37,7 +36,7 @@ export function ModulesPage() {
     >
       <Notice text={msg} />
       <div className="module-grid">
-        {items.map((item) => {
+        {items.filter((item) => isCommerciallyVisibleModule(item.code, POS_INTEGRATIONS_ENABLED)).map((item) => {
           const included = item.core || item.enabled;
           return (
             <article
@@ -51,7 +50,7 @@ export function ModulesPage() {
                 <h2>{item.name}</h2>
                 <p>
                   {included
-                    ? "Доступно в вашей подписке"
+                    ? item.code === "email" ? "Доступно после настройки доставки" : "Доступно в вашей подписке"
                     : `Доступно начиная с тарифа ${planAccess[item.code] || "Pro"}`}
                 </p>
               </div>
@@ -59,7 +58,7 @@ export function ModulesPage() {
                 {included ? (
                   <>
                     <Check />
-                    Подключено
+                    {item.code === "email" ? "Настроить" : "Подключено"}
                   </>
                 ) : (
                   <>

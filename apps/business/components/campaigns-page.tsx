@@ -1,5 +1,8 @@
 "use client";
 
+import { CampaignVisitSummary, type CampaignVisits } from "./campaign-visit-summary";
+import resultStyles from "./campaign-visit-summary.module.css";
+
 import { FormEvent, useEffect, useState } from "react";
 import {
   ArrowUpRight,
@@ -31,6 +34,7 @@ import { SectionShell } from "./section-shell";
 type Campaign = {
   id: string;
   name: string;
+  channel?: string;
   subject: string;
   segment: string;
   status: string;
@@ -58,6 +62,7 @@ type Automation = {
 };
 type Draft = {
   name: string;
+  channel: "email" | "telegram";
   segment: string;
   inactiveDays: number;
   level: string;
@@ -69,7 +74,9 @@ type Draft = {
   holdoutPercent: number;
 };
 type CampaignAnalytics = {
+  visits?: CampaignVisits;
   name: string;
+  channel?: "email" | "telegram";
   status: string;
   attributionWindowDays: number;
   holdoutPercent: number;
@@ -83,6 +90,7 @@ type CampaignAnalytics = {
   };
   audience: { treatment: number; holdout: number };
   delivery: {
+    accepted: number;
     delivered: number;
     opened: number;
     clicked: number;
@@ -107,8 +115,21 @@ type CampaignAnalytics = {
   roiRevenueBasis: string;
 };
 
+type DeliveryStatus = { channel: "email"; mode: "test" | "external"; smtpReachable: boolean; telegramConfigured?: boolean; emailEnabled?: boolean; telegramEnabled?: boolean };
+
+function campaignStatusLabel(campaign: Campaign) {
+  switch (campaign.status) {
+    case "sent": return campaign.sentCount > 0 ? (campaign.channel === "telegram" ? "Принято Telegram" : "Принято SMTP") : "Без отправки";
+    case "partial": return "Частично передано";
+    case "failed": return "Ошибка отправки";
+    case "sending": return "Передаётся";
+    default: return "Черновик";
+  }
+}
+
 const emptyDraft: Draft = {
   name: "",
+  channel: "email",
   segment: "all",
   inactiveDays: 30,
   level: "basic",
@@ -194,9 +215,12 @@ const automationMeta: Record<
 export function CampaignsPage() {
   const [items, setItems] = useState<Campaign[]>([]),
     [automations, setAutomations] = useState<Automation[]>([]),
+    [delivery, setDelivery] = useState<DeliveryStatus | null>(null),
+    [deliveryChecked, setDeliveryChecked] = useState(false),
     [tab, setTab] = useState<"campaigns" | "automations">("campaigns"),
     [open, setOpen] = useState(false),
     [draft, setDraft] = useState<Draft>(emptyDraft),
+    [draftChannel, setDraftChannel] = useState<"email" | "telegram">("email"),
     [analytics, setAnalytics] = useState<CampaignAnalytics | null>(null),
     [analyticsLoading, setAnalyticsLoading] = useState(false),
     [msg, setMsg] = useState(""),
@@ -204,15 +228,16 @@ export function CampaignsPage() {
     [loading, setLoading] = useState(true),
     [saving, setSaving] = useState(false),
     [running, setRunning] = useState(false),
-    [preview, setPreview] = useState<{ id: string; total: number } | null>(
+    [preview, setPreview] = useState<{ id: string; total: number; channel: "email" | "telegram" } | null>(
       null,
     );
   async function load() {
     setLoading(true);
     setError("");
-    const [campaignResult, automationResult] = await Promise.allSettled([
+    const [campaignResult, automationResult, deliveryResult] = await Promise.allSettled([
       api<Campaign[]>("/campaigns"),
       api<Automation[]>("/campaign-automations"),
+      api<DeliveryStatus>("/campaigns/delivery-status"),
     ]);
     if (campaignResult.status === "fulfilled") setItems(campaignResult.value);
     else
@@ -223,6 +248,8 @@ export function CampaignsPage() {
       );
     if (automationResult.status === "fulfilled")
       setAutomations(automationResult.value);
+    setDelivery(deliveryResult.status === "fulfilled" ? deliveryResult.value : null);
+    setDeliveryChecked(true);
     setLoading(false);
   }
   useEffect(() => {
@@ -230,6 +257,7 @@ export function CampaignsPage() {
   }, []);
   function start(next: Draft = emptyDraft) {
     setDraft(next);
+    setDraftChannel(delivery?.emailEnabled === false && delivery.telegramEnabled ? "telegram" : next.channel);
     setOpen(true);
     setMsg("");
   }
@@ -254,7 +282,7 @@ export function CampaignsPage() {
         `/campaigns/${result.id}/preview`,
       );
       setOpen(false);
-      setPreview({ id: result.id, total: audience.total });
+      setPreview({ id: result.id, total: audience.total, channel: data.channel === "telegram" ? "telegram" : "email" });
       setMsg(`Черновик готов: ${audience.total} получателей`);
       await load();
     } catch (requestError) {
@@ -267,10 +295,11 @@ export function CampaignsPage() {
       setSaving(false);
     }
   }
-  async function send(id: string, total?: number) {
+  async function send(id: string, channel: "email" | "telegram", total?: number) {
+    const telegram = channel === "telegram";
     if (
       !confirm(
-        `Отправить кампанию ${total !== undefined ? `${total} клиентам` : "выбранной аудитории"}?`,
+        `Передать ${telegram ? "Telegram" : "Email"}-кампанию ${total !== undefined ? `для ${total} клиентов` : "для выбранной аудитории"}${telegram ? " через бота Tappix" : delivery?.mode === "test" ? " в тестовый Mailpit" : " через SMTP"}? Получение сообщения клиентом не подтверждается.`,
       )
     )
       return;
@@ -281,7 +310,7 @@ export function CampaignsPage() {
         { method: "POST", body: "{}" },
       );
       setPreview(null);
-      setMsg(`Отправлено: ${result.sent}. Ошибок: ${result.failed}`);
+      setMsg(`${telegram ? "Telegram API" : delivery?.mode === "test" ? "Тестовый Mailpit" : "SMTP"} принял: ${result.sent}. Ошибок: ${result.failed}. Получение сообщений не подтверждено.`);
       await load();
     } catch (requestError) {
       setMsg(
@@ -330,7 +359,7 @@ export function CampaignsPage() {
         messagesSent: number;
       }>("/campaign-automations/run", { method: "POST", body: "{}" });
       setMsg(
-        `Проверка завершена: ${result.birthdayBonuses} бонусов, ${result.messagesSent} сообщений`,
+        `Проверка завершена: ${result.birthdayBonuses} бонусов, ${result.messagesSent} сообщений передано каналам`,
       );
       await load();
     } catch (requestError) {
@@ -384,6 +413,21 @@ export function CampaignsPage() {
           <button onClick={() => void load()}>Повторить</button>
         </div>
       )}
+      <section className="campaign-delivery-status" role="status">
+        <Mail aria-hidden="true" />
+        <div>
+          <strong>Каналы разовых рассылок</strong>
+          <p>{!deliveryChecked
+            ? "Проверяем сервер отправки…"
+            : !delivery
+              ? "Состояние SMTP неизвестно. Проверьте сервер перед отправкой."
+              : !delivery.smtpReachable
+                ? "SMTP недоступен. Письма сейчас не смогут быть переданы."
+                : delivery.mode === "test"
+                  ? "Тестовый Mailpit принимает письма, но не доставляет их клиентам."
+                  : "Внешний SMTP отвечает. Получение письма клиентом пока не подтверждается."} {delivery && (delivery.telegramConfigured && delivery.telegramEnabled !== false ? "Telegram-бот подключён; сообщения доступны только клиентам с подтверждённым номером и согласием." : delivery.telegramConfigured ? "Telegram-бот настроен, но канал недоступен на текущем тарифе." : "Telegram-бот пока не настроен.")}</p>
+        </div>
+      </section>
       <section className="campaign-intro">
         <div>
           <span>
@@ -455,16 +499,16 @@ export function CampaignsPage() {
                 <strong>Кампания готова к отправке</strong>
                 <p>
                   {preview.total
-                    ? `${preview.total} клиентов с заполненным Email`
-                    : "В выбранной аудитории пока нет клиентов с Email"}
+                    ? `${preview.total} клиентов ${preview.channel === "telegram" ? "с Telegram и согласием" : "с заполненным Email"} · доставка не подтверждается`
+                    : `В выбранной аудитории пока нет клиентов с ${preview.channel === "telegram" ? "подключённым Telegram" : "Email"}`}
                 </p>
               </div>
               <button
                 disabled={!preview.total || saving}
-                onClick={() => void send(preview.id, preview.total)}
+                onClick={() => void send(preview.id, preview.channel, preview.total)}
               >
                 <Send />
-                {saving ? "Отправляем…" : "Отправить"}
+                {saving ? "Передаём…" : `Передать ${preview.channel === "telegram" ? "Telegram" : "Email"}`}
               </button>
             </section>
           )}
@@ -476,24 +520,22 @@ export function CampaignsPage() {
               : items.map((x) => (
                   <article key={x.id}>
                     <span>
-                      <Mail />
+                      {x.channel === "telegram" ? <Send /> : <Mail />}
                     </span>
                     <div>
                       <h2>{x.name}</h2>
                       <p>{x.subject}</p>
                       <small>
-                        {x.segment} ·{" "}
+                        {x.channel === "telegram" ? "Telegram" : "Email"} · {x.segment} ·{" "}
                         {new Date(x.createdAt).toLocaleDateString("ru-RU")}
                       </small>
                     </div>
                     <div className="campaign-stats">
-                      <b>
-                        {x.sentCount}/{x.audienceCount}
-                      </b>
+                      <b>{x.sentCount} принято {x.channel === "telegram" ? "Telegram" : "SMTP"} · {x.failedCount} ошибок</b>
                       <span
                         className={x.status === "sent" ? "mail-sent" : "tag"}
                       >
-                        {x.status === "sent" ? "Отправлена" : "Черновик"}
+                        {campaignStatusLabel(x)}
                       </span>
                     </div>
                     {x.status === "draft" ? (
@@ -503,10 +545,10 @@ export function CampaignsPage() {
                           const audience = await api<{ total: number }>(
                             `/campaigns/${x.id}/preview`,
                           );
-                          void send(x.id, audience.total);
+                          void send(x.id, x.channel === "telegram" ? "telegram" : "email", audience.total);
                         }}
                       >
-                        Отправить
+                        Передать {x.channel === "telegram" ? "Telegram" : "Email"}
                       </button>
                     ) : (
                       <button
@@ -546,7 +588,7 @@ export function CampaignsPage() {
               <h2>Готовые сценарии</h2>
               <p>
                 {automations.reduce((sum, item) => sum + item.sent, 0) > 0
-                  ? `Автоматизации уже отправили ${automations.reduce((sum, item) => sum + item.sent, 0)} полезных сообщений клиентам.`
+                  ? `Автоматизации передали каналам ${automations.reduce((sum, item) => sum + item.sent, 0)} сообщений. Получение клиентами не подтверждается.`
                   : "Включите нужные ситуации — Tappix сам выберет правильный момент."}
               </p>
             </div>
@@ -584,7 +626,7 @@ export function CampaignsPage() {
                     <footer>
                       <b>
                         {item.sent
-                          ? `${item.sent} клиентов получили сообщение`
+                          ? `${item.sent} сообщений принято каналом`
                           : "Ещё не запускалась"}
                       </b>
                       {item.failed > 0 && <em>{item.failed} ошибок</em>}
@@ -597,7 +639,7 @@ export function CampaignsPage() {
                     onClick={() => void toggle(item)}
                   >
                     {item.active ? <ToggleRight /> : <ToggleLeft />}
-                    <span>{item.active ? "Работает" : "Выключено"}</span>
+                    <span>{item.active ? "Включено" : "Выключено"}</span>
                   </button>
                 </article>
               );
@@ -612,17 +654,20 @@ export function CampaignsPage() {
             if (event.target === event.currentTarget) setAnalytics(null);
           }}
         >
-          <section className="sheet campaign-analytics-sheet">
+          <section className={`sheet campaign-analytics-sheet ${resultStyles.panel}`}>
             <header>
               <div>
                 <small>РЕЗУЛЬТАТЫ КАМПАНИИ</small>
                 <h2>{analytics.name}</h2>
-                <p>Окно атрибуции: {analytics.attributionWindowDays} дней</p>
+                <p>Наблюдение после отправки: {analytics.attributionWindowDays} дней</p>
               </div>
               <button aria-label="Закрыть" onClick={() => setAnalytics(null)}>
                 <X />
               </button>
             </header>
+            <CampaignVisitSummary channel={analytics.channel} days={analytics.attributionWindowDays} visits={analytics.visits} testMode={analytics.channel !== "telegram" && delivery?.mode === "test"} />
+            <details className={resultStyles.details}>
+            <summary>Доставка, переходы и экономика</summary>
             <div className="campaign-roi-hero">
               <span>
                 <TrendingUp />
@@ -662,9 +707,9 @@ export function CampaignsPage() {
             </div>
             <div className="campaign-metric-grid">
               <article>
-                <small>Доставлено</small>
-                <strong>{analytics.delivery.delivered}</strong>
-                <span>{analytics.delivery.openRate.toFixed(1)}% открытий</span>
+                <small>Принято {analytics.channel === "telegram" ? "Telegram" : "SMTP"}</small>
+                <strong>{analytics.delivery.accepted ?? 0}</strong>
+                <span>{analytics.delivery.delivered > 0 ? `Доставка подтверждена: ${analytics.delivery.delivered}` : "Доставка не подтверждена"}</span>
               </article>
               <article>
                 <small>Переходы</small>
@@ -686,7 +731,7 @@ export function CampaignsPage() {
                 <span>Сообщения + награды</span>
               </article>
             </div>
-            {analytics.upliftAvailable ? (
+            {!analytics.roiAvailable ? null : analytics.upliftAvailable ? (
               <section className="holdout-result">
                 <CheckCircle2 />
                 <div>
@@ -743,6 +788,7 @@ export function CampaignsPage() {
                 </span>
               </div>
             </section>
+            </details>
           </section>
         </div>
       )}
@@ -771,9 +817,16 @@ export function CampaignsPage() {
               <input name="name" defaultValue={draft.name} required autoFocus />
             </label>
             <label>
+              Канал
+              <select name="channel" value={draftChannel} onChange={(event) => setDraftChannel(event.target.value as "email" | "telegram")} required>
+                <option value="email" disabled={delivery?.emailEnabled === false}>Email</option>
+                <option value="telegram" disabled={!delivery?.telegramConfigured || delivery.telegramEnabled === false}>Telegram-бот {!delivery?.telegramConfigured ? "(не настроен)" : delivery.telegramEnabled === false ? "(недоступен на тарифе)" : ""}</option>
+              </select>
+            </label>
+            <label>
               Аудитория
               <select name="segment" defaultValue={draft.segment} required>
-                <option value="all">Все клиенты с Email</option>
+                <option value="all">Все клиенты выбранного канала</option>
                 <option value="inactive">Неактивные клиенты</option>
                 <option value="birthday">Дни рождения в этом месяце</option>
                 <option value="level">Определённый уровень</option>
@@ -809,7 +862,8 @@ export function CampaignsPage() {
                     type="number"
                     min="0"
                     step="0.01"
-                    defaultValue={draft.messageCost}
+                    key={draftChannel}
+                    defaultValue={draftChannel === "telegram" ? 0 : draft.messageCost}
                   />
                 </label>
                 <label>
@@ -853,7 +907,7 @@ export function CampaignsPage() {
               </small>
             </fieldset>
             <label>
-              Тема письма
+              Тема сообщения
               <input name="subject" defaultValue={draft.subject} required />
             </label>
             <label>

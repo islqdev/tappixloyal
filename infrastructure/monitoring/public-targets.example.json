@@ -1,0 +1,4 @@
+[
+  {"targets": ["https://YOUR-TAPPIX-DOMAIN/welcome"], "labels": {"probe_module": "public_web"}},
+  {"targets": ["https://YOUR-TAPPIX-DOMAIN/health"], "labels": {"probe_module": "public_health"}}
+]

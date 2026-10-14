@@ -58,16 +58,16 @@ func (a *api) recordCampaignEvent(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *api) campaignAnalytics(w http.ResponseWriter, r *http.Request) {
-	var name, status string
+	var name, status, channel string
 	var sentAt *time.Time
 	var messageCost, rewardCost float64
 	var windowDays, holdoutPercent int
-	err := a.db.QueryRow(r.Context(), `SELECT name,status,sent_at,message_cost,reward_cost,attribution_window_days,holdout_percent FROM marketing_campaigns WHERE company_id=$1 AND id=$2`, companyID(r), r.PathValue("id")).Scan(&name, &status, &sentAt, &messageCost, &rewardCost, &windowDays, &holdoutPercent)
+	err := a.db.QueryRow(r.Context(), `SELECT name,status,channel,sent_at,message_cost,reward_cost,attribution_window_days,holdout_percent FROM marketing_campaigns WHERE company_id=$1 AND id=$2`, companyID(r), r.PathValue("id")).Scan(&name, &status, &channel, &sentAt, &messageCost, &rewardCost, &windowDays, &holdoutPercent)
 	if err != nil {
 		fail(w, 404, "CAMPAIGN_NOT_FOUND", "Кампания не найдена")
 		return
 	}
-	var treatment, holdout, delivered, opened, clicked, treatmentBuyers, holdoutBuyers, redemptions int
+	var treatment, holdout, accepted, delivered, opened, clicked, treatmentBuyers, holdoutBuyers, redemptions int
 	var treatmentRevenue, holdoutRevenue, attributedRevenue float64
 	err = a.db.QueryRow(r.Context(), `WITH recipients AS (
 		SELECT r.*,c.sent_at campaign_sent_at,c.attribution_window_days FROM campaign_recipients r JOIN marketing_campaigns c ON c.id=r.campaign_id
@@ -84,16 +84,25 @@ func (a *api) campaignAnalytics(w http.ResponseWriter, r *http.Request) {
 			count(*) FILTER(WHERE conversion_type='redeemed') redeemed FROM campaign_conversions WHERE company_id=$1 AND campaign_id=$2
 	), recipient_stats AS (
 		SELECT count(*) FILTER(WHERE experiment_group='treatment') treatment,count(*) FILTER(WHERE experiment_group='holdout') holdout,
-			count(*) FILTER(WHERE delivered_at IS NOT NULL) delivered,count(*) FILTER(WHERE opened_at IS NOT NULL) opened,count(*) FILTER(WHERE clicked_at IS NOT NULL) clicked FROM recipients
-	) SELECT rs.treatment,rs.holdout,rs.delivered,rs.opened,rs.clicked,
+			count(*) FILTER(WHERE sent_at IS NOT NULL AND experiment_group='treatment') accepted,
+			count(*) FILTER(WHERE delivered_at IS NOT NULL AND EXISTS (
+				SELECT 1 FROM campaign_conversions dc WHERE dc.campaign_recipient_id=recipients.id AND dc.conversion_type='delivered'
+				AND dc.idempotency_key NOT LIKE 'campaign-delivered:%'
+			)) delivered,count(*) FILTER(WHERE opened_at IS NOT NULL) opened,count(*) FILTER(WHERE clicked_at IS NOT NULL) clicked FROM recipients
+	) SELECT rs.treatment,rs.holdout,rs.accepted,rs.delivered,rs.opened,rs.clicked,
 		coalesce((SELECT buyers FROM purchases WHERE experiment_group='treatment'),0),coalesce((SELECT revenue FROM purchases WHERE experiment_group='treatment'),0),
 		coalesce((SELECT buyers FROM purchases WHERE experiment_group='holdout'),0),coalesce((SELECT revenue FROM purchases WHERE experiment_group='holdout'),0),c.attributed,c.redeemed
-	FROM recipient_stats rs CROSS JOIN conversions c`, companyID(r), r.PathValue("id")).Scan(&treatment, &holdout, &delivered, &opened, &clicked, &treatmentBuyers, &treatmentRevenue, &holdoutBuyers, &holdoutRevenue, &attributedRevenue, &redemptions)
+	FROM recipient_stats rs CROSS JOIN conversions c`, companyID(r), r.PathValue("id")).Scan(&treatment, &holdout, &accepted, &delivered, &opened, &clicked, &treatmentBuyers, &treatmentRevenue, &holdoutBuyers, &holdoutRevenue, &attributedRevenue, &redemptions)
 	if err != nil {
 		fail(w, 500, "CAMPAIGN_ANALYTICS_FAILED", "Не удалось рассчитать результаты кампании")
 		return
 	}
-	messageSpend := float64(delivered) * messageCost
+	var visitRecipients, visitingGuests, observedVisits int
+	if err := a.db.QueryRow(r.Context(), campaignVisitsSQL, companyID(r), r.PathValue("id"), windowDays).Scan(&visitRecipients, &visitingGuests, &observedVisits); err != nil {
+		fail(w, 500, "CAMPAIGN_ANALYTICS_FAILED", "Не удалось рассчитать визиты после рассылки")
+		return
+	}
+	messageSpend := float64(accepted) * messageCost
 	rewardSpend := float64(redemptions) * rewardCost
 	totalCost := messageSpend + rewardSpend
 	treatmentRate, holdoutRate := percentage(treatmentBuyers, treatment), percentage(holdoutBuyers, holdout)
@@ -142,7 +151,8 @@ func (a *api) campaignAnalytics(w http.ResponseWriter, r *http.Request) {
 		roiUnavailableReason = "Укажите стоимость сообщений и наград"
 	}
 	write(w, 200, envelope{Success: true, Data: map[string]any{
-		"campaignId": r.PathValue("id"), "name": name, "status": status, "sentAt": sentAt,
+		"campaignId": r.PathValue("id"), "name": name, "status": status, "channel": channel, "sentAt": sentAt,
+		"visits":                map[string]int{"accepted": visitRecipients, "guests": visitingGuests, "visits": observedVisits},
 		"attributionWindowDays": windowDays, "holdoutPercent": holdoutPercent, "upliftConfigured": upliftConfigured, "upliftAvailable": upliftAvailable,
 		"upliftUnavailableReason": func() string {
 			if !upliftConfigured {
@@ -155,7 +165,7 @@ func (a *api) campaignAnalytics(w http.ResponseWriter, r *http.Request) {
 		}(),
 		"experiment": map[string]any{"sampleSufficient": treatment >= 30 && holdout >= 30, "statisticallySignificant": significant, "confidencePercent": confidence},
 		"audience":   map[string]int{"treatment": treatment, "holdout": holdout},
-		"delivery":   map[string]any{"delivered": delivered, "opened": opened, "clicked": clicked, "openRate": percentage(opened, delivered), "clickRate": percentage(clicked, delivered)},
+		"delivery":   map[string]any{"accepted": accepted, "delivered": delivered, "opened": opened, "clicked": clicked, "openRate": percentage(opened, delivered), "clickRate": percentage(clicked, delivered)},
 		"purchases":  map[string]any{"treatmentBuyers": treatmentBuyers, "treatmentRevenue": treatmentRevenue, "holdoutBuyers": holdoutBuyers, "holdoutRevenue": holdoutRevenue, "treatmentConversionRate": treatmentRate, "holdoutConversionRate": holdoutRate, "attributedRevenue": attributedRevenue, "incrementalRevenue": incrementalRevenue, "upliftPercentagePoints": uplift},
 		"costs":      map[string]float64{"messages": messageSpend, "rewards": rewardSpend, "total": totalCost},
 		"roi":        roi, "roiAvailable": revenueAvailable && totalCost > 0, "roiUnavailableReason": roiUnavailableReason, "roiRevenueBasis": revenueLabel,

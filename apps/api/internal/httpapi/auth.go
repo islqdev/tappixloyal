@@ -3,7 +3,6 @@ package httpapi
 import (
 	"context"
 	"crypto/hmac"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -27,18 +26,24 @@ type refreshInput struct {
 	RefreshToken string `json:"refreshToken"`
 }
 type tokenClaims struct {
-	Subject          string `json:"sub"`
-	CompanyID        string `json:"companyId"`
-	Role             string `json:"role"`
-	Audience         string `json:"aud"`
-	SupportSessionID string `json:"supportSessionId,omitempty"`
-	ExpiresAt        int64  `json:"exp"`
+	WalletProof      *guestWalletProof `json:"-"`
+	Subject          string            `json:"sub"`
+	CompanyID        string            `json:"companyId"`
+	Role             string            `json:"role"`
+	Audience         string            `json:"aud"`
+	SupportSessionID string            `json:"supportSessionId,omitempty"`
+	SessionID        string            `json:"sid,omitempty"`
+	ExpiresAt        int64             `json:"exp"`
 }
 type sessionData struct {
-	UserID    string `json:"userId"`
-	CompanyID string `json:"companyId"`
-	Role      string `json:"role"`
-	SessionID string `json:"sessionId"`
+	WalletProof       *guestWalletProof `json:"walletProof,omitempty"`
+	UserID            string            `json:"userId"`
+	CompanyID         string            `json:"companyId"`
+	Role              string            `json:"role"`
+	SessionID         string            `json:"sessionId"`
+	RefreshHash       string            `json:"refreshHash,omitempty"`
+	CredentialVersion string            `json:"credentialVersion,omitempty"`
+	Version           int               `json:"version,omitempty"`
 }
 type authKey string
 
@@ -54,7 +59,7 @@ func (a *api) login(w http.ResponseWriter, r *http.Request) {
 	var mfaSecret *string
 	var nullableCompany *string
 	err := a.db.QueryRow(r.Context(), `SELECT u.id,u.company_id,u.first_name,u.last_name,u.role,u.password_hash,u.mfa_enabled,u.mfa_secret FROM users u LEFT JOIN companies c ON c.id=u.company_id WHERE lower(u.email)=lower($1) AND u.status='active' AND u.deleted_at IS NULL AND (u.role='super_admin' OR c.status='active')`, strings.TrimSpace(in.Email)).Scan(&userID, &nullableCompany, &firstName, &lastName, &role, &hash, &mfaEnabled, &mfaSecret)
-	if errors.Is(err, pgx.ErrNoRows) || bcrypt.CompareHashAndPassword([]byte(hash), []byte(in.Password)) != nil {
+	if errors.Is(err, pgx.ErrNoRows) {
 		fail(w, 401, "INVALID_CREDENTIALS", "Неверный email или пароль")
 		return
 	}
@@ -62,22 +67,32 @@ func (a *api) login(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "DATABASE_ERROR", "Не удалось выполнить вход")
 		return
 	}
+	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(in.Password)) != nil {
+		fail(w, 401, "INVALID_CREDENTIALS", "Неверный email или пароль")
+		return
+	}
 	companyID := ""
 	if nullableCompany != nil {
 		companyID = *nullableCompany
 	}
 	if mfaEnabled {
-		if in.MFAChallenge == "" || !a.consumeMFAChallenge(r, in.MFAChallenge, userID) || mfaSecret == nil || !validTOTP(*mfaSecret, in.MFACode, time.Now()) {
+		// Validate the code before consuming the one-time challenge. Previously a
+		// mistyped digit destroyed the challenge, so the next correct code could
+		// never succeed and the UI appeared to loop back to login.
+		if in.MFAChallenge == "" || mfaSecret == nil || !a.validMFACode(*mfaSecret, in.MFACode, time.Now()) || !a.consumeMFAChallenge(r, in.MFAChallenge, userID) {
 			challenge := a.createMFAChallenge(r, userID)
 			write(w, 200, envelope{Success: true, Data: map[string]any{"mfaRequired": true, "mfaChallenge": challenge}})
 			return
 		}
 	}
+	r = r.WithContext(context.WithValue(r.Context(), authKey("credentialVersion"), tokenHash(hash)))
 	access, refresh, err := a.issueTokens(r, userID, companyID, role)
 	if err != nil {
 		fail(w, 500, "TOKEN_ERROR", "Не удалось создать сессию")
 		return
 	}
+	issued, _ := a.verifyJWT(access)
+	role = issued.Role
 	_, _ = a.db.Exec(r.Context(), `UPDATE users SET last_login_at=now() WHERE id=$1`, userID)
 	a.setSessionCookies(w, access, refresh, role)
 	write(w, 200, envelope{Success: true, Data: map[string]any{"accessToken": access, "refreshToken": refresh, "mfaRequired": false, "mfaSetupRequired": role == "super_admin" && !mfaEnabled, "user": map[string]string{"id": userID, "companyId": companyID, "firstName": firstName, "lastName": lastName, "role": role}}})
@@ -99,20 +114,39 @@ func (a *api) refresh(w http.ResponseWriter, r *http.Request) {
 	key := "refresh:" + tokenHash(in.RefreshToken)
 	raw, err := a.redis.Get(r.Context(), key).Bytes()
 	if err != nil {
+		if !invalidAuthIdentity(err) {
+			authUnavailable(w)
+			return
+		}
 		fail(w, 401, "INVALID_REFRESH_TOKEN", "Сессия истекла, войдите снова")
 		return
 	}
 	var session sessionData
-	if json.Unmarshal(raw, &session) != nil {
+	if json.Unmarshal(raw, &session) != nil || session.Version != 1 || session.SessionID == "" || (session.Role != "customer" && session.CredentialVersion == "") {
 		fail(w, 401, "INVALID_REFRESH_TOKEN", "Сессия повреждена")
 		return
 	}
-	_ = a.redis.Del(r.Context(), key).Err()
-	_ = a.redis.SRem(r.Context(), "sessions:"+session.UserID, tokenHash(in.RefreshToken)).Err()
-	_ = a.redis.Del(r.Context(), "sessionmeta:"+tokenHash(in.RefreshToken)).Err()
-	access, refresh, err := a.issueTokens(r, session.UserID, session.CompanyID, session.Role)
+	// Cookie refreshes must stay in their selected audience.
+	if cookie, e := r.Cookie(sessionCookiePrefix(r.URL.Query().Get("aud")) + "_refresh"); e == nil && cookie.Value == in.RefreshToken && sessionCookiePrefix(session.Role) != sessionCookiePrefix(r.URL.Query().Get("aud")) {
+		fail(w, 401, "INVALID_REFRESH_TOKEN", "Invalid session audience")
+		return
+	}
+	session.Role, session.CredentialVersion, err = a.currentSessionIdentity(r.Context(), session)
 	if err != nil {
-		fail(w, 500, "TOKEN_ERROR", "Не удалось обновить сессию")
+		if invalidAuthIdentity(err) {
+			fail(w, 401, "INVALID_REFRESH_TOKEN", "Session is no longer active")
+		} else {
+			authUnavailable(w)
+		}
+		return
+	}
+	access, refresh, err := a.publishSession(r, session, tokenHash(in.RefreshToken), string(raw))
+	if err != nil {
+		if invalidAuthIdentity(err) {
+			fail(w, 401, "INVALID_REFRESH_TOKEN", "Session is no longer active")
+		} else {
+			authUnavailable(w)
+		}
 		return
 	}
 	a.setSessionCookies(w, access, refresh, session.Role)
@@ -132,14 +166,45 @@ func (a *api) logout(w http.ResponseWriter, r *http.Request) {
 			in.RefreshToken = c.Value
 		}
 	}
-	hash := tokenHash(in.RefreshToken)
-	if raw, err := a.redis.Get(r.Context(), "refresh:"+hash).Bytes(); err == nil {
-		var session sessionData
-		if json.Unmarshal(raw, &session) == nil {
-			_ = a.redis.SRem(r.Context(), "sessions:"+session.UserID, hash).Err()
+	if in.RefreshToken != "" {
+		hash := tokenHash(in.RefreshToken)
+		raw, err := a.redis.Get(r.Context(), "refresh:"+hash).Bytes()
+		if invalidAuthIdentity(err) {
+			raw, err = a.redis.Get(r.Context(), "authlogout:"+hash).Bytes()
+		}
+		if err != nil && !invalidAuthIdentity(err) {
+			authUnavailable(w)
+			return
+		}
+		if err == nil {
+			var session sessionData
+			if json.Unmarshal(raw, &session) != nil || session.UserID == "" {
+				authUnavailable(w)
+				return
+			}
+			if session.SessionID == "" {
+				session.SessionID = hash
+			}
+			if _, err = a.revokeSession(r.Context(), session.UserID, session.SessionID); err != nil {
+				authUnavailable(w)
+				return
+			}
 		}
 	}
-	_ = a.redis.Del(r.Context(), "refresh:"+hash, "sessionmeta:"+hash).Err()
+	// The stable ID also handles access-only logout and a refresh that raced
+	// with logout after the browser sent its previous refresh credential.
+	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if token == "" {
+		if c, err := r.Cookie(sessionCookiePrefix(r.URL.Query().Get("aud")) + "_access"); err == nil {
+			token = c.Value
+		}
+	}
+	if claims, err := a.verifyJWT(token); err == nil && claims.SessionID != "" {
+		if _, err = a.revokeSession(r.Context(), claims.Subject, claims.SessionID); err != nil {
+			authUnavailable(w)
+			return
+		}
+	}
 	a.clearSessionCookies(w, r.URL.Query().Get("aud"))
 	write(w, 200, envelope{Success: true, Data: map[string]bool{"loggedOut": true}})
 }
@@ -171,6 +236,9 @@ func (a *api) authenticate(next http.Handler) http.Handler {
 			return
 		}
 		guestRoute := strings.HasPrefix(r.URL.Path, "/api/v1/customer/")
+		if guestRoute {
+			w.Header().Set("Cache-Control", "no-store")
+		}
 		adminRoute := strings.HasPrefix(r.URL.Path, "/api/v1/admin/") || r.URL.Path == "/api/v1/audit"
 		if guestRoute && claims.Audience != "guest" {
 			fail(w, 403, "INVALID_AUDIENCE", "Эта сессия не предназначена для карты клиента")
@@ -182,6 +250,17 @@ func (a *api) authenticate(next http.Handler) http.Handler {
 		}
 		if adminRoute && claims.Audience != "platform" {
 			fail(w, 403, "INVALID_AUDIENCE", "Требуется сессия платформы")
+			return
+		}
+		if err := a.validateAccessSession(r.Context(), &claims); err != nil {
+			if invalidAuthIdentity(err) {
+				fail(w, 401, "INVALID_ACCESS_TOKEN", "Session is no longer active")
+			} else {
+				authUnavailable(w)
+			}
+			return
+		}
+		if guestRoute && !a.selectGuestCard(w, r, &claims) {
 			return
 		}
 		if adminRoute && claims.Role == "super_admin" {
@@ -228,7 +307,7 @@ func (a *api) verifyJWT(token string) (tokenClaims, error) {
 		return tokenClaims{}, err
 	}
 	var claims tokenClaims
-	if json.Unmarshal(payload, &claims) != nil || claims.Subject == "" || (claims.CompanyID == "" && claims.Role != "super_admin") || claims.ExpiresAt < time.Now().Unix() {
+	if json.Unmarshal(payload, &claims) != nil || claims.Subject == "" || (claims.CompanyID == "" && claims.Role != "super_admin") || claims.ExpiresAt <= time.Now().Unix() {
 		return tokenClaims{}, errors.New("expired token")
 	}
 	return claims, nil
@@ -290,38 +369,6 @@ func (a *api) requireModule(code string, next http.Handler) http.Handler {
 	})
 }
 
-func (a *api) issueTokens(r *http.Request, userID, companyID, role string) (string, string, error) {
-	audience := "business"
-	if role == "super_admin" {
-		audience = "platform"
-	} else if role == "customer" {
-		audience = "guest"
-	}
-	claims := tokenClaims{Subject: userID, CompanyID: companyID, Role: role, Audience: audience, ExpiresAt: time.Now().Add(15 * time.Minute).Unix()}
-	access, err := a.signJWT(claims)
-	if err != nil {
-		return "", "", err
-	}
-	buf := make([]byte, 32)
-	if _, err = rand.Read(buf); err != nil {
-		return "", "", err
-	}
-	refresh := base64.RawURLEncoding.EncodeToString(buf)
-	hash := tokenHash(refresh)
-	raw, _ := json.Marshal(sessionData{UserID: userID, CompanyID: companyID, Role: role, SessionID: hash})
-	meta, _ := json.Marshal(map[string]any{"id": hash, "createdAt": time.Now().UTC(), "userAgent": r.UserAgent(), "ip": clientIP(r)})
-	pipe := a.redis.TxPipeline()
-	sessionTTL := 30 * 24 * time.Hour
-	if role == "customer" {
-		sessionTTL = 90 * 24 * time.Hour
-	}
-	pipe.Set(r.Context(), "refresh:"+hash, raw, sessionTTL)
-	pipe.Set(r.Context(), "sessionmeta:"+hash, meta, sessionTTL)
-	pipe.SAdd(r.Context(), "sessions:"+userID, hash)
-	pipe.Expire(r.Context(), "sessions:"+userID, sessionTTL)
-	_, err = pipe.Exec(r.Context())
-	return access, refresh, err
-}
 func (a *api) signJWT(claims tokenClaims) (string, error) {
 	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256","typ":"JWT"}`))
 	payloadRaw, err := json.Marshal(claims)

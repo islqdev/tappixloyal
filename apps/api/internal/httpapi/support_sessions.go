@@ -34,7 +34,7 @@ func (a *api) startSupportSession(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404, "COMPANY_NOT_FOUND", "Компания не найдена или недоступна")
 		return
 	}
-	token, err := a.signJWT(tokenClaims{Subject: claims.Subject, CompanyID: in.CompanyID, Role: "company_owner", Audience: "support", SupportSessionID: id, ExpiresAt: expires.Unix()})
+	token, err := a.signJWT(tokenClaims{Subject: claims.Subject, CompanyID: in.CompanyID, Role: "company_owner", Audience: "support", SupportSessionID: id, SessionID: claims.SessionID, ExpiresAt: expires.Unix()})
 	if err != nil {
 		fail(w, 500, "TOKEN_ERROR", "Не удалось открыть сессию поддержки")
 		return

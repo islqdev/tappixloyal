@@ -1,12 +1,15 @@
 package httpapi
 
 import (
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	posintegration "github.com/tappix/platform/apps/api/internal/integration"
 )
 
@@ -41,7 +44,12 @@ func (a *api) updateCustomer(w http.ResponseWriter, r *http.Request) {
 	}
 	var birthday any
 	if in.Birthday != "" {
-		birthday = in.Birthday
+		parsed, err := time.Parse("2006-01-02", in.Birthday)
+		if err != nil {
+			fail(w, 422, "VALIDATION_ERROR", "Некорректная дата рождения")
+			return
+		}
+		birthday = parsed
 	}
 	if in.Level == "" {
 		in.Level = "basic"
@@ -63,7 +71,11 @@ func (a *api) updateCustomer(w http.ResponseWriter, r *http.Request) {
 }
 func (a *api) deleteCustomer(w http.ResponseWriter, r *http.Request) {
 	tag, err := a.db.Exec(r.Context(), `UPDATE customers SET deleted_at=now(),updated_at=now() WHERE company_id=$1 AND id=$2 AND deleted_at IS NULL`, companyID(r), r.PathValue("id"))
-	if err != nil || tag.RowsAffected() == 0 {
+	if err != nil {
+		fail(w, 500, "DATABASE_ERROR", "Не удалось архивировать клиента")
+		return
+	}
+	if tag.RowsAffected() == 0 {
 		fail(w, 404, "CUSTOMER_NOT_FOUND", "Клиент не найден")
 		return
 	}
@@ -126,8 +138,7 @@ func (a *api) customerBonus(w http.ResponseWriter, r *http.Request) {
 		fail(w, 422, "VALIDATION_ERROR", "Укажите операцию и положительную сумму")
 		return
 	}
-	if len([]rune(strings.TrimSpace(in.Description))) < 4 {
-		fail(w, 422, "REASON_REQUIRED", "Укажите причину ручной операции — минимум 4 символа")
+	if !validateSensitiveReason(w, &in.Description) {
 		return
 	}
 	tenant := companyID(r)
@@ -136,12 +147,10 @@ func (a *api) customerBonus(w http.ResponseWriter, r *http.Request) {
 		a.requestBonusApproval(w, r, in)
 		return
 	}
-	var recent bool
-	_ = a.db.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM bonus_ledger WHERE company_id=$1 AND customer_id=$2 AND created_by=$3 AND operation=$4 AND amount=$5 AND created_at>now()-interval '30 seconds')`, tenant, r.PathValue("id"), claims.Subject, in.Operation, in.Amount).Scan(&recent)
-	if recent {
-		a.recordRisk(r, r.PathValue("id"), "", "bonus."+in.Operation, "blocked", "Повтор ручной бонусной операции", map[string]any{"amount": in.Amount, "windowSeconds": 30})
-		fail(w, 409, "DUPLICATE_BONUS_OPERATION", "Такая операция уже выполнена. Проверьте баланс перед повтором")
-		return
+	idempotency := strings.TrimSpace(in.IdempotencyKey)
+	if idempotency != "" {
+		// Namespace manual operations and fit arbitrary client keys in the ledger column.
+		idempotency = fmt.Sprintf("manual-bonus:%x", sha256.Sum256([]byte(idempotency)))
 	}
 	tx, err := a.db.Begin(r.Context())
 	if err != nil {
@@ -160,6 +169,41 @@ func (a *api) customerBonus(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404, "CUSTOMER_NOT_FOUND", "Клиент не найден")
 		return
 	}
+	if err != nil {
+		fail(w, 500, "BONUS_FAILED", "Не удалось загрузить баланс клиента")
+		return
+	}
+	if idempotency != "" {
+		var previousBalance, previousAmount int
+		var matches bool
+		err = tx.QueryRow(r.Context(), `SELECT l.balance_after,l.amount,
+			l.customer_id=$3 AND l.created_by=$4 AND l.operation=$5 AND l.amount=$6 AND l.description=$7
+			AND EXISTS(SELECT 1 FROM customer_events e WHERE e.company_id=l.company_id AND e.idempotency_key='bonus:'||l.id::text AND e.branch_id IS NOT DISTINCT FROM nullif($8,'')::uuid)
+			FROM bonus_ledger l WHERE l.company_id=$1 AND l.idempotency_key=$2`, tenant, idempotency, r.PathValue("id"), claims.Subject, in.Operation, in.Amount, in.Description, eventBranch).Scan(&previousBalance, &previousAmount, &matches)
+		if err == nil {
+			if !matches {
+				fail(w, 409, "IDEMPOTENCY_CONFLICT", "Ключ операции уже использован с другими параметрами")
+				return
+			}
+			write(w, 201, envelope{Success: true, Data: map[string]any{"balance": previousBalance, "amount": previousAmount, "idempotentReplay": true}})
+			return
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			fail(w, 500, "BONUS_FAILED", "Не удалось проверить предыдущую операцию")
+			return
+		}
+	}
+	var recent bool
+	if err = tx.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM bonus_ledger WHERE company_id=$1 AND customer_id=$2 AND created_by=$3 AND operation=$4 AND amount=$5 AND created_at>now()-interval '30 seconds')`, tenant, r.PathValue("id"), claims.Subject, in.Operation, in.Amount).Scan(&recent); err != nil {
+		fail(w, 500, "BONUS_FAILED", "Не удалось проверить предыдущую операцию")
+		return
+	}
+	if recent {
+		_ = tx.Rollback(r.Context())
+		a.recordRisk(r, r.PathValue("id"), "", "bonus."+in.Operation, "blocked", "Повтор ручной бонусной операции", map[string]any{"amount": in.Amount, "windowSeconds": 30})
+		fail(w, 409, "DUPLICATE_BONUS_OPERATION", "Такая операция уже выполнена. Проверьте баланс перед повтором")
+		return
+	}
 	next := balance + in.Amount
 	if in.Operation == "debit" {
 		next = balance - in.Amount
@@ -171,7 +215,12 @@ func (a *api) customerBonus(w http.ResponseWriter, r *http.Request) {
 	_, err = tx.Exec(r.Context(), `UPDATE customers SET total_points=$3,updated_at=now() WHERE company_id=$1 AND id=$2`, tenant, r.PathValue("id"), next)
 	if err == nil {
 		var ledgerID string
-		err = tx.QueryRow(r.Context(), `INSERT INTO bonus_ledger(company_id,customer_id,created_by,operation,amount,balance_after,description) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id`, tenant, r.PathValue("id"), claims.Subject, in.Operation, in.Amount, next, in.Description).Scan(&ledgerID)
+		err = tx.QueryRow(r.Context(), `INSERT INTO bonus_ledger(company_id,customer_id,created_by,operation,amount,balance_after,description,idempotency_key) VALUES($1,$2,$3,$4,$5,$6,$7,nullif($8,'')) RETURNING id`, tenant, r.PathValue("id"), claims.Subject, in.Operation, in.Amount, next, in.Description, idempotency).Scan(&ledgerID)
+		var conflict *pgconn.PgError
+		if errors.As(err, &conflict) && conflict.Code == "23505" && conflict.ConstraintName == "bonus_ledger_company_id_idempotency_key_key" {
+			fail(w, 409, "IDEMPOTENCY_CONFLICT", "Ключ операции уже использован с другими параметрами")
+			return
+		}
 		if err == nil && in.Operation == "credit" {
 			err = posintegration.IssueBonusLot(r.Context(), tx, tenant, r.PathValue("id"), ledgerID, "", in.Amount)
 		}
@@ -186,11 +235,13 @@ func (a *api) customerBonus(w http.ResponseWriter, r *http.Request) {
 			err = appendCustomerEvent(r, tx, tenant, r.PathValue("id"), eventType, eventBranch, "bonus:"+ledgerID, map[string]any{"amount": in.Amount, "balanceAfter": next, "reason": in.Description, "manual": true})
 		}
 	}
+	if err == nil {
+		err = appendSensitiveAudit(r, tx, tenant, "loyalty.manual_bonus", "customer", r.PathValue("id"), in.Description, map[string]any{"balance": balance}, map[string]any{"operation": in.Operation, "amount": in.Amount, "balanceAfter": next})
+	}
 	if err != nil || tx.Commit(r.Context()) != nil {
 		fail(w, 500, "BONUS_FAILED", "Не удалось выполнить бонусную операцию")
 		return
 	}
-	_, _ = a.db.Exec(r.Context(), `INSERT INTO audit_logs(company_id,actor_id,action,entity_type,entity_id,request_id,after_data) VALUES($1,$2,'loyalty.manual_bonus','customer',$3,$4,jsonb_build_object('operation',$5::text,'amount',$6::integer,'reason',$7::text,'balanceAfter',$8::integer))`, tenant, claims.Subject, r.PathValue("id"), r.Header.Get("X-Request-ID"), in.Operation, in.Amount, in.Description, next)
 	write(w, 201, envelope{Success: true, Data: map[string]int{"balance": next, "amount": in.Amount}})
 }
 

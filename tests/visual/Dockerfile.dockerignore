@@ -1,0 +1,16 @@
+node_modules
+**/node_modules
+**/.next
+**/*.tsbuildinfo
+.git
+.env*
+**/.env*
+test-results
+playwright-report
+shots*
+tests/visual/baselines
+tests/visual/artifacts
+artifacts
+backups
+infrastructure/secrets
+*.log

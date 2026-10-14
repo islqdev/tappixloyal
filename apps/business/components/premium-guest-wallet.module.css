@@ -1,0 +1,142 @@
+.wallet:global(.customer-app) {
+  --surface: #ffffff;
+  --surface-subtle: #f3f5f4;
+  --text: #202126;
+  --text-muted: #62666d;
+  --border: #dfe1e6;
+  --border-strong: #c7cad2;
+  --wallet-surface: var(--surface);
+  --t11-text: var(--text);
+  --t11-muted: var(--text-muted);
+  --t11-line: var(--border);
+  --danger: #b42335;
+  --focus: #6352ee;
+  --guest-primary: #6352ee;
+  --visit-ink: #167953;
+  color-scheme: light;
+  width: min(100%, 480px);
+  background: var(--surface);
+  color: var(--text);
+  padding-bottom: calc(116px + env(safe-area-inset-bottom, 0px));
+  box-shadow: none;
+}
+.wallet[data-wallet-theme="dark"] {
+  --surface: #111214;
+  --surface-subtle: #1d1e22;
+  --text: #f4f4f6;
+  --text-muted: #b8b8c2;
+  --border: #383940;
+  --border-strong: #666872;
+  --danger: #ffabb4;
+  --focus: #bbb2ff;
+  --visit-ink: #86d6ad;
+  color-scheme: dark;
+}
+.wallet *, .wallet *::before, .wallet *::after { box-sizing: border-box; letter-spacing: 0; }
+.wallet :focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; scroll-margin-bottom: 90px; }
+.wallet :global(.customer-header) { min-height: 72px; padding: 16px 24px 8px; background: var(--surface); border-bottom: 0; gap: 10px; }
+.tappixBrand { display: flex; align-items: center; gap: 9px; }
+.tappixBrand strong { font-size: 23px; }
+.headerCaption { margin-left: auto; font-size: 12px; color: var(--text-muted); }
+@media(max-width:480px) { .headerCaption { display: none; } .headerActions { margin-left: auto; } }
+.wallet :global(.customer-header) > :global(.customer-brand) { min-width: 0; }
+.wallet :global(.customer-logo) { flex-shrink: 0; }
+.wallet :global(.customer-brand-copy) { overflow-wrap: anywhere; }
+.wallet :global(.customer-brand-copy) strong { line-height: 1.3; }
+.wallet :global(.customer-brand-copy) small { color: var(--text-muted); line-height: 1.4; }
+.headerActions { display: flex; gap: 4px; flex: none; }
+.headerActions button { display: grid; place-items: center; width: 40px; height: 44px; padding: 0; border: 0; border-radius: 8px; color: var(--text); background: var(--surface); }
+.headerActions button:hover { background: var(--surface-subtle); }
+.wallet :global(.customer-menu) { background: var(--surface); border-color: var(--border); }
+.wallet :global(.customer-menu) button { color: var(--text); }
+.wallet :global(.customer-screen) { padding: 16px 24px 24px; gap: 20px; }
+.greeting { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 0 4px; }
+.greeting > div { min-width: 0; }
+.greeting div > span { color: var(--text-muted); font-size: 13px; }
+.greeting strong { display: block; margin-top: 4px; font-size: 30px; line-height: 1.2; overflow-wrap: anywhere; }
+.wallet:global(.customer-app) :global(.customer-hero) { min-height: 0; margin: 0; padding: 22px; border: 0; border-radius: 16px; color: var(--wallet-card-ink); background: var(--customer-brand); box-shadow: none; }
+.cardBrand { display: flex; align-items: center; gap: 8px; font-size: 13px; line-height: 1.4; }
+.cardBrand svg { flex: none; }
+.cardBrand span { overflow-wrap: anywhere; }
+.cardBrand :global(.customer-logo) { width: 24px; height: 24px; overflow: hidden; border-radius: 4px; }
+.cardBrand img { display: block; width: 24px; height: 24px; object-fit: cover; }
+.wallet :global(.customer-hero) > p { margin: 22px 0 6px; font-size: 12px; color: inherit; }
+.wallet :global(.customer-hero) > h1 { margin: 0; font-size: 30px; line-height: 1.12; letter-spacing: 0; overflow-wrap: anywhere; }
+.cardProgress { display: block; margin-top: 8px; font-size: 15px; }
+.wallet :global(.customer-stamps) { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; margin: 20px 0 0; }
+.wallet :global(.customer-stamps) > span { width: 100%; height: auto; aspect-ratio: 1; border-color: currentColor; font-size: 13px; }
+.wallet :global(.customer-stamps) > :global(.filled) { color: #5844d4; background: #fff; border-color: #fff; }
+.wallet :global(.customer-stamps) > span:last-child:not(:global(.filled)) { background: #f3ce75; color: #302612; border-color: #f3ce75; }
+.wallet :global(.customer-stamps) svg { width: 18px; height: 18px; }
+.wallet :global(.customer-progress) { margin: 16px 0; background: color-mix(in srgb, var(--wallet-card-ink) 25%, transparent); }
+.wallet :global(.customer-progress) i { background: var(--wallet-card-ink); }
+.wallet :global(.customer-hero-reward) { padding: 0; margin-top: 4px; border: 0; background: transparent; border-radius: 0; }
+.wallet :global(.customer-hero-reward) small, .wallet :global(.customer-hero-reward) svg, .wallet :global(.customer-bonus-caption), .wallet :global(.customer-no-expiry) { color: inherit; }
+.wallet :global(.customer-no-expiry), .wallet :global(.customer-expiry) { margin-top: 18px; }
+.nearestReward { display: flex; align-items: flex-start; gap: 14px; margin: 0; padding: 2px 0; color: var(--text); }
+.nearestReward > svg { flex: 0 0 22px; margin-top: 4px; color: var(--focus); }
+.nearestReward > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.nearestReward > button { display: grid; place-items: center; width: 36px; min-height: 44px; flex: none; padding: 0; border: 0; background: transparent; color: var(--text-muted); border-radius: 8px; }
+.nearestReward > button:hover { background: var(--surface-subtle); color: var(--text); }
+.nearestReward small { color: var(--text-muted); font-size: 12px; }
+.nearestReward h2 { margin: 3px 0; font-size: 17px; line-height: 1.3; }
+.nearestReward p { margin: 0; font-size: 13px; line-height: 1.4; color: var(--text-muted); }
+.recent { border-top: 1px solid var(--border); padding-top: 14px; }
+.recent header { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.recent h2 { margin: 0; font-size: 16px; line-height: 1.4; }
+.recent header button { display: flex; align-items: center; min-height: 44px; padding: 0; border: 0; background: transparent; color: var(--focus); font-size: 12px; flex: none; }
+.recent > p { margin: 12px 0; font-size: 14px; line-height: 1.5; color: var(--text-muted); }
+.recentRow { display: flex; align-items: center; gap: 12px; padding: 10px 0; }
+.recentRow > span { display: grid; place-items: center; width: 42px; height: 42px; flex: none; border: 1px solid var(--border); border-radius: 50%; color: var(--visit-ink); }
+.recentRow > div { flex: 1; min-width: 0; }
+.recentRow strong { display: block; font-size: 14px; overflow-wrap: anywhere; line-height: 1.4; }
+.recentRow small { display: block; margin-top: 4px; font-size: 12px; color: var(--text-muted); }
+.recentRow b { font-size: 19px; flex: none; color: var(--visit-ink); }
+.visitProgress { display: block; margin-top: 4px; color: var(--text-muted); font-size: 13px; }
+.settings { display: grid; gap: 16px; }
+.settings h1 { font-size: 25px; }
+.settings > div > p { margin: 0; color: var(--text-muted); font-size: 14px; }
+.settingsAction { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 10px 0; border: 0; border-top: 1px solid var(--border); background: var(--surface); color: var(--text); text-align: left; }
+.settingsAction svg { width: 20px; flex: none; }
+.wallet [aria-label="Доступ по email"] { color: var(--text); border-color: var(--border); }
+.wallet [aria-label="Доступ по email"] input, .wallet [aria-label="Доступ по email"] button { color: var(--text); background: var(--surface); border-color: var(--border-strong); }
+.wallet :global(.customer-level), .wallet :global(.customer-referral), .wallet :global(.customer-page), .wallet :global(.customer-reward-card), .wallet :global(.customer-reward-history) { color: var(--text); background: var(--surface); border-color: var(--border); }
+.wallet :global(.customer-level) { padding: 16px 0; border: 0; border-top: 1px solid var(--border); border-radius: 0; }
+.wallet :global(.customer-level) small, .wallet :global(.customer-level) b, .wallet :global(.customer-referral) small, .wallet :global(.customer-history-day) small, .wallet :global(.customer-page) p, .wallet :global(.customer-page) small { color: var(--text-muted); }
+.wallet :global(.customer-page) h1 { font-size: 28px; line-height: 1.2; overflow-wrap: anywhere; }
+.wallet :global(.customer-tabbar) { width: min(100%, 480px); min-height: 88px; grid-template-columns: 1fr 100px 1fr; align-items: start; padding: 8px 20px calc(8px + env(safe-area-inset-bottom, 0px)); background: var(--surface); border-color: var(--border); }
+.wallet :global(.customer-tabbar) button { min-height: 64px; color: var(--text-muted); font-size: 12px; font-weight: 500; gap: 7px; }
+.wallet :global(.customer-tabbar) svg { width: 24px; height: 24px; }
+.wallet :global(.customer-tabbar) button:global(.current) { color: var(--focus); }
+.wallet :global(.customer-tabbar) .qrDock { position: relative; justify-self: center; display: flex; flex-direction: column; justify-content: center; width: 78px; height: 78px; min-height: 78px; padding: 10px; margin: -24px 0 0; border-radius: 50%; background: #5844d4; color: #fff; box-shadow: 0 0 0 9px var(--surface); gap: 3px; }
+.wallet :global(.customer-tabbar) .qrDock svg { width: 33px; height: 33px; }
+.wallet :global(.customer-tabbar) .qrDock:hover { background: #4833bc; color: #fff; }
+.wallet :global(.customer-tabbar) .qrDock:focus-visible { outline-offset: 10px; }
+.wallet :global(.cashier-card) > header button { color: #111827; }
+.refreshNotice { display: flex; align-items: center; gap: 12px; margin: 8px 24px; padding: 12px 0; border-bottom: 1px solid var(--border); color: var(--text-muted); font-size: 13px; line-height: 1.4; }
+.refreshNotice span { min-width: 0; }
+.refreshNotice button { display: flex; align-items: center; gap: 6px; flex: none; min-height: 44px; padding: 4px; border: 0; color: var(--focus); background: transparent; }
+.wallet :global(.customer-screen) { animation: screen-arrive 220ms cubic-bezier(.2,.8,.2,1); }
+.wallet :global(.customer-stamps) > :global(.filled) { animation: stamp-arrive 440ms cubic-bezier(.2,.8,.2,1) var(--stamp-delay, 0ms) both; }
+.wallet :global(.customer-progress) i { transition: width 500ms cubic-bezier(.2,.8,.2,1); }
+.wallet :global(.cashier-card) { animation: qr-arrive 240ms cubic-bezier(.2,.8,.2,1); }
+.wallet :global(.customer-tabbar) button, .headerActions button, .nearestReward > button { transition: transform 160ms ease, background-color 160ms ease, color 160ms ease; }
+.wallet :global(.customer-tabbar) button:active, .headerActions button:active, .nearestReward > button:active { transform: scale(.96); }
+@keyframes screen-arrive { from { transform: translateY(6px); } to { transform: translateY(0); } }
+@keyframes stamp-arrive { 0% { transform: scale(.86); } 65% { transform: scale(1.07); } 100% { transform: scale(1); } }
+@keyframes qr-arrive { from { translate: 0 16px; } to { translate: 0 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .wallet :global(.customer-screen), .wallet :global(.customer-stamps) > :global(.filled), .wallet :global(.cashier-card) { animation: none; }
+  .wallet :global(.customer-progress) i, .wallet :global(.customer-tabbar) button, .headerActions button, .nearestReward > button { transition: none; }
+  .wallet :global(.customer-tabbar) button:active, .headerActions button:active, .nearestReward > button:active { transform: none; }
+}
+@media (max-width: 360px) {
+  .wallet :global(.customer-header) { padding-inline: 14px; }
+  .wallet :global(.customer-screen) { padding: 14px 14px 24px; gap: 12px; }
+  .wallet:global(.customer-app) :global(.customer-hero) { padding: 18px; }
+  .wallet :global(.customer-hero) > h1 { font-size: 26px; }
+  .wallet :global(.customer-stamps) { gap: 6px; margin-top: 16px; }
+  .greeting strong { font-size: 28px; }
+  .headerCaption { display: none; }
+  .headerActions { margin-left: auto; }
+}

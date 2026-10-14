@@ -1,15 +1,19 @@
 package httpapi
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 type adminPlanUpdate struct {
 	Name         string  `json:"name"`
 	MonthlyPrice float64 `json:"monthlyPrice"`
 	Status       string  `json:"status"`
+	Reason       string  `json:"reason"`
 }
 
 func (a *api) adminUpdatePlan(w http.ResponseWriter, r *http.Request) {
@@ -17,14 +21,38 @@ func (a *api) adminUpdatePlan(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
+	if !validateSensitiveReason(w, &in.Reason) {
+		return
+	}
 	code := strings.ToLower(strings.TrimSpace(r.PathValue("code")))
 	if code == "" || strings.TrimSpace(in.Name) == "" || in.MonthlyPrice < 0 || (in.Status != "active" && in.Status != "archived") {
 		fail(w, 422, "VALIDATION_ERROR", "Укажите название, цену и корректный статус тарифа")
 		return
 	}
-	tag, err := a.db.Exec(r.Context(), `UPDATE plans_v2 SET name=$2,monthly_price=$3,status=$4,updated_at=now() WHERE code=$1`, code, strings.TrimSpace(in.Name), in.MonthlyPrice, in.Status)
-	if err != nil || tag.RowsAffected() == 0 {
+	tx, err := a.db.Begin(r.Context())
+	if err != nil {
+		fail(w, 500, "DATABASE_ERROR", "Не удалось начать операцию")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	var before map[string]any
+	err = tx.QueryRow(r.Context(), `SELECT jsonb_build_object('code',code,'name',name,'monthlyPrice',monthly_price,'status',status) FROM plans_v2 WHERE code=$1 FOR UPDATE`, code).Scan(&before)
+	if errors.Is(err, pgx.ErrNoRows) {
 		fail(w, 404, "PLAN_NOT_FOUND", "Тариф не найден")
+		return
+	}
+	if err == nil {
+		_, err = tx.Exec(r.Context(), `UPDATE plans_v2 SET name=$2,monthly_price=$3,status=$4,updated_at=now() WHERE code=$1`, code, strings.TrimSpace(in.Name), in.MonthlyPrice, in.Status)
+	}
+	var after map[string]any
+	if err == nil {
+		err = tx.QueryRow(r.Context(), `SELECT jsonb_build_object('code',code,'name',name,'monthlyPrice',monthly_price,'status',status) FROM plans_v2 WHERE code=$1`, code).Scan(&after)
+	}
+	if err == nil {
+		err = appendSensitiveAudit(r, tx, "", "platform.plan.updated", "plan", "", in.Reason, before, after)
+	}
+	if err != nil || tx.Commit(r.Context()) != nil {
+		fail(w, 500, "PLAN_UPDATE_FAILED", "Не удалось обновить тариф")
 		return
 	}
 	write(w, 200, envelope{Success: true, Data: map[string]any{"code": code, "name": in.Name, "monthlyPrice": in.MonthlyPrice, "status": in.Status}})

@@ -1,0 +1,49 @@
+.connection {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 16px 0;
+  border-top: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  color: inherit;
+  text-align: left;
+}
+
+.connection > svg {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  color: var(--guest-primary, var(--accent));
+}
+
+.copy { flex: 1 1 180px; min-width: 0; }
+.copy strong { display: block; font-size: 15px; }
+.copy p { margin: 4px 0 0; color: inherit; opacity: .76; font-size: 13px; line-height: 1.5; }
+.copy small { display: block; margin-top: 6px; color: var(--danger); }
+
+.connection button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  max-width: 100%;
+  padding: 8px 14px;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: normal;
+}
+
+.connection button svg { width: 17px; height: 17px; }
+.connection button:disabled { opacity: .55; cursor: not-allowed; }
+.primary { border: 1px solid var(--guest-primary, var(--accent)); background: var(--guest-primary, var(--accent)); color: #fff; }
+.secondary { border: 1px solid color-mix(in srgb, currentColor 30%, transparent); background: transparent; color: inherit; }
+.connection button:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+@media (max-width: 540px) {
+  .connection { align-items: flex-start; flex-wrap: wrap; }
+  .connection button { width: 100%; }
+}

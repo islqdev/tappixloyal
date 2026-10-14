@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/tappix/platform/apps/api/internal/testutil"
 )
 
 func TestIngestCharacterizesInsertParameterInference(t *testing.T) {
@@ -19,12 +20,12 @@ func TestIngestCharacterizesInsertParameterInference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
-	suffix := time.Now().UnixNano()
+	t.Cleanup(db.Close)
 	var company, connection, customer, branch string
 	if err = db.QueryRow(t.Context(), `INSERT INTO companies(name,slug,status) VALUES('Ingest Characterization',$1,'active') RETURNING id`, "ingest-characterization-"+strings.ReplaceAll(time.Now().Format("150405.000000000"), ".", "")).Scan(&company); err != nil {
 		t.Fatal(err)
 	}
+	testutil.CompanyCleanup(t, db, company, "analytics_customer_features", "analytics_daily_facts", "audit_logs", "outbox_events", "customer_events", "loyalty_events", "bonus_ledger", "visits", "sales_transactions", "integration_customer_links", "integration_location_mappings", "customers", "branches", "integration_connections")
 	if err = db.QueryRow(t.Context(), `INSERT INTO integration_connections(company_id,provider,name,status) VALUES($1,'poster','Characterization','active') RETURNING id`, company).Scan(&connection); err != nil {
 		t.Fatal(err)
 	}
@@ -40,9 +41,6 @@ func TestIngestCharacterizesInsertParameterInference(t *testing.T) {
 	if _, err = db.Exec(t.Context(), `INSERT INTO integration_customer_links(company_id,connection_id,customer_id,external_customer_id,status,match_method) VALUES($1,$2,$3,'client-1','linked','external_id')`, company, connection, customer); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _, _ = db.Exec(context.Background(), `DELETE FROM companies WHERE id=$1`, company) })
-	_, _ = db.Exec(t.Context(), `DELETE FROM outbox_events WHERE idempotency_key LIKE 'outbox:poster:case-%'`)
-	_ = suffix
 	base := CanonicalTransaction{CompanyID: company, ConnectionID: connection, Provider: "poster", ExternalID: "case-base", Status: "completed", OccurredAt: time.Date(2026, 8, 19, 10, 0, 0, 0, time.UTC), GrossAmount: 100, CashPaidAmount: 100, NetAmount: 100, Currency: "KZT", Source: "characterization", Sandbox: true}
 	cases := []struct {
 		name    string
@@ -73,7 +71,7 @@ func TestIngestCharacterizesInsertParameterInference(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			in := base
-			in.ExternalID = "case-" + strings.ReplaceAll(tc.name, " ", "-")
+			in.ExternalID = "case-" + company + "-" + strings.ReplaceAll(tc.name, " ", "-")
 			tc.mutate(&in)
 			result, gotErr := NewService(db).Ingest(t.Context(), in)
 			if tc.wantErr {
@@ -93,5 +91,28 @@ func TestIngestCharacterizesInsertParameterInference(t *testing.T) {
 				t.Fatalf("expected one persisted transaction, got %d", count)
 			}
 		})
+	}
+}
+
+func TestIngestCharacterizationFixtureCleanup(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("requires isolated database")
+	}
+	db, err := pgxpool.New(t.Context(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var before, after int
+	if err := db.QueryRow(t.Context(), `SELECT count(*) FROM companies WHERE name='Ingest Characterization'`).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("fixture", TestIngestCharacterizesInsertParameterInference)
+	if err := db.QueryRow(t.Context(), `SELECT count(*) FROM companies WHERE name='Ingest Characterization'`).Scan(&after); err != nil {
+		t.Fatal(err)
+	}
+	if after != before {
+		t.Fatal("ingest fixture leaked a company after cleanup")
 	}
 }

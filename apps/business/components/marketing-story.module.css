@@ -1,0 +1,53 @@
+.comparison { background: var(--canvas); }
+.compareLabels, .compareRow { display: grid; grid-template-columns: 1fr 1fr; }
+.compareLabels { border-bottom: 1px solid var(--edge); font-size: 14px; font-weight: 700; color: var(--secondary); }
+.compareLabels > span { padding: 18px 28px; }
+.compareLabels > span:last-child { color: var(--accent); }
+.compareRow { border-bottom: 1px solid var(--edge); }
+.compareRow > div { padding: 28px; position: relative; }
+.compareRow > div:first-child { color: var(--secondary); }
+.compareRow > div:last-child { padding-left: 62px; background: var(--subtle); }
+.compareRow svg { position: absolute; top: 29px; left: 28px; color: var(--accent); }
+.compareRow h3 { font-size: 22px; line-height: 1.3; }
+.compareRow p { margin-top: 10px; color: var(--secondary); line-height: 1.6; max-width: 470px; }
+.campaignSection { background: var(--subtle); }
+.campaignLayout { display: grid; grid-template-columns: .9fr 1.1fr; gap: 48px; align-items: center; }
+.message { padding: 28px; border: 1px solid var(--edge); border-radius: 8px; background: var(--canvas); }
+.messageHeading { display: flex; gap: 12px; align-items: center; font-weight: 700; }
+.messageHeading > svg { color: var(--accent); }
+.messageHeading small { display: block; font-size: 13px; font-weight: 400; color: var(--secondary); margin-top: 5px; }
+.message h3 { margin-top: 28px; font-size: 25px; line-height: 1.25; }
+.message p { margin-top: 14px; line-height: 1.6; color: var(--secondary); }
+.messageFoot { display: flex; gap: 9px; align-items: center; margin-top: 24px; padding-top: 18px; border-top: 1px solid var(--edge); color: var(--secondary); font-size: 13px; line-height: 1.5; }
+.messageFoot svg { flex: none; }
+.resultHeading { display: flex; align-items: center; justify-content: space-between; gap: 15px; color: var(--secondary); font-size: 13px; }
+.period { display: flex; gap: 2px; padding: 3px; border: 1px solid var(--edge); border-radius: 8px; flex: none; }
+.period button { min-height: 38px; padding: 7px 12px; border: 0; border-radius: 5px; background: transparent; color: var(--secondary); font-size: 14px; cursor: pointer; }
+.period button[aria-pressed="true"] { background: var(--ink); color: var(--canvas); }
+.resultMetrics { display: grid; grid-template-columns: 1fr 24px 1fr; gap: 20px; align-items: center; padding-block: 34px; border-bottom: 1px solid var(--edge); }
+.resultMetrics strong { display: block; font-size: 58px; line-height: 1.1; }
+.resultMetrics div:last-child strong { color: var(--accent); }
+.resultMetrics span { display: block; font-size: 15px; margin-top: 10px; line-height: 1.5; color: var(--secondary); }
+.resultMetrics > svg { color: var(--secondary); }
+.resultDetail { display: flex; gap: 12px; align-items: start; margin-top: 22px !important; font-size: 15px; line-height: 1.6; }
+.resultDetail svg { flex: none; margin-top: 3px; color: var(--accent); }
+.disclaimer { color: var(--secondary); font-size: 13px; line-height: 1.6; margin-top: 18px !important; }
+@media (max-width: 760px) {
+  .campaignLayout { grid-template-columns: 1fr; gap: 28px; }
+  .compareRow > div { padding: 20px 16px; }
+  .compareRow > div:last-child { padding-left: 42px; }
+  .compareRow svg { left: 14px; top: 22px; }
+  .compareRow h3 { font-size: 19px; }
+  .compareLabels > span { padding-inline: 16px; }
+}
+@media (max-width: 480px) {
+  .compareLabels { display: none; }
+  .compareRow { grid-template-columns: 1fr; padding-block: 12px; gap: 4px; }
+  .compareRow > div { padding: 16px; }
+  .compareRow h3 { font-size: 20px; }
+  .compareRow svg { top: 19px; }
+  .message { padding: 22px; }
+  .resultHeading { align-items: start; flex-direction: column; }
+  .resultMetrics { gap: 10px; }
+  .resultMetrics strong { font-size: 44px; }
+}

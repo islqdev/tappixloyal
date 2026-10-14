@@ -3,15 +3,11 @@ set -eu
 
 [ "${APP_ENV:-}" = "production" ] || { echo "APP_ENV=production is required" >&2; exit 2; }
 [ -n "${DATABASE_URL:-}" ] || { echo "DATABASE_URL is required" >&2; exit 2; }
-case "$DATABASE_URL" in *sslmode=require*|*sslmode=verify-*) ;; *) echo "Production DATABASE_URL must require TLS" >&2; exit 2;; esac
+node infrastructure/scripts/validate-production-dsn.mjs
 
-psql_run() { docker run --rm -i -e DATABASE_URL postgres:17-alpine psql "$DATABASE_URL" -v ON_ERROR_STOP=1 "$@"; }
+psql_run() { docker run --rm -i -e DATABASE_URL postgres:17-alpine sh -c 'exec psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 "$@"' sh "$@"; }
+psql_run < infrastructure/scripts/production-preflight.sql
 psql_run <<'SQL'
-DO $$ BEGIN
-  IF to_regclass('public.companies') IS NOT NULL AND to_regclass('public.schema_migrations') IS NULL THEN
-    RAISE EXCEPTION 'untracked legacy schema refused in production';
-  END IF;
-END $$;
 CREATE TABLE IF NOT EXISTS schema_migrations (
   version varchar(32) PRIMARY KEY,
   applied_at timestamptz NOT NULL DEFAULT now()

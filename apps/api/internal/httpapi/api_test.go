@@ -55,6 +55,108 @@ func TestDecodeRejectsUnknownFields(t *testing.T) {
 	}
 }
 
+func TestCompatibilityReportsContractVersion(t *testing.T) {
+	rec := httptest.NewRecorder()
+	(&api{}).compatibility(rec, httptest.NewRequest(http.MethodGet, "/api/v1/system/compatibility", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	var response struct {
+		Success bool `json:"success"`
+		Data    struct {
+			ContractVersion int `json:"contractVersion"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil || !response.Success || response.Data.ContractVersion != 1 {
+		t.Fatalf("unexpected compatibility response: %s, err=%v", rec.Body.String(), err)
+	}
+}
+
+func TestPosterConnectionDisabledByDefault(t *testing.T) {
+	t.Setenv("TAPPIX_POS_INTEGRATIONS_ENABLED", "")
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/integration-connections", strings.NewReader(`{"provider":"poster","name":"Test","credentials":{}}`))
+	(&api{}).createIntegrationConnection(rec, req)
+	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "POS_INTEGRATIONS_DISABLED") {
+		t.Fatalf("expected disabled response, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestCustomerListRejectsInvalidFiltersBeforeQuery(t *testing.T) {
+	for _, path := range []string{
+		"/api/v1/customers?branch=not-a-uuid",
+		"/api/v1/customers?registeredFrom=2026-99-99",
+		"/api/v1/customers?registeredTo=invalid",
+	} {
+		t.Run(path, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			(&api{}).listCustomers(rec, httptest.NewRequest(http.MethodGet, path, nil))
+			if rec.Code != http.StatusUnprocessableEntity {
+				t.Fatalf("status = %d, want 422: %s", rec.Code, rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestDashboardRejectsInvalidBranchBeforeQuery(t *testing.T) {
+	rec := httptest.NewRecorder()
+	(&api{}).dashboardV2(rec, httptest.NewRequest(http.MethodGet, "/api/v1/dashboard?branch=invalid", nil))
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, want 422: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestDashboardRangeUsesWholeDaysForMetricsAndTrend(t *testing.T) {
+	zone := time.FixedZone("test", 6*60*60)
+	now := time.Date(2026, time.September, 25, 14, 37, 12, 0, zone)
+	tomorrow := time.Date(2026, time.September, 26, 0, 0, 0, 0, zone)
+
+	tests := []struct {
+		period string
+		start  time.Time
+		label  string
+	}{
+		{"today", time.Date(2026, time.September, 25, 0, 0, 0, 0, zone), "Сегодня"},
+		{"7d", time.Date(2026, time.September, 19, 0, 0, 0, 0, zone), "7 дней"},
+		{"30d", time.Date(2026, time.August, 27, 0, 0, 0, 0, zone), "30 дней"},
+		{"month", time.Date(2026, time.September, 1, 0, 0, 0, 0, zone), "Этот месяц"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.period, func(t *testing.T) {
+			start, end, label := dashboardRange(tt.period, now)
+			if !start.Equal(tt.start) || !end.Equal(tomorrow) || label != tt.label {
+				t.Fatalf("dashboardRange(%q) = (%s, %s, %q), want (%s, %s, %q)", tt.period, start, end, label, tt.start, tomorrow, tt.label)
+			}
+		})
+	}
+}
+
+func TestBranchFilterAcceptsPostgresUUIDs(t *testing.T) {
+	for _, value := range []string{
+		"92000000-0000-0000-0000-000000000001",
+		"e5b59ca2-4bb2-4f87-8b72-08da1d45ac10",
+	} {
+		if !queryUUID.MatchString(value) {
+			t.Fatalf("PostgreSQL UUID %q was rejected", value)
+		}
+	}
+	for _, value := range []string{"invalid", "92000000-0000-0000-0000-00000000000z", "92000000-0000-0000-0000-000000000001' OR true"} {
+		if queryUUID.MatchString(value) {
+			t.Fatalf("invalid branch UUID %q was accepted", value)
+		}
+	}
+}
+
+func TestCustomerUpdateRejectsInvalidBirthdayBeforeQuery(t *testing.T) {
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPatch, "/api/v1/customers/1", strings.NewReader(`{"firstName":"Test","phone":"1234567","birthday":"2026-99-99"}`))
+	(&api{}).updateCustomer(rec, req)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, want 422: %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestPercentage(t *testing.T) {
 	if got := percentage(2, 5); got != 40 {
 		t.Fatalf("percentage(2, 5) = %v, want 40", got)

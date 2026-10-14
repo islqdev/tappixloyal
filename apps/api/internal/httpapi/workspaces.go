@@ -44,5 +44,6 @@ func (a *api) switchWorkspace(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "TOKEN_ERROR", "Не удалось переключить компанию")
 		return
 	}
+	a.setSessionCookies(w, access, refresh, role)
 	write(w, 200, envelope{Success: true, Data: map[string]string{"accessToken": access, "refreshToken": refresh, "companyId": company, "role": role}})
 }

@@ -1,8 +1,16 @@
 #!/bin/sh
 set -eu
 API_URL="${API_URL:-http://localhost:8080/api/v1}"
+MAILPIT_URL="${MAILPIT_URL:-http://localhost:8025}"
 fixture_dir=$(mktemp -d)
 trap 'rm -rf "$fixture_dir"' EXIT INT TERM
+
+# Exercise functional workflows below the shared 120 requests/minute IP budget.
+# Deliberate bursts belong to security-test.sh, which asserts throttling.
+curl() {
+	sleep 0.6
+	command curl "$@"
+}
 
 login=$(curl -fsS -X POST "$API_URL/auth/login" -H 'Content-Type: application/json' -d '{"email":"armat@tappix.kz","password":"Tappix2026!"}')
 token=$(printf '%s' "$login" | jq -r '.data.accessToken')
@@ -87,7 +95,7 @@ campaign=$(curl -fsS -X POST -H "Authorization: Bearer $token" -H 'Content-Type:
 campaign_id=$(printf '%s' "$campaign" | jq -r '.data.id')
 curl -fsS -H "Authorization: Bearer $token" "$API_URL/campaigns/$campaign_id/preview" | jq -e '.data.total >= 1' >/dev/null
 curl -fsS -X POST -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '{}' "$API_URL/campaigns/$campaign_id/send" | jq -e '.data.status == "sent" and .data.sent >= 1 and .data.failed == 0' >/dev/null
-curl -fsS http://localhost:8025/api/v1/messages | jq -e --arg subject "$campaign_subject" '.messages | any(.Subject == $subject)' >/dev/null
+curl -fsS "$MAILPIT_URL/api/v1/messages" | jq -e --arg subject "$campaign_subject" '.messages | any(.Subject == $subject)' >/dev/null
 assert_get_json campaign-automations /campaign-automations '.data | length == 6 and ([.[].triggerType] | sort) == (["birthday_bonus","bonus_expiry_3d","winback_30d","near_reward","reward_unlocked","nfc_registration"] | sort)'
 invalid_holdout=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$API_URL/campaigns" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '{"name":"Invalid holdout","subject":"Test","body":"Test","segment":"all","holdoutPercent":3}')
 test "$invalid_holdout" = "422"
@@ -188,11 +196,11 @@ curl -fsS -X PATCH -H "Authorization: Bearer $token" -H 'Content-Type: applicati
 device_token=$(docker compose exec -T postgres psql -U tappix -d tappix -Atc "SELECT token FROM devices WHERE company_id=(SELECT id FROM companies WHERE slug='dentline') AND is_active LIMIT 1")
 product_phone="+7 701 8$(date +%H%M%S)"
 product_cookies="$fixture_dir/product-cookies.txt"
-registered=$(curl -fsS -c "$product_cookies" -X POST "$API_URL/customer/register" -H 'Content-Type: application/json' -d "{\"token\":\"$device_token\",\"firstName\":\"Product\",\"lastName\":\"DoD\",\"phone\":\"$product_phone\",\"pin\":\"4827\",\"consent\":true}")
+registered=$(curl -fsS -c "$product_cookies" -X POST "$API_URL/customer/register" -H 'Content-Type: application/json' -d "{\"token\":\"$device_token\",\"firstName\":\"Product\",\"lastName\":\"DoD\",\"phone\":\"$product_phone\",\"pin\":\"4827\",\"consent\":true,\"termsAccepted\":true,\"legalVersion\":\"2026-09-14-draft-1\"}")
 product_customer=$(printf '%s' "$registered" | jq -r '.data.customerId')
 docker compose exec -T postgres psql -U tappix -d tappix -c "UPDATE customers SET total_visits=1 WHERE id='$product_customer'" >/dev/null
 curl -fsS -b "$product_cookies" "$API_URL/customer/wallet" | jq -e '.data.loyalty.mode == "stamps" and .data.loyalty.progress == 1 and .data.loyalty.remaining == 1 and .data.loyalty.rewardTitle == "Integration подарок"' >/dev/null
-curl -fsS -H "Authorization: Bearer $token" "$API_URL/customers/$product_customer/timeline" | jq -e '.data | any(.type == "customer.registered")' >/dev/null
+curl -fsS -H "Authorization: Bearer $token" "$API_URL/customers/$product_customer/timeline" | jq -e '.data | any(.type == "customer.registered" and .properties.legalVersion == "2026-09-14-draft-1" and .properties.consent == true and .properties.termsAccepted == true and .properties.purpose == "loyalty_membership" and (.properties.acceptedAt | length > 0))' >/dev/null
 visit=$(curl -fsS -X POST -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d "{\"customerId\":\"$product_customer\",\"branchId\":\"$branch_id\",\"comment\":\"Product DoD\"}" "$API_URL/visits")
 printf '%s' "$visit" | jq -e '.data.totalVisits == 2 and .data.reward == "1 наград"' >/dev/null
 curl -fsS -H "Authorization: Bearer $token" "$API_URL/customers/$product_customer" | jq -e '.data.favoriteBranch != "" and .data.lastBranch == .data.favoriteBranch' >/dev/null

@@ -2,7 +2,7 @@
 //
 // Rate limiting is per client, and every virtual user here shares one source
 // address, so the whole run counts against a single client's allowance: 120
-// requests a minute per path, 10 for sign-in. Raising VUS past a handful stops
+// requests a minute across public API paths, 10 across sign-in paths. Raising VUS past a handful stops
 // measuring the API and starts measuring the limiter — requests are rejected in
 // milliseconds, so latency even looks better.
 //

@@ -523,6 +523,9 @@ func deliverReport(ctx context.Context, db *pgxpool.Pool, company, runID, secret
 		}
 		return "sent", ""
 	case "whatsapp":
+		if err := requirePaidEgress(); err != nil {
+			return "failed", err.Error()
+		}
 		appURL := strings.TrimRight(os.Getenv("APP_URL"), "/")
 		token := os.Getenv("WHATSAPP_ACCESS_TOKEN")
 		phoneID := os.Getenv("WHATSAPP_PHONE_NUMBER_ID")
@@ -532,6 +535,9 @@ func deliverReport(ctx context.Context, db *pgxpool.Pool, company, runID, secret
 		expires := strconv.FormatInt(time.Now().Add(7*24*time.Hour).Unix(), 10)
 		link := fmt.Sprintf("%s/api/v1/public/reports/%s?expires=%s&token=%s", appURL, runID, expires, reportArtifactToken([]byte(secret), runID, expires))
 		for _, recipient := range recipients {
+			if err := requirePaidEgress(); err != nil {
+				return "failed", err.Error()
+			}
 			phone := nonDigits.ReplaceAllString(recipient, "")
 			if len(phone) < 10 {
 				return "failed", "Некорректный номер WhatsApp"
@@ -601,6 +607,9 @@ func deliverReport(ctx context.Context, db *pgxpool.Pool, company, runID, secret
 }
 
 func sendEmailAttachment(ctx context.Context, recipient, subject, body string, artifact []byte, filename, mime string) error {
+	if err := requirePaidEgress(); err != nil {
+		return err
+	}
 	host := envValue("SMTP_HOST", "mailpit")
 	deliveryCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()

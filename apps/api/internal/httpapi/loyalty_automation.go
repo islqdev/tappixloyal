@@ -291,6 +291,9 @@ func processCampaignAutomations(ctx context.Context, db *pgxpool.Pool, onlyCompa
 }
 
 func sendEmailWithTimeout(ctx context.Context, recipient, subject, message string) error {
+	if err := requirePaidEgress(); err != nil {
+		return err
+	}
 	host := envValue("SMTP_HOST", "mailpit")
 	address := net.JoinHostPort(host, envValue("SMTP_PORT", "1025"))
 	deliveryCtx, cancel := context.WithTimeout(ctx, 10*time.Second)

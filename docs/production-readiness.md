@@ -1,5 +1,9 @@
 # Tappix production-readiness matrix
 
+> Historical evidence below is dated 2026-08-22. The current release verdict and
+> newly found blockers are in [the 2026-09-30 review](release-readiness-2026-09-30.md).
+> Do not interpret this older matrix as permission to deploy.
+
 Evidence date: 2026-08-22. `Live verified` means a real external account or delivery was observed; recorded payloads and local services do not qualify.
 
 | Module | Implemented | Functional test | Integration test | Live verified | External blocker |

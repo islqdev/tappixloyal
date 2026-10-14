@@ -1,0 +1,36 @@
+.overview.overview {
+  --ov-radius-tile: 8px;
+  --ov-radius-control: 8px;
+  --ov-shadow-tile: none;
+}
+
+.overview * { letter-spacing: 0; }
+
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.actions a {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.actions a:first-child { background: var(--text); color: var(--surface); }
+.actions svg { width: 18px; height: 18px; flex: none; }
+.actions a:focus-visible, .details > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+.details { border-top: 1px solid var(--border); }
+.details > summary { cursor: pointer; padding: 16px 0; min-height: 44px; font-weight: 600; }
+.overview :global(.apple-overview-filters) { padding: 8px 0; border: 0; border-radius: 0; background: transparent; }
+.overview :global(.apple-tile.is-kpi) { min-height: 164px; }
+.details :global(.apple-tile), .overview :global(.apple-tile.is-launch) { border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+
+@media (max-width: 430px) {
+  .overview :global(.apple-tile.is-kpi) { padding: 12px; }
+  .actions a { flex: 1 1 100%; }
+}

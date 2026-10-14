@@ -42,6 +42,7 @@
   --danger: #b42335;
   --danger-soft: #fff1f2;
   --focus: #6352ee;
+  --card-dark-ink: #17202e;
 
   /* Светлая навигационная панель. Тёмный вариант держался ровно один заход и
    * дал резкий стык «смоляная панель / белый экран»; теперь панель — та же
@@ -183,4 +184,37 @@
   --ds-shadow-md: var(--shadow-md);
   --ds-focus: var(--focus-ring);
   --ds-motion: var(--motion);
+}
+
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --app-bg: #111318;
+  --surface: #1d2029;
+  --surface-subtle: #282c38;
+  --text: #f2f3f7;
+  --text-muted: #b8becd;
+  --text-tertiary: #a7afc0;
+  --border: #3b4050;
+  --border-strong: #51586a;
+  --accent-soft: #332c57;
+  --success: #70d5a0;
+  --success-soft: #19392d;
+  --warning: #f0c47b;
+  --warning-soft: #47391f;
+  --danger: #ff9ca9;
+  --danger-soft: #4b2932;
+  --focus: #b1a7ff;
+  --nav: #191c24;
+  --nav-text: #c6cbda;
+  --nav-strong: #f2f3f7;
+  --nav-muted: #b3bacb;
+  --nav-hover: #282c38;
+  --nav-border: #3b4050;
+  --nav-success: #70d5a0;
+  --nav-danger: #ff9ca9;
+  --tappix-surface: var(--surface);
+  --tappix-canvas: var(--app-bg);
+  --tappix-ink: var(--text);
+  --tappix-muted: var(--text-muted);
+  --tappix-border: var(--border);
 }

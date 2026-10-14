@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -14,17 +15,19 @@ import (
 )
 
 type customerRegisterInput struct {
-	Token        string `json:"token"`
-	FirstName    string `json:"firstName"`
-	LastName     string `json:"lastName"`
-	Phone        string `json:"phone"`
-	Birthday     string `json:"birthday"`
-	Gender       string `json:"gender"`
-	Email        string `json:"email"`
-	City         string `json:"city"`
-	Consent      bool   `json:"consent"`
-	PIN          string `json:"pin"`
-	ReferralCode string `json:"referralCode"`
+	Token         string `json:"token"`
+	FirstName     string `json:"firstName"`
+	LastName      string `json:"lastName"`
+	Phone         string `json:"phone"`
+	Birthday      string `json:"birthday"`
+	Gender        string `json:"gender"`
+	Email         string `json:"email"`
+	City          string `json:"city"`
+	Consent       bool   `json:"consent"`
+	TermsAccepted bool   `json:"termsAccepted"`
+	LegalVersion  string `json:"legalVersion"`
+	PIN           string `json:"pin"`
+	ReferralCode  string `json:"referralCode"`
 }
 type customerLoginInput struct {
 	Company string `json:"company"`
@@ -44,6 +47,18 @@ func (a *api) customerRegister(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("APP_ENV")), "production") && strings.Contains(registrationLegalVersion, "-draft-") {
+		fail(w, 503, "REGISTRATION_NOT_READY", "Регистрация временно недоступна: документы сервиса готовятся к публикации")
+		return
+	}
+	if !in.Consent || !in.TermsAccepted {
+		fail(w, 422, "CONSENT_REQUIRED", "Ознакомьтесь с условиями и подтвердите согласие на обработку данных")
+		return
+	}
+	if in.LegalVersion != registrationLegalVersion {
+		fail(w, 409, "LEGAL_VERSION_CHANGED", "Документы обновились. Обновите страницу и ознакомьтесь с новой версией")
+		return
+	}
 	if in.Token == "" || strings.TrimSpace(in.FirstName) == "" || len(in.Phone) < 7 || !in.Consent {
 		fail(w, 422, "VALIDATION_ERROR", "Укажите имя, телефон и подтвердите согласие")
 		return
@@ -52,6 +67,10 @@ func (a *api) customerRegister(w http.ResponseWriter, r *http.Request) {
 	err := a.db.QueryRow(r.Context(), `UPDATE devices SET scans_count=scans_count+1,last_scanned_at=now() WHERE token=$1 AND is_active RETURNING company_id,id,coalesce(branch_id::text,'')`, in.Token).Scan(&company, &device, &branch)
 	if errors.Is(err, pgx.ErrNoRows) {
 		fail(w, 404, "DEVICE_NOT_FOUND", "Ссылка регистрации недействительна")
+		return
+	}
+	if err != nil {
+		fail(w, 500, "DATABASE_ERROR", "Не удалось проверить ссылку регистрации")
 		return
 	}
 	pin := strings.TrimSpace(in.PIN)
@@ -90,10 +109,8 @@ func (a *api) customerRegister(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	} else if err == nil {
-		// Re-opening an existing card must never replace its authentication secret.
-		// Registration may refresh profile fields, but PIN changes belong to an
-		// authenticated account-management flow.
-		_, err = tx.Exec(r.Context(), `UPDATE customers SET first_name=$3,last_name=$4,birthday=coalesce($5,birthday),gender=coalesce(nullif($6,''),gender),email=coalesce(nullif($7,''),email),city=coalesce(nullif($8,''),city),updated_at=now() WHERE company_id=$1 AND id=$2`, company, id, strings.TrimSpace(in.FirstName), strings.TrimSpace(in.LastName), birthday, strings.TrimSpace(in.Gender), strings.TrimSpace(in.Email), strings.TrimSpace(in.City))
+		fail(w, 409, "CARD_EXISTS", "Карта с этим номером уже есть. Войдите через подключённый Telegram. Если он ещё не подключён, откройте карту на прежнем устройстве или обратитесь в заведение")
+		return
 	}
 	if err == nil && created && strings.TrimSpace(in.ReferralCode) != "" {
 		code := strings.ToUpper(strings.TrimSpace(in.ReferralCode))
@@ -112,7 +129,11 @@ func (a *api) customerRegister(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err == nil && created {
-		err = appendCustomerEvent(r, tx, company, id, "customer.registered", branch, "customer-registered:"+id, map[string]any{"deviceId": device, "channel": "nfc_qr"})
+		err = appendCustomerEvent(r, tx, company, id, "customer.registered", branch, "customer-registered:"+id, map[string]any{
+			"deviceId": device, "channel": "nfc_qr", "legalVersion": registrationLegalVersion,
+			"termsAccepted": true, "consent": true, "purpose": "loyalty_membership",
+			"acceptedAt": time.Now().UTC().Format(time.RFC3339Nano),
+		})
 	}
 	if err == nil && created && points > 0 {
 		err = appendCustomerEvent(r, tx, company, id, "bonus.earned", branch, "welcome-bonus:"+id, map[string]any{"amount": points, "balanceAfter": points, "reason": "Приветственный бонус"})
@@ -202,7 +223,7 @@ func (a *api) publicGuestPortal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	portal, _ := branding["guestPortal"].(map[string]any)
-	write(w, 200, envelope{Success: true, Data: map[string]any{"companyId": companyID, "company": company, "slug": slug, "logoUrl": logo, "phone": phone, "address": address, "portal": portal, "welcomeBonus": a.pointsForEvent(r.Context(), companyID, "customer_registered", 0)}})
+	write(w, 200, envelope{Success: true, Data: map[string]any{"companyId": companyID, "company": company, "slug": slug, "logoUrl": logo, "phone": phone, "address": address, "portal": portal, "welcomeBonus": a.pointsForEvent(r.Context(), companyID, "customer_registered", 0), "telegramAvailable": telegramConfigured(), "registrationAvailable": !strings.EqualFold(strings.TrimSpace(os.Getenv("APP_ENV")), "production") || !strings.Contains(registrationLegalVersion, "-draft-")}})
 }
 
 func (a *api) getGuestPortalSettings(w http.ResponseWriter, r *http.Request) {

@@ -1,4 +1,5 @@
 import { csrfHeaders } from "./csrf";
+import { sessionFetch } from "./session-fetch";
 
 // Single source for where the API lives. Behind the production proxy this is a
 // relative path; in development it names the API origin explicitly.
@@ -19,6 +20,8 @@ export function assetUrlFrom(base: string, path: string) {
 export const assetUrl = (path: string) => assetUrlFrom(API_URL, path);
 
 export const OFFLINE_MESSAGE="Нет связи с сервером. Проверьте подключение и повторите.";
+export const API_CONTRACT_VERSION = 1;
+export type ApiCompatibility = "compatible" | "outdated" | "unavailable";
 
 const ERROR_MESSAGES: Record<string, string> = {
   SLOT_UNAVAILABLE: "Это время уже занято. Выберите другое.",
@@ -32,11 +35,28 @@ const ERROR_MESSAGES: Record<string, string> = {
 // here instead of in every caller.
 async function send(url:string, init:RequestInit){try{return await fetch(url,init)}catch{throw new Error(OFFLINE_MESSAGE)}}
 
+export async function checkApiCompatibility(): Promise<ApiCompatibility> {
+  try {
+    const response = await send(`${API_URL}/system/compatibility`, { credentials: "include" });
+    if (response.status === 404) return "outdated";
+    if (!response.ok) return "unavailable";
+    const result = await response.json().catch(() => null);
+    return result?.success && result.data?.contractVersion === API_CONTRACT_VERSION ? "compatible" : "outdated";
+  } catch {
+    return "unavailable";
+  }
+}
+
 export async function api<T>(path:string, init:RequestInit={}) {
 	const makeHeaders=()=>({...(init.body instanceof FormData?{}:{"Content-Type":"application/json"}),...csrfHeaders(),...init.headers});
-	let response = await send(`${API_URL}${path}`, {...init,credentials:"include",headers:makeHeaders()});
-	if(response.status===401){const refreshed=await send(`${API_URL}/auth/refresh`,{method:"POST",credentials:"include",headers:csrfHeaders()});if(refreshed.ok)response=await send(`${API_URL}${path}`,{...init,credentials:"include",headers:makeHeaders()})}
-	if(response.status===401){window.location.href="/login";throw new Error("Сессия истекла. Войдите заново.")}
+	let response: Response;
+  try { response = await sessionFetch(API_URL, path, { ...init, headers: makeHeaders() }); }
+  catch (error) {
+    if (error instanceof TypeError) throw new Error(OFFLINE_MESSAGE);
+    throw error;
+  }
+	// Drop the authenticated history entry and in-memory state at this boundary.
+	if(response.status===401){window.location.replace("/login");throw new Error("Сессия истекла. Войдите заново.")}
 	const result = await response.json().catch(()=>null);
 	if (!result) throw new Error("Сервер вернул неожиданный ответ. Обновите страницу.");
 	if (!result.success) {
@@ -46,6 +66,6 @@ export async function api<T>(path:string, init:RequestInit={}) {
 	return result.data as T;
 }
 
-export async function logout(){await fetch(`${API_URL}/auth/logout`,{method:"POST",credentials:"include",headers:csrfHeaders()}).catch(()=>{});window.location.href="/login"}
+export async function logout(){await fetch(`${API_URL}/auth/logout`,{method:"POST",credentials:"include",headers:csrfHeaders()}).catch(()=>{});window.location.replace("/login")}
 
 export async function download(path:string, filename:string){const response=await fetch(`${API_URL}${path}`,{credentials:"include"});if(!response.ok)throw new Error("Не удалось скачать файл");const blob=await response.blob();const url=URL.createObjectURL(blob);const link=document.createElement("a");link.href=url;link.download=filename;link.click();URL.revokeObjectURL(url)}
