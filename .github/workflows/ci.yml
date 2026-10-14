@@ -242,6 +242,32 @@ jobs:
           export TAPPIX_LAUNCH_WEB_IMAGE="$(docker compose images -q web)"
           node infrastructure/scripts/platform-launch-live.mjs
 
+      - name: Record isolated launch evidence in the job log and summary
+        if: matrix.viewport == 'desktop'
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { appendFileSync, readFileSync, readdirSync } from 'node:fs';
+          import { createHash } from 'node:crypto';
+          const runs = readdirSync('artifacts').filter(name => /^tappix-launch-live-[a-f0-9-]+$/.test(name));
+          assert.equal(runs.length, 1, 'Expected exactly one isolated launch run');
+          const files = ['manifest.json', 'workflow.json', 'backup-restore.json'];
+          const evidence = files.map(name => {
+            const bytes = readFileSync(`artifacts/${runs[0]}/${name}`);
+            return { name, sha256: createHash('sha256').update(bytes).digest('hex'), data: JSON.parse(bytes) };
+          });
+          for (const item of evidence) assert.equal(item.data.status, 'passed', `${item.name} must pass`);
+          assert.deepEqual(evidence[0].data.cleanupFailures, [], 'Isolated resources must be cleaned up');
+          assert.deepEqual(evidence[1].data.pageErrors, [], 'Guest workflow must have no runtime errors');
+          assert.equal(evidence[2].data.sourceCompared, true, 'Restored data must match the source');
+          const tables = Object.keys(evidence[2].data.snapshot.tables).length;
+          assert.ok(tables > 0, 'Restore must compare tables');
+          const summary = JSON.stringify({ commit: process.env.GITHUB_SHA, status: 'passed', restoredTables: tables,
+            evidence: evidence.map(({ name, sha256 }) => ({ name, sha256 })) }, null, 2);
+          console.log(summary);
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## Isolated launch and restore\n\n\`\`\`json\n${summary}\n\`\`\`\n`);
+          NODE
+
       - name: Upload Playwright report
         id: playwright-report
         if: always()
@@ -253,7 +279,9 @@ jobs:
           retention-days: 7
 
       - name: Upload isolated launch and restore evidence (no database dumps)
+        id: launch-evidence
         if: always() && matrix.viewport == 'desktop'
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: isolated-launch-restore
@@ -264,6 +292,9 @@ jobs:
             artifacts/tappix-launch-live-*/browser/
           if-no-files-found: ignore
           retention-days: 7
+      - name: Warn when isolated launch archive is unavailable
+        if: always() && steps.launch-evidence.outcome == 'failure'
+        run: echo "::warning::Launch archive upload failed. Verification remains mandatory; its evidence hashes and restore result are retained in the job log and summary. Check artifact storage quota."
       - name: Warn when Playwright report is unavailable
         if: always() && steps.playwright-report.outcome == 'failure'
         run: echo "::warning::Playwright report upload failed. Check artifact storage quota; test results remain available in the Run browser E2E log."
