@@ -2,19 +2,24 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 
 test("program links and mobile deep links reveal terms without promising cash withdrawals", async ({ page }) => {
+  const openDeepLink = async (id: string) => {
+    // Exercise an external deep link, not a hash-only navigation during hydration.
+    await page.goto("about:blank");
+    await page.goto(`/welcome#${id}`);
+  };
   await page.goto("/welcome");
   const features = page.getByRole("list", { name: "Возможности программы" });
   const hasFirstScreenLinks = await features.isVisible();
   for (const [label, id] of [["Кешбэк бонусами", "program-bonuses"], ["Подарки за визиты", "program-visits"], ["Скидки гостям", "program-discount"]]) {
     if (hasFirstScreenLinks) await features.getByRole("link", { name: label }).click();
-    else await page.goto(`/welcome#${id}`);
+    else await openDeepLink(id);
     await expect(page).toHaveURL(new RegExp(`#${id}$`));
     await expect(page.locator(`#${id}`)).toBeInViewport();
   }
   await expect(page.locator("#program-bonuses")).toContainText("250 бонусов. Не вывод денег на банковскую карту.");
   await page.getByRole("button", { name: "Қаз", exact: true }).click();
   if (hasFirstScreenLinks) await page.getByRole("link", { name: "Бонус түріндегі кешбэк", exact: true }).click();
-  else await page.goto("/welcome#program-bonuses");
+  else await openDeepLink("program-bonuses");
   await expect(page.locator("#program-bonuses")).toBeInViewport();
   await expect(page.locator("#program-bonuses")).toContainText("250 бонус. Бұл банк картасына ақша аудару емес.");
 });

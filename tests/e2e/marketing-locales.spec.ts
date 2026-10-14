@@ -29,7 +29,8 @@ for (const theme of ["light", "dark"]) {
     await example.getByRole("button", { name: "Сынақ келуін қосу" }).click();
     await page.getByRole("button", { name: "Рус", exact: true }).click();
     await expect(example.getByLabel("Название подарка")).toHaveValue("Менің сыйлығым");
-    await expect(example.getByRole("status")).toHaveText("Награда доступна в примере");
+    // The temporary celebration also has a status role; check the persistent progress text.
+    await expect(example.getByRole("status").filter({ hasText: /^Награда доступна в примере$/ })).toHaveText("Награда доступна в примере");
     await page.getByRole("button", { name: "Қаз", exact: true }).click();
     await page.getByText("Бюджетті есептеу", { exact: true }).click();
     await expect(page.locator("#budget").getByRole("status")).toContainText("34");
