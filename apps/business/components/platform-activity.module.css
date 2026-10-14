@@ -1,0 +1,357 @@
+.workspace {
+  --line: #dce1e8;
+  --muted: #566175;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 20px;
+  color: #20232a;
+}
+.workspace > section {
+  min-width: 0;
+}
+.tableWrap {
+  position: relative;
+}
+.workspace button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  color: #20232a;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+.workspace button:hover {
+  background: #f1f3f6;
+}
+.workspace button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.workspace :is(button, select, input, summary, [tabindex]):focus-visible {
+  outline: 3px solid #7664f0;
+  outline-offset: 3px;
+}
+.scope {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+}
+.scope label {
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.scope select {
+  min-height: 42px;
+  width: 100%;
+  max-width: 300px;
+  border: 1px solid var(--line);
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+}
+.context {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.context > span {
+  font-weight: 700;
+}
+.context small,
+.workspace small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.tabs {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 8px;
+}
+.tabs button {
+  border-color: transparent;
+  background: transparent;
+  white-space: nowrap;
+}
+.tabs button[aria-current] {
+  background: #eeeaff;
+  color: #4b38bb;
+  border-color: #d6cff5;
+}
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.metrics article {
+  display: grid;
+  gap: 8px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+}
+.metrics article > span {
+  font-size: 14px;
+  color: var(--muted);
+}
+.metrics strong {
+  font-size: 30px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.metrics small {
+  line-height: 1.5;
+}
+.summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+  font-size: 13px;
+}
+.summary > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+}
+.summary > button {
+  font-size: 13px;
+}
+.heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+.heading h2 {
+  font-size: 18px;
+  margin: 0;
+}
+.heading > span {
+  font-size: 13px;
+  color: var(--muted);
+}
+.chartSection {
+  padding-block: 20px;
+  border-block: 1px solid var(--line);
+}
+.chart {
+  display: flex;
+  align-items: end;
+  gap: 6px;
+  height: 160px;
+  padding-bottom: 24px;
+}
+.barColumn {
+  position: relative;
+  flex: 1;
+  height: 100%;
+  display: flex;
+  align-items: end;
+  justify-content: center;
+  min-width: 0;
+}
+.bar {
+  display: block;
+  width: 100%;
+  max-width: 72px;
+  min-height: 1px;
+  background: #6551de;
+  border-radius: 3px 3px 0 0;
+}
+.barColumn small {
+  position: absolute;
+  top: calc(100% + 8px);
+  font-size: 10px;
+}
+.chartSection summary {
+  cursor: pointer;
+  width: fit-content;
+  font-size: 13px;
+  color: var(--muted);
+  padding-block: 12px;
+}
+.days {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(145px, 1fr));
+  gap: 8px 20px;
+  font-size: 13px;
+}
+.days > div {
+  display: flex;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+  padding: 8px;
+}
+.tableWrap {
+  overflow-x: auto;
+  border-block: 1px solid var(--line);
+}
+.tableWrap table {
+  width: 100%;
+  min-width: 760px;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 13px;
+  background: transparent;
+}
+.tableWrap th,
+.tableWrap td {
+  padding: 14px 12px;
+  border-bottom: 1px solid var(--line);
+  white-space: normal;
+  vertical-align: middle;
+}
+.tableWrap thead th {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  background: #edf0f4;
+}
+.tableWrap tbody th {
+  font-weight: 600;
+  max-width: 240px;
+  overflow-wrap: anywhere;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.tableWrap th small {
+  display: block;
+  margin-top: 5px;
+  font-weight: 400;
+}
+.tableWrap tr:last-child :is(th, td) {
+  border-bottom: 0;
+}
+.tableWrap button {
+  white-space: nowrap;
+}
+.workspace .link {
+  border: 0;
+  background: none;
+  padding: 4px 0;
+  text-align: left;
+  color: #4b38bb;
+  font-weight: 600;
+  white-space: normal;
+}
+.search {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.search label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0 12px;
+  width: min(340px, 100%);
+}
+.workspace .search input {
+  width: 100%;
+  min-width: 0;
+  border: 0 !important;
+  border-radius: 0;
+  box-shadow: none !important;
+  padding: 0;
+  min-height: 42px;
+  font: inherit;
+  font-size: 14px;
+  background: transparent;
+  color: inherit;
+}
+.pagination {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  margin-top: 16px;
+}
+.pagination span {
+  margin-right: auto;
+  font-size: 13px;
+  color: var(--muted);
+}
+.state {
+  padding: 24px 0;
+  color: var(--muted);
+}
+.state p {
+  margin: 8px 0 16px;
+}
+.guestScope {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+}
+@media (max-width: 1000px) {
+  .metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 480px) {
+  .workspace {
+    gap: 16px;
+  }
+  .scope > label {
+    width: 100%;
+  }
+  .scope select {
+    max-width: none;
+  }
+  .metrics {
+    gap: 8px;
+  }
+  .metrics article {
+    padding: 12px;
+  }
+  .metrics strong {
+    font-size: 26px;
+  }
+  .metrics article > span {
+    font-size: 12px;
+  }
+  .chart {
+    gap: 3px;
+  }
+  .barColumn:nth-child(even) small {
+    display: none;
+  }
+  .heading button {
+    width: 100%;
+  }
+  .search label {
+    width: 100%;
+  }
+}

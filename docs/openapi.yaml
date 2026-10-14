@@ -89,7 +89,94 @@ paths:
     get: {summary: Current subscription, responses: {'200': {$ref: '#/components/responses/Success'}}}
   /analytics:
     get: {summary: Tenant analytics, responses: {'200': {$ref: '#/components/responses/Success'}}}
+  /analytics/summary:
+    get:
+      summary: Calendar analytics summary from one consistent tenant snapshot
+      description: Requires analytics.read. Calendar periods use company timezone and all events are capped at asOf. Previous period has the same number of calendar days. Historical soft-deleted customers remain counted. Bonus flows and registrations are company-wide. Current balance additionally requires bonus_liability.read. Sales are independently available through sales-summary when capabilities.sales is true. No cache or external service calls.
+      parameters:
+        - name: period
+          in: query
+          schema: {type: string, default: month, enum: [today, yesterday, week, month, quarter, this_month, previous_month, custom]}
+        - name: from
+          in: query
+          description: Inclusive local date, required for custom.
+          schema: {type: string, format: date}
+        - name: to
+          in: query
+          description: Inclusive local date, required for custom; no future date and at most 366 calendar days.
+          schema: {type: string, format: date}
+        - name: branchId
+          in: query
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Consistent analytics snapshot; Cache-Control no-store.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success: {type: boolean, enum: [true]}
+                  data: {$ref: '#/components/schemas/AnalyticsSummary'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error', description: Unknown, malformed, deleted or foreign branch; identical BRANCH_NOT_FOUND response.}
+        '422': {$ref: '#/components/responses/Error'}
+        '500': {$ref: '#/components/responses/Error'}
+  /analytics/sales-summary:
+    get:
+      summary: Independently loaded sales analytics for the selected calendar period and branch
+      description: Requires the existing analytics.read permission, enabled POS flag and Pro tier. Completed non-sandbox sales only. Revenue is net_amount. Mixed currencies across current and previous periods disable revenue and averageCheck, not transaction counts. Separate snapshot from core summary.
+      parameters:
+        - {$ref: '#/components/parameters/AnalyticsPeriod'}
+        - {$ref: '#/components/parameters/AnalyticsFrom'}
+        - {$ref: '#/components/parameters/AnalyticsTo'}
+        - {$ref: '#/components/parameters/AnalyticsBranch'}
+      responses:
+        '200':
+          description: Scoped sales metrics in a no-store response.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success: {type: boolean, enum: [true]}
+                  data: {$ref: '#/components/schemas/AnalyticsSalesSummary'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+        '500': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
+  /analytics/audience:
+    get:
+      summary: Optional scoped top guests and peak hours with current company-wide segments
+      description: Requires analytics.read and customers.read. Top 10 and weekday/hour bins use selected filters. Current frequent (5+ visits), loyal (10+) and at-risk (latest visit before local midnight 45 days ago) segments are company-wide, non-deleted customers, as of snapshot. Deleted historical top guests have blank names.
+      parameters:
+        - {$ref: '#/components/parameters/AnalyticsPeriod'}
+        - {$ref: '#/components/parameters/AnalyticsFrom'}
+        - {$ref: '#/components/parameters/AnalyticsTo'}
+        - {$ref: '#/components/parameters/AnalyticsBranch'}
+      responses:
+        '200':
+          description: Audience report in a no-store response; independent snapshot from core summary.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success: {type: boolean, enum: [true]}
+                  data: {$ref: '#/components/schemas/AnalyticsAudience'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+        '500': {$ref: '#/components/responses/Error'}
   /analytics/business:
+    # Legacy report keeps its own lifetime and rolling windows.
     get:
       summary: Revenue, repeat purchase, historical LTV, RFM, churn and customer journey analytics
       responses:
@@ -232,7 +319,17 @@ paths:
       responses: {'201': {$ref: '#/components/responses/Success'}, '422': {$ref: '#/components/responses/Error'}}
   /campaigns/{id}/analytics:
     get:
-      summary: Campaign delivery, attribution, holdout uplift, costs and ROI
+      summary: Campaign visits, delivery, attribution, holdout uplift, costs and ROI
+      description: >-
+        Includes visits.accepted (eligible treatment recipients with status sent),
+        visits.guests (unique recipients with a valid subsequent visit), and
+        visits.visits (total valid subsequent visits). The observation window
+        starts at each recipient sent_at and ends exclusively after
+        attributionWindowDays times 24 hours, bounded by current time. Company,
+        customer and branch ownership are checked; reversed visits, failed sends
+        and holdout recipients are excluded. These are observed visits, not a
+        causal uplift or proof of message delivery/read. No POS integration is
+        needed for visit counts. Other existing response fields are unchanged.
       parameters: [{$ref: '#/components/parameters/Id'}]
       responses: {'200': {$ref: '#/components/responses/Success'}, '404': {$ref: '#/components/responses/Error'}}
   /campaigns/{id}/events:
@@ -306,7 +403,138 @@ components:
     apiKeyAuth: {type: apiKey, in: header, name: X-Tappix-API-Key}
   parameters:
     Id: {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+    AnalyticsPeriod:
+      name: period
+      in: query
+      schema: {type: string, default: month, enum: [today, yesterday, week, month, quarter, this_month, previous_month, custom]}
+    AnalyticsFrom: {name: from, in: query, description: Inclusive local date required for custom., schema: {type: string, format: date}}
+    AnalyticsTo: {name: to, in: query, description: Inclusive local date required for custom; not after today; at most 366 calendar days., schema: {type: string, format: date}}
+    AnalyticsBranch: {name: branchId, in: query, schema: {type: string, format: uuid}}
   schemas:
+    AnalyticsMetric:
+      type: object
+      required: [value, previous, scope, state]
+      properties:
+        value: {type: [number, 'null']}
+        previous: {type: [number, 'null']}
+        scope: {type: string, enum: [branch, company]}
+        state: {type: string, enum: [ready, no_data, unavailable], description: State of the current value. Counts without events are zero; undefined ratios and unavailable values are null.}
+    AnalyticsPeriod:
+      type: object
+      required: [from, toExclusive, timezone]
+      properties:
+        from: {type: string, format: date-time}
+        toExclusive: {type: string, format: date-time}
+        timezone: {type: string, example: Asia/Almaty}
+    AnalyticsSummary:
+      type: object
+      required: [period, previousPeriod, asOf, scope, capabilities, metrics, series]
+      properties:
+        period: {$ref: '#/components/schemas/AnalyticsPeriod'}
+        previousPeriod: {$ref: '#/components/schemas/AnalyticsPeriod'}
+        asOf: {type: string, format: date-time}
+        scope:
+          type: object
+          required: [type, branchId]
+          properties:
+            type: {type: string, enum: [branch, company]}
+            branchId: {type: [string, 'null'], format: uuid}
+        capabilities:
+          type: object
+          required: [bonusRewards, bonusBalance, sales]
+          properties:
+            bonusRewards: {type: boolean}
+            bonusBalance: {type: boolean}
+            sales: {type: boolean, description: Enabled POS flag and Pro tier for the caller already authorized by analytics.read. Does not imply sales data exists.}
+        metrics:
+          type: object
+          required: [visits, activeGuests, returningGuests, returningShare, newRegistrations, bonusCredited, bonusDebited, rewardsRedeemed, bonusBalance]
+          properties:
+            visits: {$ref: '#/components/schemas/AnalyticsMetric'}
+            activeGuests: {$ref: '#/components/schemas/AnalyticsMetric'}
+            returningGuests: {$ref: '#/components/schemas/AnalyticsMetric'}
+            returningShare:
+              allOf: [{$ref: '#/components/schemas/AnalyticsMetric'}]
+              description: Percentage 0..100; null when activeGuests is zero. Returning means a selected visit has an earlier visit by created_at,id anywhere in company history.
+            newRegistrations: {$ref: '#/components/schemas/AnalyticsMetric'}
+            bonusCredited: {$ref: '#/components/schemas/AnalyticsMetric'}
+            bonusDebited: {$ref: '#/components/schemas/AnalyticsMetric'}
+            rewardsRedeemed: {$ref: '#/components/schemas/AnalyticsMetric'}
+            bonusBalance:
+              allOf: [{$ref: '#/components/schemas/AnalyticsMetric'}]
+              description: Current stored balance of non-deleted customers, company-wide; previous is null. Unavailable without bonus_liability.read. Not money.
+        series:
+          type: array
+          description: Zero-filled local calendar dates. First/repeat ordering is company-wide by created_at,id before branch filtering. Sum of visits equals metrics.visits.value.
+          items:
+            type: object
+            required: [date, visits, firstVisits, repeatVisits]
+            properties:
+              date: {type: string, format: date}
+              visits: {type: integer, format: int64, minimum: 0}
+              firstVisits: {type: integer, format: int64, minimum: 0}
+              repeatVisits: {type: integer, format: int64, minimum: 0}
+    AnalyticsSalesSummary:
+      type: object
+      required: [period, previousPeriod, asOf, scope, currency, unavailableReason, metrics]
+      properties:
+        period: {$ref: '#/components/schemas/AnalyticsPeriod'}
+        previousPeriod: {$ref: '#/components/schemas/AnalyticsPeriod'}
+        asOf: {type: string, format: date-time}
+        scope: {$ref: '#/components/schemas/AnalyticsScope'}
+        currency: {type: [string, 'null']}
+        unavailableReason: {type: [string, 'null'], enum: [mixed_currencies, null]}
+        metrics:
+          type: object
+          required: [revenue, transactions, averageCheck]
+          properties:
+            revenue: {$ref: '#/components/schemas/AnalyticsMetric'}
+            transactions: {$ref: '#/components/schemas/AnalyticsMetric'}
+            averageCheck: {$ref: '#/components/schemas/AnalyticsMetric'}
+    AnalyticsScope:
+      type: object
+      required: [type, branchId]
+      properties:
+        type: {type: string, enum: [company, branch]}
+        branchId: {type: [string, 'null'], format: uuid}
+    AnalyticsAudience:
+      type: object
+      required: [period, previousPeriod, asOf, scope, topGuests, peakHours, currentSegments]
+      properties:
+        period: {$ref: '#/components/schemas/AnalyticsPeriod'}
+        previousPeriod: {$ref: '#/components/schemas/AnalyticsPeriod'}
+        asOf: {type: string, format: date-time}
+        scope: {$ref: '#/components/schemas/AnalyticsScope'}
+        topGuests:
+          type: array
+          maxItems: 10
+          items:
+            type: object
+            required: [customerId, firstName, lastName, visits]
+            properties:
+              customerId: {type: string, format: uuid}
+              firstName: {type: string}
+              lastName: {type: string}
+              visits: {type: integer, format: int64, minimum: 0}
+        peakHours:
+          type: array
+          maxItems: 168
+          items:
+            type: object
+            required: [weekday, hour, visits]
+            properties:
+              weekday: {type: integer, minimum: 0, maximum: 6, description: Sunday is 0.}
+              hour: {type: integer, minimum: 0, maximum: 23}
+              visits: {type: integer, format: int64, minimum: 1}
+        currentSegments:
+          type: object
+          required: [scope, inactiveSince, frequentGuests, loyalGuests, atRiskGuests]
+          properties:
+            scope: {type: string, enum: [company]}
+            inactiveSince: {type: string, format: date-time}
+            frequentGuests: {$ref: '#/components/schemas/AnalyticsMetric'}
+            loyalGuests: {$ref: '#/components/schemas/AnalyticsMetric'}
+            atRiskGuests: {$ref: '#/components/schemas/AnalyticsMetric'}
     LoginInput:
       type: object
       required: [email, password]

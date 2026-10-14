@@ -32,4 +32,15 @@ describe("SubscriptionPage", () => {
     expect(screen.queryByText("API")).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Написать о смене тарифа" })).toHaveAttribute("href", expect.stringContaining("mailto:hello@tappix.kz"));
   });
+
+  test("does not repeat unverified scale or annual discount promises from catalog copy", async () => {
+    vi.mocked(fetch).mockResolvedValue({ json: () => Promise.resolve({ success: true, data: [
+      { id: "pro", name: "Business", monthlyPrice: 24990, annualPrice: 299880, description: "До 100 филиалов без ограничений" },
+    ] }) } as Response);
+    render(<SubscriptionPage />);
+    expect(await screen.findByText("Подключение по согласованию")).toBeInTheDocument();
+    expect(screen.getByText("Расширение после проверки нагрузки")).toBeInTheDocument();
+    expect(screen.queryByText(/100 филиалов|без ограничений|2 месяца бесплатно/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "За год" })).toHaveAttribute("aria-pressed", "false");
+  });
 });

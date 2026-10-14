@@ -8,10 +8,12 @@ dist
 .env.*
 !.env.example
 !.env.production.example
+!.env.backup.example
 infrastructure/secrets/
 backups/
 test-results/
 playwright-report/
+artifacts/
 shots*/
 
 # Локальные каталоги инструментов, не относящиеся к продукту.
@@ -24,3 +26,11 @@ vibe/
 
 # Инкрементальный кэш tsc: появляется от локальных прогонов tsc --noEmit.
 *.tsbuildinfo
+strix_runs/
+*.pem
+*.key
+*.p12
+*.pfx
+*.dump
+*.sql.gz
+*credentials*.json

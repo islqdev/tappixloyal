@@ -1,0 +1,23 @@
+.footer { border-top: 1px solid var(--edge); background: var(--canvas); padding: 56px 24px 24px; }
+.grid { max-width: 1180px; margin: auto; display: grid; grid-template-columns: 1.3fr repeat(4, minmax(0, 1fr)); gap: 28px; }
+.grid nav, .identity { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
+.brand { display: inline-flex; align-items: center; gap: 10px; font-size: 24px; font-weight: 750; }
+.identity p { max-width: 270px; padding-block: 18px; color: var(--secondary); line-height: 1.6; font-size: 14px; }
+.grid nav strong { font-size: 15px; padding-block: 8px 18px; }
+.grid nav a, .identity > a:not(.brand) { display: flex; align-items: center; min-height: 44px; padding-block: 8px; color: var(--secondary); font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.grid a:hover, .grid a[aria-current="page"] { color: var(--accent); text-decoration: underline; text-underline-offset: 4px; }
+.bottom { max-width: 1180px; display: flex; justify-content: space-between; gap: 16px; margin: 36px auto 0; padding-top: 24px; border-top: 1px solid var(--edge); color: var(--secondary); font-size: 12px; line-height: 1.5; }
+.mobileNav { display: none; }
+@media (max-width: 950px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px; } }
+@media (max-width: 760px) {
+  .footer { padding: 40px 20px calc(90px + env(safe-area-inset-bottom, 0px)); }
+  .grid { gap: 28px 20px; }
+  .identity { grid-column: 1 / -1; }
+  .identity p { max-width: 350px; }
+  .grid nav a { font-size: 13px; }
+  .bottom { flex-direction: column; gap: 8px; margin-top: 28px; }
+  .mobileNav { position: fixed; z-index: 35; bottom: 0; left: 0; right: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 5px 8px calc(5px + env(safe-area-inset-bottom, 0px)); background: var(--canvas); border-top: 1px solid var(--edge); }
+  .mobileNav a { min-height: 52px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; color: var(--secondary); font-size: 10px; font-weight: 600; }
+  .mobileNav a[aria-current="page"] { color: var(--accent); }
+  .mobileNav a[aria-current="page"] svg { stroke-width: 2.5; }
+}

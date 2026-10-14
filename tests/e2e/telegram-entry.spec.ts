@@ -27,6 +27,7 @@ test("guest can find Telegram connection without automatic opt-in", async ({ pag
     await route.fulfill({ json: { success: true, data: data[path] ?? {} } });
   });
   await page.goto("/customer");
+  await page.getByRole("button", { name: "Настройки карты", exact: true }).click();
   await expect(page.getByRole("button", { name: "Добавить карту в Telegram" })).toBeVisible();
   await expect(page.getByText(/Предложения включаются только с вашего согласия/)).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);

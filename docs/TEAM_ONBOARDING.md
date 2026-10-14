@@ -77,7 +77,7 @@ git push -u origin feature/customer-search
 - Node.js 22;
 - npm 10 или новее.
 
-Go 1.25 устанавливать необязательно: API собирается и тестируется через Docker. Локальный Go полезен только для более быстрой backend-разработки.
+Go 1.26.8 устанавливать необязательно: API собирается и тестируется через Docker. Локальный Go полезен только для более быстрой backend-разработки.
 
 Проверка окружения:
 
@@ -201,7 +201,7 @@ Nginx :8088
 Технологии:
 
 - frontend: Next.js 16, React 19, TypeScript, CSS, Lucide icons;
-- backend: Go 1.25, `net/http`, pgx;
+- backend: Go 1.26.8, `net/http`, pgx;
 - data: PostgreSQL 17 и JSONB;
 - runtime state: Redis 7;
 - локальная почта: Mailpit;
@@ -456,7 +456,7 @@ npm test
 Проверка форматирования Go без локальной установки Go:
 
 ```bash
-docker run --rm -v "$PWD/apps/api:/src" -w /src golang:1.25-alpine sh -c 'test -z "$(gofmt -l .)"'
+docker run --rm -v "$PWD/apps/api:/src" -w /src golang:1.26.8-alpine sh -c 'test -z "$(gofmt -l .)"'
 ```
 
 GitHub Actions запускает `quality` и `integration` для push и Pull Request.

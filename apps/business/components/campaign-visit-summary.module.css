@@ -1,0 +1,16 @@
+.panel:global(.sheet) { display: block; align-self: start; height: auto; max-height: calc(100dvh - 24px); margin-block: 12px; }
+.summary { margin-block: 24px; padding-block: 22px; border-block: 1px solid var(--stroke); color: var(--ink); }
+.summary h3 { margin: 0; font-size: 19px; line-height: 1.3; }
+.summary p { margin: 16px 0 0; color: var(--ink-soft); font-size: 14px; line-height: 1.6; }
+.metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 26px; margin-top: 24px; }
+.metrics > div { display: grid; align-content: start; gap: 12px; }
+.metrics span { display: flex; gap: 8px; align-items: center; min-height: 40px; font-size: 14px; line-height: 1.4; }
+.metrics svg { flex: none; color: var(--brand); }
+.metrics strong { font-size: 40px; line-height: 1.1; }
+.metrics small { font-size: 13px; line-height: 1.5; color: var(--ink-soft); }
+.details > summary { padding: 16px 0; cursor: pointer; color: var(--ink); font-size: 15px; font-weight: 650; }
+@media (max-width: 420px) {
+ .metrics { gap: 16px; }
+ .metrics strong { font-size: 32px; }
+ .metrics span { align-items: start; }
+}

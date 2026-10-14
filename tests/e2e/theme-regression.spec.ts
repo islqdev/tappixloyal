@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 
 const dashboard = {
   period: { label: "30 дней", from: "2026-08-01", to: "2026-08-30" },
-  metrics: { visits: 24, customers: 9, returning: 7, rewards: 2 },
+  metrics: { visits: 30, customers: 9, returning: 7, rewards: 2 },
   previous: { visits: 20, customers: 8, returning: 6, rewards: 1 },
   loyalty: { repeatRate: 35, redemptionRate: 20, closeToReward: 3, averageVisits: 2 },
   trend: Array.from({ length: 30 }, (_, i) => ({ date: `2026-08-${String(i + 1).padStart(2, "0")}`, value: 1, visits: 1, customers: 1, returning: 1, rewards: 0 })),

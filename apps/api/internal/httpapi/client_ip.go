@@ -25,14 +25,14 @@ func clientIP(r *http.Request) string {
 		return host
 	}
 	// Nginx overwrites X-Real-IP with the peer it saw, so a client cannot set it.
-	if real := strings.TrimSpace(r.Header.Get("X-Real-IP")); real != "" {
-		return real
+	if real := net.ParseIP(strings.TrimSpace(r.Header.Get("X-Real-IP"))); real != nil {
+		return real.String()
 	}
 	// Fall back to the entry our own proxy appended, which is the last one.
 	if forwarded := r.Header.Get("X-Forwarded-For"); forwarded != "" {
 		parts := strings.Split(forwarded, ",")
-		if last := strings.TrimSpace(parts[len(parts)-1]); last != "" {
-			return last
+		if last := net.ParseIP(strings.TrimSpace(parts[len(parts)-1])); last != nil {
+			return last.String()
 		}
 	}
 	return host

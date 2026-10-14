@@ -1,27 +1,271 @@
 "use client";
+
 import Image from "next/image";
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import { ArrowRight, BarChart3, Check, Gift, Menu, QrCode, Send, Users, X } from "lucide-react";
-import { API_URL } from "@/lib/api";
-import { fallbackPlans, planPresentation, type PlanDefinition } from "@/lib/plans";
+import { useEffect, useRef, useState } from "react";
+import { ArrowDownRight, ChartNoAxesCombined, Check, ChevronDown, Coins, CreditCard, Gift, Menu, MessageCircle, Moon, Percent, Play, QrCode, ScanLine, Sun, X } from "lucide-react";
+import styles from "./marketing-home.module.css";
+import { PilotBudget, ProgramExample } from "./marketing-demos";
+import { GuestAccess, IndustryExamples, MarketingBenefits, MarketingGuides } from "./marketing-sections";
+import { CashierDemo, ProductHero, ProductShowcase, RegistrationDisplay } from "./marketing-showcase";
+import { MarketingLocaleProvider, useMarketingLocale } from "./marketing-locale";
+import { CampaignExample, LoyaltyComparison } from "./marketing-story";
+import { MarketingFooter, type MarketingSection } from "./marketing-navigation";
+import { MarketingSubpage } from "./marketing-subpage";
+import { MarketingFaq } from "./marketing-faq";
+import { MarketingOverview } from "./marketing-overview";
 
-export function MarketingHome() {
-  const [annual, setAnnual] = useState(false);
-  const [plans, setPlans] = useState<PlanDefinition[]>(fallbackPlans);
-  const [menu, setMenu] = useState(false);
-  useEffect(() => { fetch(`${API_URL}/public/plans`).then(r => r.json()).then(r => r.success && setPlans(r.data)).catch(() => {}); }, []);
-  return <div className="marketing-home">
-    <header className="marketing-nav"><Link className="marketing-brand" href="/welcome"><Image src="/tappix-mark.png" alt="" aria-hidden width={30} height={30}/><strong>Tappix</strong></Link><nav className={menu ? "open" : ""} aria-label="Навигация сайта"><a href="#product">Возможности</a><a href="#how">Как работает</a><a href="#pricing">Тарифы</a><Link href="/login">Войти</Link><Link className="marketing-nav-cta" href="/login">7 дней бесплатно</Link></nav><button className="marketing-menu" aria-label={menu ? "Закрыть меню" : "Открыть меню"} onClick={() => setMenu(!menu)}>{menu ? <X/> : <Menu/>}</button></header>
-    <main>
-      <section className="marketing-hero"><div><span className="marketing-kicker">CRM + ПРОГРАММА ЛОЯЛЬНОСТИ</span><h1>Возвращайте клиентов чаще</h1><p>Tappix объединяет клиентскую базу, программу лояльности, аналитику и автоматизацию в одной понятной системе.</p><div className="marketing-actions"><Link className="marketing-primary" href="/login">Попробовать бесплатно <ArrowRight/></Link><a className="marketing-secondary" href="#product">Посмотреть возможности</a></div><small>7 дней бесплатно · без сложной настройки</small></div><DashboardPreview/></section>
-      <section className="marketing-flow" id="how"><header><span>КАК ЭТО РАБОТАЕТ</span><h2>Один понятный путь к повторной покупке</h2></header><div>{[[QrCode,"Регистрация","Клиент открывает QR или NFC"],[Users,"Цифровая карта","Получает карту без приложения"],[Gift,"Прогресс","Копит штампы или бонусы"],[ArrowRight,"Возвращение","Приходит снова за наградой"]].map(([Icon,title,text],i)=><article key={String(title)}><b>{i+1}</b><Icon/><strong>{title as string}</strong><p>{text as string}</p></article>)}</div></section>
-      <section className="marketing-showcase" id="product"><header><span>ОДИН TAPPIX</span><h2>Всё необходимое для работы с клиентами</h2><p>От регистрации гостя до решения владельца — данные остаются в одном продукте.</p></header><div className="showcase-grid"><ProductBlock icon={<Users/>} label="CRM И КЛИЕНТЫ" title="Видно, кто возвращается" text="Поиск, сегменты, прогресс, история визитов и наград в одном профиле." variant="customers"/><ProductBlock icon={<Gift/>} label="ЛОЯЛЬНОСТЬ" title="Программа, понятная клиенту" text="Штампы, бонусы и награды с живым preview клиентской карты." variant="loyalty"/><ProductBlock icon={<BarChart3/>} label="АНАЛИТИКА" title="Ответы, а не шум" text="Повторные визиты, удержание и действия на основе реальных данных." variant="analytics"/><ProductBlock icon={<Send/>} label="КАМПАНИИ" title="Вернуть клиента проще" text="Готовые сценарии для дня рождения, спящих клиентов и близких к награде." variant="campaigns"/></div></section>
-      <section className="marketing-pricing" id="pricing"><header><span>ПРОСТЫЕ ТАРИФЫ</span><h2>Начните с одной точки. Растите без переезда.</h2><div className="billing-switch" role="group" aria-label="Период оплаты"><button className={!annual ? "active" : ""} onClick={() => setAnnual(false)}>Ежемесячно</button><button className={annual ? "active" : ""} onClick={() => setAnnual(true)}>За год <small>2 месяца бесплатно</small></button></div></header><div className="marketing-plans">{plans.map(plan => {const info=planPresentation[plan.id]; return <article className={plan.highlighted ? "featured" : ""} key={plan.id}>{plan.highlighted&&<b className="plan-popular">Популярный</b>}<h3>{plan.name}</h3><p>{plan.description}</p><strong>{(annual ? plan.annualPrice : plan.monthlyPrice).toLocaleString("ru-RU")} ₸</strong><small>/{annual ? "год" : "месяц"} · {info.locations}</small><ul>{info.features.map(feature=><li key={feature}><Check/>{feature}</li>)}</ul><Link href="/login">{plan.id === "growth" ? "Попробовать Pro" : plan.id === "pro" ? "Узнать о Business" : "Начать бесплатно"}</Link></article>})}</div><p className="pricing-note">Нужны индивидуальные лимиты? <a href="mailto:hello@tappix.kz">Написать команде Tappix</a></p></section>
-      <section className="marketing-final"><span>ГОТОВЫ К ПЕРВОМУ ВОЗВРАТУ?</span><h2>Запустите программу лояльности за несколько шагов</h2><p>Бизнес → филиал → механика → награда → preview → запуск.</p><Link href="/login">Начать бесплатно <ArrowRight/></Link></section>
-    </main><footer><div className="marketing-brand"><Image src="/tappix-mark.png" alt="" aria-hidden width={26} height={26}/><strong>Tappix</strong></div><p>CRM и программа лояльности для бизнеса.</p><Link href="/login">Войти</Link></footer>
-  </div>;
+const salesHref = (message: string) => `https://wa.me/77086288609?text=${encodeURIComponent(message)}`;
+const startingMonthlyPrice = 9900;
+
+export function MarketingHome({ section = "home" }: { section?: MarketingSection }) {
+  return <MarketingLocaleProvider><MarketingPage section={section} /></MarketingLocaleProvider>;
 }
 
-function DashboardPreview(){return <div className="marketing-dashboard" aria-label="Представление интерфейса Tappix"><aside><div><i/>Tappix</div>{["Обзор","Клиенты","Программа","Кампании","Аналитика"].map((x,i)=><span className={i===0?"active":""} key={x}><i/>{x}</span>)}</aside><section><header><div><small>СЕГОДНЯ</small><strong>Программа работает</strong></div><button>Staff Mode</button></header><div className="preview-metrics">{[["КЛИЕНТЫ","2 481"],["ВИЗИТЫ","186"],["ВОЗВРАЩАЮТСЯ","42%"]].map(([a,b])=><article key={a}><small>{a}</small><strong>{b}</strong><span>↑ за период</span></article>)}</div><div className="preview-chart"><header><strong>Активность клиентов</strong><small>Последние 7 дней</small></header><div>{[42,58,49,71,62,84,76].map((x,i)=><i style={{height:`${x}%`}} key={i}/>)}</div></div></section></div>}
-function ProductBlock({icon,label,title,text,variant}:{icon:React.ReactNode;label:string;title:string;text:string;variant:string}){return <article className={`showcase-block ${variant}`}><div><span>{icon}{label}</span><h3>{title}</h3><p>{text}</p></div><div className="showcase-visual">{variant==="customers"?<>{["Мадина К.","Алексей П.","Диана С."].map((x,i)=><span key={x}><i>{x[0]}</i><b>{x}<small>{["Лояльный клиент","Близко к награде","Новый клиент"][i]}</small></b><em>{["12 визитов","4 / 5","1 визит"][i]}</em></span>)}</>:variant==="loyalty"?<div className="mini-wallet"><small>ВАША КАРТА</small><strong>4 из 5 посещений</strong><div>{[1,2,3,4,5].map(x=><i className={x<5?"done":""} key={x}>{x<5?<Check/>:null}</i>)}</div><p>Ещё одно посещение — и подарок ваш</p><button>Показать QR</button></div>:variant==="analytics"?<div className="mini-analytics">{[62,78,54,88,72,94,84].map((x,i)=><i style={{height:`${x}%`}} key={i}/>)}</div>:<div className="mini-campaign"><span><Check/>Аудитория<strong>184 клиента</strong></span><span><Check/>Сообщение<strong>Готово</strong></span><span><i/>Отправка<strong>Сегодня, 18:00</strong></span></div>}</div></article>}
+function MarketingPage({ section }: { section: MarketingSection }) {
+  const { t, locale, setLocale } = useMarketingLocale();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [dark, setDark] = useState(false);
+  const menuRef = useRef<HTMLButtonElement>(null);
+  const pageRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (typeof IntersectionObserver === "undefined" || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    const observer = new IntersectionObserver(entries => {
+      for (const entry of entries) if (entry.isIntersecting) {
+        entry.target.setAttribute("data-revealed", "true");
+        observer.unobserve(entry.target);
+      }
+    }, { threshold: 0.12 });
+    pageRef.current?.querySelectorAll("main > section").forEach(element => observer.observe(element));
+    return () => observer.disconnect();
+  }, [section]);
+
+  useEffect(() => {
+    try { setDark(localStorage.getItem("tappix-marketing-theme") === "dark"); } catch { /* Theme remains usable without storage. */ }
+  }, []);
+
+  useEffect(() => {
+    function reveal(hash: string) {
+      let id: string;
+      try { id = decodeURIComponent(hash.slice(1)); } catch { return; }
+      const target = document.getElementById(id);
+      if (!target) return;
+      let parent = target.closest("details");
+      while (parent) { parent.open = true; parent = parent.parentElement?.closest("details") ?? null; }
+      return target;
+    }
+    const onHashChange = () => reveal(window.location.hash)?.scrollIntoView?.();
+    const onClick = (event: MouseEvent) => {
+      const anchor = event.target instanceof Element ? event.target.closest('a[href^="#"]') : null;
+      const hash = anchor?.getAttribute("href");
+      if (hash) reveal(hash);
+    };
+    onHashChange();
+    window.addEventListener("hashchange", onHashChange);
+    document.addEventListener("click", onClick);
+    return () => { window.removeEventListener("hashchange", onHashChange); document.removeEventListener("click", onClick); };
+  }, [section]);
+
+  function toggleTheme() {
+    const next = !dark;
+    setDark(next);
+    try { localStorage.setItem("tappix-marketing-theme", next ? "dark" : "light"); } catch { /* Keep the in-memory choice. */ }
+  }
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") { setMenuOpen(false); menuRef.current?.focus(); }
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [menuOpen]);
+
+  return (
+    <div ref={pageRef} className={styles.page} lang={locale} data-marketing-theme={dark ? "dark" : "light"}>
+      <a className={styles.skipLink} href="#content">{t("К содержанию")}</a>
+      <header className={styles.nav}>
+        <Link className={styles.brand} href="/welcome" aria-label={t("Tappix, главная")}>
+          <Image src="/tappix-mark.png" alt="" width={32} height={32} />
+          <span>Tappix</span>
+        </Link>
+        <nav id="marketing-navigation" className={`${styles.links} ${menuOpen ? styles.linksOpen : ""}`} aria-label={t("Навигация сайта")}>
+          <Link href="/welcome/features" aria-current={section === "features" ? "page" : undefined} onClick={() => setMenuOpen(false)}>{t("Как работает")}</Link>
+          <Link href="/demo" onClick={() => setMenuOpen(false)}>{t("Демо")}</Link>
+          <Link href="/welcome/pricing" aria-current={section === "pricing" ? "page" : undefined} onClick={() => setMenuOpen(false)}>{t("Стоимость")}</Link>
+          <Link href="/login" onClick={() => setMenuOpen(false)}>{t("Войти")}</Link>
+          <a className={styles.navCta} aria-label={t("Написать в WhatsApp")} href={salesHref(t("Здравствуйте! Хочу обсудить пилот Tappix."))} target="_blank" rel="noopener noreferrer">WhatsApp<MessageCircle size={17} aria-hidden="true" /></a>
+        </nav>
+        <button className={styles.themeButton} type="button" onClick={toggleTheme} aria-label={dark ? t("Включить светлую тему") : t("Включить тёмную тему")} title={dark ? t("Светлая тема") : t("Тёмная тема")}>{dark ? <Sun size={21} /> : <Moon size={21} />}</button>
+        <div className={styles.languageSwitch} role="group" aria-label="Тіл / Язык">
+          <button type="button" lang="ru" aria-pressed={locale === "ru"} onClick={() => setLocale("ru")}>Рус</button>
+          <button type="button" lang="kk" aria-pressed={locale === "kk"} onClick={() => setLocale("kk")}>Қаз</button>
+        </div>
+        <button
+          ref={menuRef}
+          className={styles.menuButton}
+          type="button"
+          aria-label={menuOpen ? t("Закрыть меню") : t("Открыть меню")}
+          aria-controls="marketing-navigation"
+          aria-expanded={menuOpen}
+          onClick={() => setMenuOpen((open) => !open)}
+        >
+          {menuOpen ? <X size={23} /> : <Menu size={23} />}
+        </button>
+      </header>
+
+      <main id="content" className={styles.main}>
+        {section !== "home" ? <MarketingSubpage section={section} /> : <>
+        <div className={styles.heroComposition}>
+        <section className={styles.hero} aria-labelledby="hero-title">
+          <div className={styles.heroInner}>
+            <div className={styles.heroIdentity}>
+            <span className={styles.kicker}>{t("ЦИФРОВАЯ ЛОЯЛЬНОСТЬ ДЛЯ БИЗНЕСА")}</span>
+            <h1 id="hero-title">Tappix</h1>
+            <p className={styles.heroLead}>{t("Любимое место.")}<br />{t("Следующий визит. Ваша награда.")}</p>
+            </div>
+            <div className={styles.heroInvitation}>
+            <p className={styles.heroNote}>{t("Карта в телефоне гостя. Визиты и награды под вашим контролем.")}</p>
+            <div className={styles.heroActions}>
+              <Link className={styles.primaryButton} href="/demo"><Play size={19} aria-hidden="true" />{t("Попробовать без регистрации")}</Link>
+              <a className={styles.textLink} href={salesHref(t("Здравствуйте! Хочу обсудить пилот Tappix."))} target="_blank" rel="noopener noreferrer">{t("Написать в WhatsApp")}<MessageCircle size={19} /></a>
+            </div>
+            <div className={styles.heroMeta}>
+              <span>{locale === "kk" ? <><strong>9 900 ₸</strong>-ден / ай</> : <>От <strong>9 900 ₸</strong> / месяц</>}</span>
+              <a href="#product">{t("Посмотреть карту гостя")}<ChevronDown size={16} aria-hidden="true" /></a>
+            </div>
+            </div>
+            <ul className={styles.heroFeatures} aria-label={t("Возможности программы")}>
+              <li><a href="#program-visits"><Gift size={18} aria-hidden="true" />{t("Подарки за визиты")}</a></li>
+              <li><a href="#program-bonuses"><Coins size={18} aria-hidden="true" />{t("Кешбэк бонусами")}</a></li>
+              <li><a href="#program-discount"><Percent size={18} aria-hidden="true" />{t("Скидки гостям")}</a></li>
+            </ul>
+          </div>
+        </section>
+        <div className={styles.heroProduct}><ProductHero /></div>
+        </div>
+
+        <section className={styles.roles} aria-label={t("Что получает каждый участник")}>
+          <div className={styles.container}>
+            <a href="#product"><CreditCard aria-hidden="true" /><p><small>01 / {t("Гость")}</small><strong>{t("видит прогресс и награду")}</strong></p><ArrowDownRight aria-hidden="true" /></a>
+            <a href="#staff"><ScanLine aria-hidden="true" /><p><small>02 / {t("Сотрудник")}</small><strong>{t("подтверждает визит на кассе")}</strong></p><ArrowDownRight aria-hidden="true" /></a>
+            <a href="#owner"><ChartNoAxesCombined aria-hidden="true" /><p><small>03 / {t("Владелец")}</small><strong>{t("следит за возвращениями")}</strong></p><ArrowDownRight aria-hidden="true" /></a>
+          </div>
+        </section>
+
+        <IndustryExamples />
+
+        <details id="product" className={styles.moreDetails}>
+        <summary>{t("Подробнее о карте гостя")}<ChevronDown aria-hidden="true" /></summary>
+        <section className={`${styles.section} ${styles.walletSection}`} aria-labelledby="wallet-title">
+          <div className={`${styles.container} ${styles.walletGrid}`}>
+            <div className={styles.walletCopy}>
+              <span className={styles.kicker}>{t("ГЛАЗАМИ КЛИЕНТА")}</span>
+              <h2 id="wallet-title">{t("«До подарка ещё два визита»")}</h2>
+              <p>{t("Прогресс, награда и карта для кассы находятся на одном экране. Браузер — основной способ пользоваться картой.")}</p>
+              <ul className={styles.checkList}>
+                <li><Check aria-hidden="true" />{t("Карту можно добавить на главный экран")}</li>
+                <li><Check aria-hidden="true" />{t("Telegram подключается только по желанию")}</li>
+                <li><Check aria-hidden="true" />{t("Рекламные сообщения — только с согласия")}</li>
+              </ul>
+            </div>
+            <ProductShowcase />
+          </div>
+        </section>
+        </details>
+
+        <section id="staff" className={`${styles.section} ${styles.staffSection}`} aria-labelledby="staff-title">
+          <div className={`${styles.container} ${styles.staffGrid}`}>
+            <CashierDemo />
+            <div className={styles.staffCopy}>
+              <span className={styles.kicker}>{t("НА КАССЕ")}</span>
+              <h2 id="staff-title">{t("Сотрудник знает, что делать дальше")}</h2>
+              <p>{t("Находит карту по QR или короткому коду, видит доступное действие и сохраняет его в истории.")}</p>
+              <p className={styles.staffAside}>{t("По одному номеру телефона нельзя открыть чужую карту или перенести бонусы.")}</p>
+            </div>
+          </div>
+        </section>
+
+        <section id="owner" className={`${styles.section} ${styles.ownerSection}`} aria-labelledby="owner-title">
+          <div className={styles.container}>
+            <div className={styles.ownerHeading}>
+              <div><span className={styles.kicker}>{t("ДЛЯ ВЛАДЕЛЬЦА")}</span><h2 id="owner-title">{t("Карты, гости и визиты. Всё перед глазами.")}</h2></div>
+              <p>{t("Сколько гостей пришло, сколько вернулось и какие награды выданы. Подробности доступны, когда нужны.")}</p>
+            </div>
+            <MarketingOverview dark={dark} />
+          </div>
+          <details className={styles.moreDetails}><summary>{t("Пример результата рассылки")}<ChevronDown aria-hidden="true" /></summary><CampaignExample /></details>
+        </section>
+
+        <section id="pricing" className={`${styles.section} ${styles.pricingSection}`} aria-labelledby="pricing-title">
+          <div className={styles.container}>
+            <div className={styles.offerGrid}>
+              <div>
+                <span className={styles.kicker}>{t("СТОИМОСТЬ ПОДКЛЮЧЕНИЯ")}</span>
+                <h2 id="pricing-title">{t("Начните с одной точки")}</h2>
+                <p className={styles.offerPrice}><span>{t("от")}</span><strong>{startingMonthlyPrice.toLocaleString("ru-RU")} ₸</strong><span>{t("/ месяц")}</span></p>
+                <p className={styles.offerNote}>{t("Точную стоимость, состав подключения и лимиты согласуем под ваше заведение до запуска.")}</p>
+                <a className={styles.primaryButton} href={salesHref(t("Здравствуйте! Хочу обсудить подключение Tappix от 9 900 ₸ в месяц."))} target="_blank" rel="noopener noreferrer" aria-label={t("Обсудить подключение в WhatsApp")}>{t("Обсудить подключение")}<MessageCircle size={19} aria-hidden="true" /></a>
+              </div>
+              <div className={styles.offerFeatures}>
+                <h3>{t("Один понятный путь: от карты до награды")}</h3>
+                <ul className={styles.checkList}>
+                  <li><Check aria-hidden="true" />{t("Карта с вашим фото, логотипом и правилами")}</li>
+                  <li><Check aria-hidden="true" />{t("QR для регистрации гостей")}</li>
+                  <li><Check aria-hidden="true" />{t("Сканер и операции сотрудника в браузере")}</li>
+                  <li><Check aria-hidden="true" />{t("История визитов и показатели для владельца")}</li>
+                </ul>
+                <p>{t("Каналы рассылок и дополнительные точки обсуждаются отдельно. Начать можно без покупки NFC-меток.")}</p>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section id="pilot" className={styles.finalSection} aria-labelledby="final-title">
+          <div className={styles.container}>
+            <span className={styles.kicker}>{t("ПИЛОТ В ОДНОМ ЗАВЕДЕНИИ")}</span>
+            <h2 id="final-title">{t("Проверим программу на реальных визитах")}</h2>
+            <p>{t("Вместе выберем награду, подготовим QR и проверим первый визит с сотрудником.")}</p>
+            <p className={styles.pilotTerms}>{t("Срок, стоимость и ответственных согласуем и зафиксируем до запуска.")}</p>
+            <a className={styles.primaryButton} href={salesHref(t("Здравствуйте! Хочу обсудить пилот Tappix в одном заведении."))} target="_blank" rel="noopener noreferrer">{t("Написать в WhatsApp")}<MessageCircle size={19} /></a>
+          </div>
+        </section>
+
+        <div className={styles.extraSections}>
+          <details className={styles.moreDetails}><summary>{t("Посчитать бюджет")}<ChevronDown aria-hidden="true" /></summary><PilotBudget monthlyPrice={startingMonthlyPrice} /></details>
+          <details className={styles.moreDetails}><summary>{t("Подробнее о программе")}<ChevronDown aria-hidden="true" /></summary>
+            <section id="how" className={`${styles.section} ${styles.how}`} aria-labelledby="how-title">
+              <div className={styles.container}>
+                <div className={styles.sectionIntro}><span className={styles.kicker}>{t("ПУТЬ ГОСТЯ")}</span><h2 id="how-title">{t("От первого сканирования до награды")}</h2><p>{t("Без обязательной установки приложения или подключения Telegram.")}</p></div>
+                <div className={styles.howGrid}><RegistrationDisplay /><ol className={styles.steps}>
+                  <li><span>01</span><div><QrCode aria-hidden="true" /><h3>{t("Сканирует QR или касается NFC")}</h3><p>{t("Открывает страницу заведения на своём телефоне.")}</p></div></li>
+                  <li><span>02</span><div><Gift aria-hidden="true" /><h3>{t("Получает карту")}</h3><p>{t("Видит награду и сколько осталось до неё.")}</p></div></li>
+                  <li><span>03</span><div><ScanLine aria-hidden="true" /><h3>{t("Показывает QR на кассе")}</h3><p>{t("Сотрудник открывает карту и подтверждает визит. Прогресс обновляется.")}</p></div></li>
+                  <li><span>04</span><div><Gift aria-hidden="true" /><h3>{t("Приходит за наградой")}</h3><p>{t("Сотрудник подтверждает выдачу подарка после выполнения условий.")}</p></div></li>
+                </ol></div>
+              </div>
+            </section>
+            <ProgramExample /><LoyaltyComparison /><MarketingBenefits /><GuestAccess />
+            <section className={`${styles.section} ${styles.mechanicsSection}`} aria-labelledby="mechanics-title"><div className={styles.container}>
+              <h2 id="mechanics-title">{t("Программа под ваш бизнес")}</h2>
+              <div className={styles.mechanicsGrid}>
+                <article id="program-visits"><Gift aria-hidden="true" /><h3>{t("Подарки за визиты")}</h3><p>{t("Награда после заданного числа визитов.")}</p></article>
+                <article id="program-bonuses"><Coins aria-hidden="true" /><h3>{t("Кешбэк бонусами")}</h3><p>{t("Начисляйте процент от чека бонусами. Вы задаёте процент, срок действия и лимит оплаты бонусами.")}</p><p>{t("Например: 5% от чека 5 000 ₸ — это 250 бонусов. Не вывод денег на банковскую карту.")}</p></article>
+                <article id="program-discount"><Percent aria-hidden="true" /><h3>{t("Скидки гостям")}</h3><p>{t("Фиксированная скидка или рост скидки по мере посещений — по правилам вашей программы.")}</p></article>
+              </div>
+              <p className={styles.mechanicsNote}>{t("Для базового сценария не нужна интеграция с кассовой системой. Рассылки подключаются отдельно, когда настроен канал доставки и получено согласие клиента.")}</p>
+            </div></section>
+          </details>
+          <details className={styles.moreDetails}><summary>{t("Памятки для запуска")}<ChevronDown aria-hidden="true" /></summary><MarketingGuides /></details>
+        </div>
+
+        <MarketingFaq compact />
+
+        </>}
+      </main>
+
+      <MarketingFooter section={section} />
+    </div>
+  );
+}

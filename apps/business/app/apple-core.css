@@ -684,7 +684,7 @@
   background: var(--ap-wash);
   font-family: inherit;
   font-size: var(--ap-micro);
-  color: var(--text-muted);
+  color: var(--text);
   flex: none;
 }
 .product-shell .command-panel > div {
@@ -859,6 +859,17 @@
   }
 }
 
+
+@media (max-width: 380px) {
+  .product-shell .loyalty-page-v11 > .ui-page-header .ui-page-heading {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .product-shell .loyalty-page-v11 > .ui-page-header .product-menu-toggle,
+  .product-shell .loyalty-page-v11 > .ui-page-header .ui-page-actions {
+    grid-row: 1;
+  }
+}
 
 /* ────────────  Шапка раздела аналитики  ──────────── */
 /* premium-v12 красит .analytics-workspace-header коричневым градиентом

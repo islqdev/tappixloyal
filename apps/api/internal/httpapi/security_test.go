@@ -92,3 +92,21 @@ func TestGuestSessionCookiesAreHttpOnlyAndScoped(t *testing.T) {
 		t.Fatal("guest CSRF cookie must be readable by the frontend and available on all routes")
 	}
 }
+
+func TestProductionCookiesCannotDisableSecure(t *testing.T) {
+	for _, setting := range []string{"", "false", "true"} {
+		t.Run(setting, func(t *testing.T) {
+			t.Setenv("APP_ENV", "production")
+			t.Setenv("COOKIE_SECURE", setting)
+			for _, role := range []string{"company_owner", "employee", "customer", "super_admin"} {
+				w := httptest.NewRecorder()
+				(&api{}).setSessionCookies(w, "test-access", "test-refresh", role)
+				for _, cookie := range w.Result().Cookies() {
+					if !cookie.Secure {
+						t.Fatalf("production cookie %s is not Secure", cookie.Name)
+					}
+				}
+			}
+		})
+	}
+}

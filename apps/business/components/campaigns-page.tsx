@@ -1,5 +1,8 @@
 "use client";
 
+import { CampaignVisitSummary, type CampaignVisits } from "./campaign-visit-summary";
+import resultStyles from "./campaign-visit-summary.module.css";
+
 import { FormEvent, useEffect, useState } from "react";
 import {
   ArrowUpRight,
@@ -71,6 +74,7 @@ type Draft = {
   holdoutPercent: number;
 };
 type CampaignAnalytics = {
+  visits?: CampaignVisits;
   name: string;
   channel?: "email" | "telegram";
   status: string;
@@ -650,17 +654,20 @@ export function CampaignsPage() {
             if (event.target === event.currentTarget) setAnalytics(null);
           }}
         >
-          <section className="sheet campaign-analytics-sheet">
+          <section className={`sheet campaign-analytics-sheet ${resultStyles.panel}`}>
             <header>
               <div>
                 <small>РЕЗУЛЬТАТЫ КАМПАНИИ</small>
                 <h2>{analytics.name}</h2>
-                <p>Окно атрибуции: {analytics.attributionWindowDays} дней</p>
+                <p>Наблюдение после отправки: {analytics.attributionWindowDays} дней</p>
               </div>
               <button aria-label="Закрыть" onClick={() => setAnalytics(null)}>
                 <X />
               </button>
             </header>
+            <CampaignVisitSummary channel={analytics.channel} days={analytics.attributionWindowDays} visits={analytics.visits} testMode={analytics.channel !== "telegram" && delivery?.mode === "test"} />
+            <details className={resultStyles.details}>
+            <summary>Доставка, переходы и экономика</summary>
             <div className="campaign-roi-hero">
               <span>
                 <TrendingUp />
@@ -781,6 +788,7 @@ export function CampaignsPage() {
                 </span>
               </div>
             </section>
+            </details>
           </section>
         </div>
       )}

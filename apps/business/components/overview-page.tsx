@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDownRight,
   ArrowRight,
@@ -12,12 +12,15 @@ import {
   Minus,
   Nfc,
   RefreshCw,
+  ScanLine,
+  Send,
   Sparkles,
   TrendingUp,
   Users,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { SectionShell } from "./section-shell";
+import styles from "./overview-page.module.css";
 
 // Обзор владельца в системе Apple HIG: бенто-сетка из плиток разного веса.
 //
@@ -71,9 +74,9 @@ const launchSteps = [
 
 const kpis = [
   { key: "visits", label: "Посещения", noun: "посещений" },
-  { key: "customers", label: "Новые клиенты", noun: "новых клиентов" },
-  { key: "returning", label: "Возвращаются", noun: "вернувшихся" },
+  { key: "customers", label: "Новые гости", noun: "новых гостей" },
   { key: "rewards", label: "Награды", noun: "наград" },
+  { key: "returning", label: "Вернувшиеся гости", noun: "вернувшихся" },
 ] as const;
 
 // Ответ API проверяется, а не принимается на веру.
@@ -93,12 +96,15 @@ function isDashboard(value: unknown): value is DashboardData {
   const set = (m: unknown): m is MetricSet =>
     !!m && typeof m === "object" &&
     (["visits", "customers", "returning", "rewards"] as const)
-      .every((k) => typeof (m as Record<string, unknown>)[k] === "number");
-  return set(d.metrics) && set(d.previous) && !!d.loyalty && typeof d.loyalty === "object";
+      .every((k) => validNumber((m as Record<string, unknown>)[k]));
+  return set(d.metrics) && set(d.previous) && !!d.loyalty && typeof d.loyalty === "object"
+    && !!d.period && typeof d.period.label === "string";
 }
 
+const validNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0;
 const count = (value: number) => value.toLocaleString("ru-RU");
-const day = (iso: string) => new Date(iso).toLocaleDateString("ru-RU", { day: "numeric", month: "short" });
+// SQL calendar-day buckets arrive as UTC midnight, not visitor-local instants.
+const day = (iso: string) => new Date(iso).toLocaleDateString("ru-RU", { day: "numeric", month: "short", timeZone: "UTC" });
 
 // Изменение к прошлому периоду. Деление на ноль не превращается в «+100%»:
 // когда сравнивать не с чем, это сказано словами, а плитка не притворяется,
@@ -148,8 +154,8 @@ function ChangePill({ change }: { change: Change }) {
 // вовсе. Ряд из одних нулей — это данные, и он рисуется.
 export function seriesFor(trend: TrendPoint[], key: keyof MetricSet): number[] | null {
   if (trend.length < 2) return null;
-  const values = trend.map((point) => (key === "visits" ? point.visits ?? point.value : point[key]));
-  if (values.some((value) => typeof value !== "number")) return null;
+  const values = trend.map((point) => (key === "visits" ? point?.visits ?? point?.value : point?.[key]));
+  if (values.some((value) => typeof value !== "number" || !Number.isFinite(value) || value < 0)) return null;
   return values as number[];
 }
 
@@ -217,10 +223,16 @@ function KpiTile({
   );
 }
 
-function ActivityTile({ trend, periodLabel }: { trend: TrendPoint[]; periodLabel: string }) {
-  const points = trend.map((point) => ({ date: point.date, value: point.visits ?? point.value ?? 0 }));
+function ActivityTile({ trend, periodLabel, visits }: { trend: TrendPoint[]; periodLabel: string; visits: number }) {
+  const valid = trend.length > 0 && trend.every((point) => {
+    const value = point?.visits ?? point?.value;
+    return typeof point?.date === "string" && Number.isFinite(Date.parse(point.date)) &&
+      typeof value === "number" && Number.isFinite(value) && value >= 0;
+  });
+  const points = valid ? trend.map((point) => ({ date: point.date, value: (point.visits ?? point.value)! })) : [];
   const peak = Math.max(0, ...points.map((point) => point.value));
   const total = points.reduce((sum, point) => sum + point.value, 0);
+  const available = valid && total === visits;
   const peakPoint = peak > 0 ? points.find((point) => point.value === peak) : undefined;
   // Подписи прореживаются: 30 дат подряд не читаются и переполняют плитку.
   const every = Math.max(1, Math.ceil(points.length / 8));
@@ -236,7 +248,13 @@ function ActivityTile({ trend, periodLabel }: { trend: TrendPoint[]; periodLabel
           Открыть аналитику <ArrowRight aria-hidden="true" />
         </Link>
       </header>
-      {peak > 0 ? (
+      {!available ? (
+        <div className="apple-tile-empty" role="status">
+          <CircleAlert aria-hidden="true" />
+          <strong>Данные графика недоступны</strong>
+          <p>Не удалось получить полный ряд посещений за выбранный период.</p>
+        </div>
+      ) : peak > 0 ? (
         <>
           <div
             className="apple-columns"
@@ -279,10 +297,10 @@ function ActivityTile({ trend, periodLabel }: { trend: TrendPoint[]; periodLabel
 
 function RetentionTile({ loyalty, companyWide }: { loyalty: DashboardData["loyalty"]; companyWide: boolean }) {
   const rows = [
-    { value: `${loyalty.repeatRate.toFixed(0)}%`, label: "Повторные клиенты", meter: loyalty.repeatRate },
-    { value: `${loyalty.redemptionRate.toFixed(0)}%`, label: "Наград использовано", meter: loyalty.redemptionRate },
-    { value: count(loyalty.closeToReward), label: "Близко к награде", meter: null },
-    { value: loyalty.averageVisits.toFixed(1).replace(".", ","), label: "Среднее визитов", meter: null },
+    { value: validNumber(loyalty.repeatRate) ? `${loyalty.repeatRate.toFixed(0)}%` : "Нет данных", label: "Повторные клиенты", meter: loyalty.repeatRate },
+    { value: validNumber(loyalty.redemptionRate) ? `${loyalty.redemptionRate.toFixed(0)}%` : "Нет данных", label: "Наград использовано", meter: loyalty.redemptionRate },
+    { value: validNumber(loyalty.closeToReward) ? count(loyalty.closeToReward) : "Нет данных", label: "Близко к награде", meter: null },
+    { value: validNumber(loyalty.averageVisits) ? loyalty.averageVisits.toFixed(1).replace(".", ",") : "Нет данных", label: "Среднее визитов", meter: null },
   ];
   return (
     <section className="apple-tile is-retention">
@@ -299,7 +317,7 @@ function RetentionTile({ loyalty, companyWide }: { loyalty: DashboardData["loyal
           <article key={row.label}>
             <strong>{row.value}</strong>
             <span>{row.label}</span>
-            {row.meter !== null && (
+            {validNumber(row.meter) && (
               <i className="apple-meter" aria-hidden="true">
                 <b style={{ width: `${Math.min(100, Math.max(0, row.meter))}%` }} />
               </i>
@@ -318,8 +336,11 @@ export function OverviewPage() {
   const [branch, setBranch] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const request = useRef(0);
 
   async function load() {
+    const current = ++request.current;
     setLoading(true);
     setError("");
     try {
@@ -327,6 +348,7 @@ export function OverviewPage() {
         api<DashboardData>(`/dashboard?period=${period}&branch=${branch}`),
         branches.length ? Promise.resolve(branches) : api<Branch[]>("/branches"),
       ]);
+      if (current !== request.current) return;
       if (!isDashboard(dashboard)) {
         throw new Error("Сервер вернул обзор в неизвестном формате. Обновите страницу.");
       }
@@ -340,17 +362,19 @@ export function OverviewPage() {
       });
       setBranches(Array.isArray(branchItems) ? branchItems : []);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Не удалось загрузить обзор");
+      if (current === request.current) setError(e instanceof Error ? e.message : "Не удалось загрузить обзор");
     } finally {
-      setLoading(false);
+      if (current === request.current) setLoading(false);
     }
   }
   useEffect(() => {
     void load();
+    return () => { request.current++; };
   }, [period, branch]);
 
-  const completed = launchSteps.filter(([key]) => data.onboarding?.[key]).length;
-  const launched = Boolean(data.onboarding?.launched);
+  const completed = launchSteps.filter(([key]) => data.onboarding?.[key] === true).length;
+  const nextLaunchStep = launchSteps.findIndex(([key]) => data.onboarding?.[key] !== true);
+  const launched = data.onboarding?.launched === true;
   const attention = useMemo(
     () =>
       [
@@ -370,7 +394,11 @@ export function OverviewPage() {
 
   return (
     <SectionShell active="/" title="Обзор" subtitle="Клиенты, посещения и рост — всё важное в одном месте">
-      <div className="apple-overview">
+      <div className={`apple-overview ${styles.overview}`}>
+        <nav className={styles.actions} aria-label="Действия владельца">
+          <Link href="/scanner"><ScanLine aria-hidden="true" />Открыть кассу</Link>
+          <Link href="/campaigns"><Send aria-hidden="true" />Результаты рассылок</Link>
+        </nav>
         <div className="apple-overview-filters">
           <div className="apple-overview-filter-copy">
             <strong>Показатели бизнеса</strong>
@@ -405,7 +433,7 @@ export function OverviewPage() {
 
         {loading && (
           <div className="apple-overview-skeleton" aria-busy="true" aria-label="Загружаем обзор">
-            {Array.from({ length: 8 }, (_, index) => (
+            {Array.from({ length: 4 }, (_, index) => (
               <i key={index} />
             ))}
           </div>
@@ -445,9 +473,9 @@ export function OverviewPage() {
                 <li key={key}>
                   <Link
                     href={href}
-                    className={data.onboarding[key] ? "is-done" : index === completed ? "is-current" : ""}
+                    className={data.onboarding[key] === true ? "is-done" : index === nextLaunchStep ? "is-current" : ""}
                   >
-                    {data.onboarding[key] ? <Check aria-hidden="true" /> : <b aria-hidden="true">{index + 1}</b>}
+                    {data.onboarding[key] === true ? <Check aria-hidden="true" /> : <b aria-hidden="true">{index + 1}</b>}
                     <span>{label}</span>
                     <ArrowRight aria-hidden="true" />
                   </Link>
@@ -461,7 +489,8 @@ export function OverviewPage() {
         )}
 
         {!loading && !error && launched && (
-          <div className="apple-bento">
+          <>
+          <section className="apple-bento" aria-label="Основные показатели">
             {kpis.map((kpi) => (
               <KpiTile
                 key={kpi.key}
@@ -474,7 +503,11 @@ export function OverviewPage() {
               />
             ))}
 
-            <ActivityTile trend={data.trend} periodLabel={data.period.label} />
+          </section>
+          <details className={styles.details} open={detailsOpen} onToggle={(event) => setDetailsOpen(event.currentTarget.open)}>
+            <summary>Подробнее о бизнесе</summary>
+            <div className="apple-bento">
+            <ActivityTile trend={data.trend} periodLabel={data.period.label} visits={data.metrics.visits} />
             <RetentionTile loyalty={data.loyalty} companyWide={Boolean(branch)} />
 
             <section className="apple-tile is-signal">
@@ -536,7 +569,9 @@ export function OverviewPage() {
                 </li>
               </ul>
             </section>
-          </div>
+            </div>
+          </details>
+          </>
         )}
       </div>
     </SectionShell>

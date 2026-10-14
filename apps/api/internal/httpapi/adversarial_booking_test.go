@@ -15,6 +15,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
+	"github.com/tappix/platform/apps/api/internal/testutil"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -24,6 +25,28 @@ type adversarialBookingFixture struct {
 	company string
 	branch  string
 	slug    string
+}
+
+func TestAdversarialBookingFixtureCleanup(t *testing.T) {
+	var company string
+	t.Run("fixture", func(t *testing.T) {
+		company = newAdversarialBookingFixture(t).company
+	})
+	if company == "" {
+		t.Skip("database fixture not enabled")
+	}
+	db, err := pgxpool.New(t.Context(), os.Getenv("TEST_DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var remaining int
+	if err := db.QueryRow(t.Context(), `SELECT count(*) FROM companies WHERE id=$1`, company).Scan(&remaining); err != nil {
+		t.Fatal(err)
+	}
+	if remaining != 0 {
+		t.Fatal("booking fixture leaked a company after cleanup")
+	}
 }
 
 func newAdversarialBookingFixture(t *testing.T) *adversarialBookingFixture {
@@ -42,6 +65,7 @@ func newAdversarialBookingFixture(t *testing.T) *adversarialBookingFixture {
 	if err = db.QueryRow(t.Context(), `INSERT INTO companies(name,slug,status) VALUES('Adversarial Booking',$1,'active') RETURNING id`, f.slug).Scan(&f.company); err != nil {
 		t.Fatal(err)
 	}
+	testutil.CompanyCleanup(t, db, f.company, "analytics_customer_features", "analytics_daily_facts", "audit_logs", "outbox_events", "customer_events", "loyalty_events", "bonus_ledger", "visits", "sales_transactions", "integration_customer_links", "integration_location_mappings", "integration_jobs", "integration_connections", "bookings", "company_modules", "website_settings", "subscriptions", "customers", "devices", "branches")
 	if err = db.QueryRow(t.Context(), `INSERT INTO branches(company_id,name,address,is_active) VALUES($1,'Test branch','Test address',true) RETURNING id`, f.company).Scan(&f.branch); err != nil {
 		t.Fatal(err)
 	}
@@ -57,13 +81,6 @@ func newAdversarialBookingFixture(t *testing.T) *adversarialBookingFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		_, _ = db.Exec(context.Background(), `DELETE FROM bookings WHERE company_id=$1`, f.company)
-		_, _ = db.Exec(context.Background(), `DELETE FROM company_modules WHERE company_id=$1`, f.company)
-		_, _ = db.Exec(context.Background(), `DELETE FROM website_settings WHERE company_id=$1`, f.company)
-		_, _ = db.Exec(context.Background(), `DELETE FROM branches WHERE company_id=$1`, f.company)
-		_, _ = db.Exec(context.Background(), `DELETE FROM companies WHERE id=$1`, f.company)
-	})
 	return f
 }
 
@@ -210,11 +227,7 @@ func TestAdversarialRegistrationCannotResetExistingCustomerPIN(t *testing.T) {
 	if err = f.db.QueryRow(t.Context(), `INSERT INTO customers(company_id,first_name,last_name,phone,pin_hash) VALUES($1,'Victim','Customer','+77009990000',$2) RETURNING id`, f.company, string(oldHash)).Scan(&customerID); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		_, _ = f.db.Exec(context.Background(), `DELETE FROM customers WHERE id=$1`, customerID)
-		_, _ = f.db.Exec(context.Background(), `DELETE FROM devices WHERE token=$1`, deviceToken)
-	})
-	payload := map[string]any{"token": deviceToken, "firstName": "Attacker", "lastName": "Owned", "phone": "+77009990000", "pin": "attacker-pin", "consent": true}
+	payload := map[string]any{"token": deviceToken, "firstName": "Attacker", "lastName": "Owned", "phone": "+77009990000", "pin": "attacker-pin", "consent": true, "termsAccepted": true, "legalVersion": registrationLegalVersion}
 	body, _ := json.Marshal(payload)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/customer/register", bytes.NewReader(body))
 	rec := httptest.NewRecorder()
@@ -245,7 +258,6 @@ func TestAdversarialCustomerPINLoginHasNoBruteForceLockout(t *testing.T) {
 	if err = f.db.QueryRow(t.Context(), `INSERT INTO customers(company_id,first_name,last_name,phone,pin_hash) VALUES($1,'Victim','Customer','+77008880000',$2) RETURNING id`, f.company, string(hash)).Scan(&customerID); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _, _ = f.db.Exec(context.Background(), `DELETE FROM customers WHERE id=$1`, customerID) })
 	login := func(pin string) *httptest.ResponseRecorder {
 		body, _ := json.Marshal(map[string]string{"company": f.slug, "phone": "+77008880000", "pin": pin})
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/customer/login", bytes.NewReader(body))

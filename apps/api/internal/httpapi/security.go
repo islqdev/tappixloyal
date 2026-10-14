@@ -16,7 +16,7 @@ import (
 )
 
 func (a *api) setSessionCookies(w http.ResponseWriter, access, refresh, role string) {
-	secure := os.Getenv("COOKIE_SECURE") == "true"
+	secure := strings.EqualFold(strings.TrimSpace(os.Getenv("APP_ENV")), "production") || os.Getenv("COOKIE_SECURE") == "true"
 	prefix := sessionCookiePrefix(role)
 	refreshMaxAge := 30 * 24 * 60 * 60
 	if role == "customer" {

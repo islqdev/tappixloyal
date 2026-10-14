@@ -1,9 +1,10 @@
 "use client";
-import { FormEvent, useEffect, useRef, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import { Check, ShieldCheck, ShieldAlert } from "lucide-react";
 import { api } from "@/lib/api";
 import { SectionShell } from "./section-shell";
 import { Notice } from "./management-shared";
+import { useDialogFocusTrap } from "./use-dialog-focus-trap";
 
 type Audit = {
   id: number;
@@ -22,25 +23,9 @@ export function AuditPage() {
   const [decision,setDecision]=useState<{id:string;value:"approved"|"rejected"}|null>(null);
   const [saving,setSaving]=useState(false);
   const [msg, setMsg] = useState("");
-  const decisionDialogRef=useRef<HTMLFormElement>(null);
-  const decisionTriggerRef=useRef<HTMLElement|null>(null);
-  function load(){return Promise.all([api<Audit[]>("/audit"),api<OperationApproval[]>("/operation-approvals?status=pending")]).then(([audit,pending])=>{setItems(audit);setApprovals(pending)}).catch((e)=>setMsg(e.message))}
+  const decisionDialogRef=useDialogFocusTrap<HTMLFormElement>(Boolean(decision),()=>setDecision(null));
+  function load(){return Promise.all([api<Audit[]>("/company/audit"),api<OperationApproval[]>("/operation-approvals?status=pending")]).then(([audit,pending])=>{setItems(audit);setApprovals(pending)}).catch((e)=>setMsg(e.message))}
   useEffect(() => {void load()}, []);
-  useEffect(()=>{
-    if(!decision)return;
-    decisionTriggerRef.current=document.activeElement as HTMLElement;
-    const onKeyDown=(event:KeyboardEvent)=>{
-      if(event.key==="Escape"){event.preventDefault();setDecision(null);return}
-      if(event.key!=="Tab"||!decisionDialogRef.current)return;
-      const focusable=Array.from(decisionDialogRef.current.querySelectorAll<HTMLElement>('button:not([disabled]), textarea:not([disabled])'));
-      if(!focusable.length)return;
-      const first=focusable[0];const last=focusable[focusable.length-1];
-      if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus()}
-      else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus()}
-    };
-    document.addEventListener("keydown",onKeyDown);
-    return()=>{document.removeEventListener("keydown",onKeyDown);decisionTriggerRef.current?.focus()};
-  },[decision]);
   async function submitDecision(event:FormEvent<HTMLFormElement>){event.preventDefault();if(!decision)return;const data=new FormData(event.currentTarget);setSaving(true);setMsg("");try{await api(`/operation-approvals/${decision.id}/decision`,{method:"POST",body:JSON.stringify({decision:decision.value,reason:String(data.get("reason")||"")})});setDecision(null);await load()}catch(error){setMsg(error instanceof Error?error.message:"Не удалось сохранить решение")}finally{setSaving(false)}}
   return (
     <SectionShell
@@ -84,7 +69,7 @@ export function AuditPage() {
           </div>
         )}
       </div>
-      {decision&&<div className="approval-dialog-backdrop" role="presentation" onMouseDown={()=>setDecision(null)}><form ref={decisionDialogRef} className="approval-dialog" role="dialog" aria-modal="true" aria-labelledby="approval-dialog-title" aria-describedby="approval-dialog-description" onSubmit={submitDecision} onMouseDown={event=>event.stopPropagation()}><span>{decision.value==="approved"?<ShieldCheck/>:<ShieldAlert/>}</span><h2 id="approval-dialog-title">{decision.value==="approved"?"Одобрить операцию?":"Отклонить операцию?"}</h2><p id="approval-dialog-description">{decision.value==="approved"?"Бонусная операция будет выполнена сразу после подтверждения.":"Баланс клиента не изменится, сотрудник увидит отклонённую заявку."}</p><label>Причина решения<textarea name="reason" minLength={4} placeholder={decision.value==="approved"?"Проверил чек и подтверждаю":"Например: сумма не совпадает с чеком"} autoFocus required/></label><div><button type="button" onClick={()=>setDecision(null)}>Отмена</button><button disabled={saving}>{saving?"Сохраняем…":decision.value==="approved"?"Одобрить и выполнить":"Отклонить"}</button></div></form></div>}
+      {decision&&<div className="approval-dialog-backdrop" role="presentation" onMouseDown={()=>setDecision(null)}><div className="approval-dialog-frame" role="dialog" aria-modal="true" aria-labelledby="approval-dialog-title" aria-describedby="approval-dialog-description" onMouseDown={event=>event.stopPropagation()}><form ref={decisionDialogRef} className="approval-dialog" onSubmit={submitDecision}><span>{decision.value==="approved"?<ShieldCheck/>:<ShieldAlert/>}</span><h2 id="approval-dialog-title">{decision.value==="approved"?"Одобрить операцию?":"Отклонить операцию?"}</h2><p id="approval-dialog-description">{decision.value==="approved"?"Бонусная операция будет выполнена сразу после подтверждения.":"Баланс клиента не изменится, сотрудник увидит отклонённую заявку."}</p><label>Причина решения<textarea name="reason" minLength={5} maxLength={500} placeholder={decision.value==="approved"?"Проверил чек и подтверждаю":"Например: сумма не совпадает с чеком"} required/></label><div><button type="button" onClick={()=>setDecision(null)}>Отмена</button><button disabled={saving}>{saving?"Сохраняем…":decision.value==="approved"?"Одобрить и выполнить":"Отклонить"}</button></div></form></div></div>}
     </SectionShell>
   );
 }

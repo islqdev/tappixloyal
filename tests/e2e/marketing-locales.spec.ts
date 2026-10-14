@@ -1,0 +1,65 @@
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test } from "@playwright/test";
+
+for (const theme of ["light", "dark"]) {
+  test(`Kazakh marketing and demo preserve state in ${theme}`, async ({ page }, testInfo) => {
+    const errors: string[] = [];
+    const writes: string[] = [];
+    page.on("pageerror", error => errors.push(error.message));
+    page.on("request", request => { if (request.method() !== "GET" && request.url().includes("/api/")) writes.push(request.url()); });
+    await page.goto("/welcome");
+    if (theme === "dark") await page.getByRole("button", { name: "Включить тёмную тему" }).click();
+    await page.getByRole("button", { name: "Қаз", exact: true }).click();
+    await expect(page.locator('[data-marketing-theme]')).toHaveAttribute("lang", "kk");
+    await expect(page.getByRole("link", { name: "Тіркелмей байқап көру" })).toBeInViewport();
+    await expect(page.getByTestId("product-scene")).toBeInViewport();
+    await page.screenshot({ path: testInfo.outputPath(`hero-kk-${theme}.png`) });
+    await page.getByRole("button", { name: "Үлгідегі QR-ды көрсету" }).click();
+    await expect(page.getByText("Жұмыс істейтін код қонақ картасында бар.")).toBeVisible();
+    await page.getByRole("button", { name: "QR үлгісін жабу" }).click();
+    const phoneScreen = page.getByTestId("hero-phone").locator(":scope > div");
+    expect(await phoneScreen.evaluate(element => element.scrollHeight - element.clientHeight)).toBeLessThanOrEqual(1);
+    await page.getByTestId("product-scene").evaluate(element => window.scrollTo({ top: element.getBoundingClientRect().top + window.scrollY - 80, behavior: "instant" }));
+    await page.getByTestId("product-scene").screenshot({ path: testInfo.outputPath(`iphone-kk-${theme}.png`) });
+    await page.getByText("Бағдарлама туралы толығырақ", { exact: true }).click();
+    const example = page.locator("#examples");
+    await example.getByRole("button", { name: "Көлік жуу", exact: true }).click();
+    await expect(example.getByLabel("Сыйлық атауы")).toHaveValue("Қосымша күтім");
+    await example.getByLabel("Сыйлық атауы").fill("Менің сыйлығым");
+    await example.getByRole("button", { name: "Сынақ келуін қосу" }).click();
+    await page.getByRole("button", { name: "Рус", exact: true }).click();
+    await expect(example.getByLabel("Название подарка")).toHaveValue("Менің сыйлығым");
+    // The temporary celebration also has a status role; check the persistent progress text.
+    await expect(example.getByRole("status").filter({ hasText: /^Награда доступна в примере$/ })).toHaveText("Награда доступна в примере");
+    await page.getByRole("button", { name: "Қаз", exact: true }).click();
+    await page.getByText("Бюджетті есептеу", { exact: true }).click();
+    await expect(page.locator("#budget").getByRole("status")).toContainText("34");
+    await page.getByText("Хабарлама тарату нәтижесінің үлгісі", { exact: true }).click();
+    await page.getByRole("button", { name: "14 күн", exact: true }).click();
+    await expect(page.getByText("14 күнде келген қонақтар")).toBeVisible();
+    await page.getByText("Іске қосу нұсқаулықтары", { exact: true }).click();
+    await page.locator("#faq summary").first().click();
+    await expect(page.locator("#faq")).toContainText("Клиентке Telegram қажет пе?");
+    const sales = page.getByRole("link", { name: "WhatsApp-та қосылуды талқылау" });
+    expect(new URL((await sales.getAttribute("href"))!).searchParams.get("text")).toContain("Сәлеметсіз бе!");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    const result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
+    expect(result.violations).toEqual([]);
+    await page.screenshot({ path: testInfo.outputPath(`page-kk-${theme}.png`), fullPage: true });
+    await page.reload();
+    await expect(page.locator('[data-marketing-theme]')).toHaveAttribute("lang", "kk");
+    await expect(page.locator('[data-marketing-theme]')).toHaveAttribute("data-marketing-theme", theme);
+    await page.getByRole("link", { name: "Тіркелмей байқап көру" }).click();
+    await expect(page.getByRole("heading", { name: "Tappix адалдық бағдарламасы" })).toBeVisible();
+    await expect(page.locator('[data-marketing-theme]')).toHaveAttribute("data-marketing-theme", theme);
+    await page.getByRole("button", { name: "Демо-келуді есептеу" }).click();
+    await page.getByRole("button", { name: "Демо-келуді есептеу" }).click();
+    await page.getByRole("button", { name: "Сыйлық беру" }).click();
+    await expect(page.getByRole("status")).toContainText("Демода сыйлық берілді");
+    await page.getByRole("button", { name: "Қайта бастау" }).click();
+    await expect(page.getByRole("status")).toContainText("тағы 2 келу қалды");
+    expect((await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()).violations).toEqual([]);
+    expect(errors).toEqual([]);
+    expect(writes).toEqual([]);
+  });
+}

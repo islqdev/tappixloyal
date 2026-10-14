@@ -1,5 +1,17 @@
+x-runtime: &runtime
+  pids_limit: 256
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: local
+    options:
+      max-size: "10m"
+      max-file: "3"
+
 services:
   caddy:
+    <<: *runtime
+    mem_limit: 256m
+    cpus: 1.0
     image: caddy:2.10-alpine
     restart: unless-stopped
     ports:
@@ -17,6 +29,9 @@ services:
       api: {condition: service_healthy}
 
   web:
+    <<: *runtime
+    mem_limit: 768m
+    cpus: 1.0
     image: ${TAPPIX_WEB_IMAGE:?immutable TAPPIX_WEB_IMAGE is required}
     restart: unless-stopped
     environment:
@@ -30,9 +45,12 @@ services:
       retries: 12
 
   api:
+    <<: *runtime
+    mem_limit: 768m
+    cpus: 1.0
     image: ${TAPPIX_API_IMAGE:?immutable TAPPIX_API_IMAGE is required}
     restart: unless-stopped
-    env_file: .env.production
+    env_file: ${TAPPIX_PRODUCTION_ENV_FILE:-.env.production}
     environment:
       APP_ENV: production
       HTTP_ADDR: :8080
@@ -48,20 +66,71 @@ services:
       start_period: 10s
 
   prometheus:
+    <<: *runtime
+    mem_limit: 512m
+    cpus: 0.5
     image: prom/prometheus:v3.5.0
     restart: unless-stopped
-    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=15d"]
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=15d", "--storage.tsdb.retention.size=1GB"]
     volumes:
       - ./infrastructure/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./infrastructure/monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - ./infrastructure/monitoring/probe-alerts.yml:/etc/prometheus/probe-alerts.yml:ro
+      - ./infrastructure/monitoring/backup-alerts.yml:/etc/prometheus/backup-alerts.yml:ro
       - ./infrastructure/secrets/metrics_token:/run/secrets/metrics_token:ro
       - prometheus_data:/prometheus
     expose: ["9090"]
-    depends_on:
-      api: {condition: service_healthy}
+    depends_on: [alertmanager, blackbox, backup-metrics]
+
+  backup-metrics:
+    <<: *runtime
+    image: prom/node-exporter:v1.12.1@sha256:1b4e4438faca4dd7e001dd445d161a4a2091b0fededa84093b3a8dfeae1f1be0
+    restart: unless-stopped
+    mem_limit: 64m
+    cpus: 0.1
+    read_only: true
+    cap_drop: ["ALL"]
+    command:
+      - --collector.disable-defaults
+      - --collector.textfile
+      - --collector.textfile.directory=/backup-metrics
+      - --web.disable-exporter-metrics
+    expose: ["9100"]
+    volumes:
+      - type: bind
+        source: /var/lib/tappix/backup-metrics
+        target: /backup-metrics
+        read_only: true
+        bind: {create_host_path: false}
+
+  alertmanager:
+    <<: *runtime
+    mem_limit: 128m
+    cpus: 0.25
+    image: prom/alertmanager:v0.34.1
+    restart: unless-stopped
+    command: ["--config.file=/etc/alertmanager/alertmanager.yml", "--storage.path=/alertmanager", "--cluster.listen-address="]
+    volumes:
+      - ./infrastructure/monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - ./infrastructure/secrets/alert_telegram_token:/run/secrets/alert_telegram_token:ro
+      - ./infrastructure/secrets/alert_telegram_chat_id:/run/secrets/alert_telegram_chat_id:ro
+      - alertmanager_data:/alertmanager
+    expose: ["9093"]
+
+  blackbox:
+    <<: *runtime
+    mem_limit: 128m
+    cpus: 0.25
+    image: prom/blackbox-exporter:v0.29.0
+    restart: unless-stopped
+    command: ["--config.file=/etc/blackbox/blackbox.yml"]
+    volumes:
+      - ./infrastructure/monitoring/blackbox.yml:/etc/blackbox/blackbox.yml:ro
+    expose: ["9115"]
 
 volumes:
   caddy_data:
   caddy_config:
   prometheus_data:
+  alertmanager_data:
   tappix_uploads:

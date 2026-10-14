@@ -1,9 +1,10 @@
 package httpapi
 
 import (
+	"context"
 	"fmt"
+	"log/slog"
 	"net/http"
-	"net/smtp"
 	"regexp"
 	"strings"
 	"time"
@@ -196,8 +197,8 @@ func identitySubject(r *http.Request) string {
 }
 
 func (a *api) sendProvisioningInvite(email, name, company, guestURL string) {
-	from := envValue("SMTP_FROM", "Tappix <noreply@tappix.kz>")
 	body := fmt.Sprintf("Здравствуйте, %s!\n\nДля вас создано рабочее пространство %s в Tappix. Войдите с временным паролем, полученным от администратора платформы.\n\nГостевая ссылка: %s\n", name, company, guestURL)
-	message := []byte(fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: Ваше рабочее пространство Tappix готово\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n%s", from, email, body))
-	_ = smtp.SendMail(envValue("SMTP_HOST", "mailpit")+":"+envValue("SMTP_PORT", "1025"), nil, fromAddress(from), []string{email}, message)
+	if err := sendEmailWithTimeout(context.Background(), email, "Ваше рабочее пространство Tappix готово", body); err != nil {
+		slog.Warn("provisioning invite delivery failed")
+	}
 }

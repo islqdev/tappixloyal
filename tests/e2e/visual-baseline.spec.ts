@@ -1,5 +1,5 @@
-// Visual baseline for stylesheet work. Run manually, not in CI: screenshots are
-// tied to the platform that captured them, and CI has no committed baseline.
+// Capture real business pages in CI and locally. Pixel comparisons are manual
+// and require before/after captures from the same platform.
 //
 //   SHOT_DIR=shots-before npx playwright test tests/e2e/visual-baseline.spec.ts
 //   …make the change, rebuild the web container…
@@ -8,7 +8,7 @@
 //
 // A change that only removes unreachable CSS should leave every file identical.
 import { test } from "@playwright/test";
-import { loginAsOwner } from "./helpers/session";
+import { openSettledPage, ownerStorageState } from "./helpers/business-page";
 
 const routes = [
   "/", "/customers", "/scanner", "/loyalty", "/referrals", "/campaigns",
@@ -20,19 +20,19 @@ const routes = [
 
 const dir = process.env.SHOT_DIR ?? "shots";
 
-test("capture every screen", async ({ page }, testInfo) => {
-  test.slow();
-  const shot = (name: string) =>
-    page.screenshot({ path: `${dir}/${testInfo.project.name}/${name}.png`, fullPage: true });
+test("capture guest entry", async ({ page }, testInfo) => {
+  await openSettledPage(page, "/customer", "main");
+  await page.screenshot({ path: `${dir}/${testInfo.project.name}/_customer.png`, fullPage: true });
+});
 
-  await page.goto("/customer");
-  await page.waitForLoadState("networkidle");
-  await shot("_customer");
-
-  await loginAsOwner(page);
+test.describe("business screenshots", () => {
+  let ownerState: Awaited<ReturnType<typeof ownerStorageState>>;
+  test.beforeAll(async ({ browser, baseURL }) => { ownerState = await ownerStorageState(browser, baseURL); });
+  test.use({ storageState: async ({}, use) => { await use(ownerState); } });
   for (const route of routes) {
-    await page.goto(route);
-    await page.waitForLoadState("networkidle");
-    await shot(route.replace(/\//g, "_") || "_root");
+    test(`capture ${route}`, async ({ page }, testInfo) => {
+      await openSettledPage(page, route);
+      await page.screenshot({ path: `${dir}/${testInfo.project.name}/${route.replace(/\//g, "_") || "_root"}.png`, fullPage: true });
+    });
   }
 });

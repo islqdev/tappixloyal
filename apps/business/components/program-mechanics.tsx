@@ -1,9 +1,10 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import Image from "next/image";
-import { Check, Coins, Eye, Gift, ImageUp, Info, Percent, QrCode, Save, Stamp, X } from "lucide-react";
+import { Check, ChevronDown, Coins, Eye, Gift, ImageUp, Info, Percent, QrCode, Save, Stamp, X } from "lucide-react";
 import { api, assetUrl } from "@/lib/api";
 import { useDialogFocusTrap } from "./use-dialog-focus-trap";
+import styles from "./program-mechanics.module.css";
 
 // Настройка программы лояльности в системе Apple HIG.
 //
@@ -90,8 +91,40 @@ const modes = [
 ];
 
 const money = new Intl.NumberFormat("ru-RU");
+const mobileQuery = "(max-width: 760px)";
+const editorTabs = ["Настройка", "Предпросмотр"];
+
+function AdvancedSettings({ mobile, label, children }: { mobile: boolean; label: string; children: React.ReactNode }) {
+  const [expanded, setExpanded] = useState(false);
+  const id = useId();
+  return (
+    <div className={styles.advanced}>
+      {mobile && <button type="button" className={styles.disclosure} aria-expanded={expanded} aria-controls={id} onClick={() => setExpanded(!expanded)}>{label}<ChevronDown aria-hidden="true" /></button>}
+      <div id={id} className={styles.advancedContent} hidden={mobile && !expanded}>{children}</div>
+    </div>
+  );
+}
 
 export function ProgramMechanics() {
+  const editor = useRef<HTMLDivElement>(null);
+  const focusBeforeResize = useRef<HTMLElement | null>(null);
+  const desktopPreview = useRef<HTMLButtonElement>(null);
+  const publishTrigger = useRef<HTMLButtonElement>(null);
+  const closingDialog = useRef<"preview" | "publish" | null>(null);
+  const subscribeToViewport = useCallback((listener: () => void) => {
+    const media = window.matchMedia?.(mobileQuery);
+    const changed = () => {
+      const focused = document.activeElement;
+      focusBeforeResize.current = focused instanceof HTMLElement && editor.current?.contains(focused) && !focused.closest('[role="dialog"]') ? focused : null;
+      listener();
+    };
+    media?.addEventListener("change", changed);
+    return () => media?.removeEventListener("change", changed);
+  }, []);
+  const mobile = useSyncExternalStore(subscribeToViewport, () => window.matchMedia?.(mobileQuery).matches ?? false, () => false);
+  const [editorTab, setEditorTab] = useState(0);
+  const editorId = useId();
+  const tabs = useRef<(HTMLButtonElement | null)[]>([]);
   const [value, setValue] = useState<Settings>(defaults);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState<"logo" | "background" | null>(null);
@@ -105,6 +138,34 @@ export function ProgramMechanics() {
   const segments = useRef<(HTMLButtonElement | null)[]>([]);
   const previewDialog = useDialogFocusTrap<HTMLElement>(previewOpen, () => setPreviewOpen(false));
   const publishDialog = useDialogFocusTrap<HTMLElement>(publishOpen, () => setPublishOpen(false));
+
+  useEffect(() => {
+    if (previewOpen || publishOpen) {
+      closingDialog.current = publishOpen ? "publish" : "preview";
+      return;
+    }
+    const closed = closingDialog.current;
+    if (!closed) return;
+    // The shared trap restores first; its original trigger may have unmounted on resize.
+    const frame = requestAnimationFrame(() => {
+      closingDialog.current = null;
+      if (document.activeElement && document.activeElement !== document.body) return;
+      const trigger = closed === "publish" ? publishTrigger.current : desktopPreview.current;
+      const fallback = mobile ? tabs.current[editorTab] : desktopPreview.current;
+      (trigger && !trigger.disabled ? trigger : fallback)?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [previewOpen, publishOpen, mobile, editorTab]);
+
+  useEffect(() => {
+    const focused = focusBeforeResize.current;
+    focusBeforeResize.current = null;
+    if (!focused || (focused.isConnected && !focused.closest("[hidden]"))) return;
+    // Breakpoint changes can hide a field or remove a focused tab/preview button.
+    if (mobile) tabs.current[editorTab]?.focus();
+    else if (editorTab === 1) desktopPreview.current?.focus();
+    else segments.current.find((segment) => segment?.getAttribute("aria-checked") === "true")?.focus();
+  }, [mobile, editorTab]);
 
   useEffect(() => {
     api<Partial<Settings>>("/settings/guest-portal")
@@ -176,11 +237,21 @@ export function ProgramMechanics() {
     segments.current[next]?.focus();
   }
 
+  function onTabKey(event: React.KeyboardEvent, index: number) {
+    const next = event.key === "Home" ? 0 : event.key === "End" ? 1
+      : event.key === "ArrowRight" || event.key === "ArrowLeft" ? 1 - index : null;
+    if (next === null) return;
+    event.preventDefault();
+    setEditorTab(next);
+    tabs.current[next]?.focus();
+  }
+
   const active = modes.find((mode) => mode.id === value.loyaltyMode) ?? modes[0];
   const accent = value.primaryColor || "var(--accent)";
   const secondary = value.secondaryColor || "#1f3b64";
   const cardStyle = value.cardStyle === "solid" || value.cardStyle === "glass" ? value.cardStyle : "gradient";
   const background = value.backgroundUrl ? assetUrl(value.backgroundUrl) : "";
+  const invalidDiscount = value.loyaltyMode === "discount" && value.discountMax < value.discountStart;
 
   const previewCard = (
     <div className="phone-preview">
@@ -228,8 +299,26 @@ export function ProgramMechanics() {
     </div>
   );
 
+  const actions = (
+    <div className="apple-actions">
+      {invalidDiscount
+        ? <span role="alert" id={`${editorId}-validation`}>Максимальная скидка не может быть меньше начальной. Проверьте дополнительные настройки скидки.</span>
+        : <span role="status">{message || (dirty ? "Есть неопубликованные изменения" : "Все изменения опубликованы")}</span>}
+      <button
+        ref={publishTrigger}
+        type="button"
+        className="is-primary"
+        disabled={!loaded || saving || uploading !== null || !dirty || invalidDiscount}
+        aria-describedby={invalidDiscount ? `${editorId}-validation` : undefined}
+        onClick={() => setPublishOpen(true)}
+      >
+        <Save aria-hidden="true" />Опубликовать
+      </button>
+    </div>
+  );
+
   return (
-    <div className="apple-loyalty">
+    <div ref={editor} className="apple-loyalty" data-testid="program-editor">
       {loadError && <p role="alert" className="apple-config-note">Не удалось загрузить настройки карты. Обновите страницу перед изменениями: публикация отключена.</p>}
       {!loaded && !loadError && <p role="status">Загружаем настройки программы…</p>}
       {/* Заголовок раздела — h1 из SectionShell выше по дереву. Повторять его
@@ -270,6 +359,22 @@ export function ProgramMechanics() {
         </div>
       </header>
 
+      {mobile && <div className={styles.tabs} role="tablist" aria-label="Редактор программы лояльности">
+        {editorTabs.map((label, index) => <button
+          key={label}
+          type="button"
+          role="tab"
+          id={`${editorId}-tab-${index}`}
+          aria-controls={`${editorId}-panel-${index}`}
+          aria-selected={editorTab === index}
+          tabIndex={editorTab === index ? 0 : -1}
+          ref={(element) => { tabs.current[index] = element; }}
+          onClick={() => setEditorTab(index)}
+          onKeyDown={(event) => onTabKey(event, index)}
+        >{label}</button>)}
+      </div>}
+
+      <div className={styles.settings} role={mobile ? "tabpanel" : undefined} id={`${editorId}-panel-0`} aria-labelledby={mobile ? `${editorId}-tab-0` : undefined} hidden={mobile && editorTab !== 0} tabIndex={mobile ? 0 : undefined}>
       <section className="apple-mode">
         <small>ШАГ 1 · ОСНОВНОЙ СЦЕНАРИЙ</small>
         <h2>За что клиент будет возвращаться?</h2>
@@ -325,6 +430,7 @@ export function ProgramMechanics() {
               </div>
             </div>
 
+            <AdvancedSettings mobile={mobile} label="Дополнительные настройки бонусов">
             <div className="apple-row">
               <div>
                 <strong>Срок жизни баллов</strong>
@@ -361,6 +467,7 @@ export function ProgramMechanics() {
                 <output>{value.maxRedeemPercent === 0 ? "Без лимита" : `${value.maxRedeemPercent}%`}</output>
               </div>
             </div>
+            </AdvancedSettings>
 
             <p className="apple-config-note">
               <Info aria-hidden="true" />
@@ -392,6 +499,7 @@ export function ProgramMechanics() {
               </div>
             </div>
 
+            <AdvancedSettings mobile={mobile} label="Дополнительные настройки скидки">
             <div className="apple-row">
               <div>
                 <strong>Прибавка к скидке</strong>
@@ -419,6 +527,7 @@ export function ProgramMechanics() {
               <div><strong>Максимальная скидка</strong><small>Выше этого значения скидка не поднимется</small></div>
               <div className="apple-field"><input type="number" min={value.discountStart} max="90" value={value.discountMax} aria-label="Максимальная скидка в процентах" onChange={(e) => update({ discountMax: Number(e.target.value) })} /><span>%</span></div>
             </div>
+            </AdvancedSettings>
 
             <p className="apple-config-note">
               <Info aria-hidden="true" />
@@ -478,7 +587,7 @@ export function ProgramMechanics() {
             <h2 id="card-design-title">Карта вашего бренда</h2>
             <p>Оформление видно в карте клиента после публикации.</p>
           </div>
-          <button type="button" onClick={() => setPreviewOpen(true)}><Eye aria-hidden="true" />Предпросмотр</button>
+          {!mobile && <button ref={desktopPreview} type="button" onClick={() => setPreviewOpen(true)}><Eye aria-hidden="true" />Предпросмотр</button>}
         </div>
         <div className="apple-card-design-layout">
           <div className="apple-card-design-fields">
@@ -495,6 +604,7 @@ export function ProgramMechanics() {
               </label>
             </div>
             {value.backgroundUrl && <button type="button" className="apple-card-remove-photo" onClick={() => update({ backgroundUrl: "" })}>Убрать фото с карты</button>}
+            <AdvancedSettings mobile={mobile} label="Дополнительные настройки оформления">
             <div className="apple-card-colors">
               <label>Основной цвет <input type="color" value={value.primaryColor || "#6352ee"} onChange={(event) => update({ primaryColor: event.target.value })} /></label>
               <label>Дополнительный цвет <input type="color" value={value.secondaryColor || "#1f3b64"} onChange={(event) => update({ secondaryColor: event.target.value })} /></label>
@@ -506,21 +616,18 @@ export function ProgramMechanics() {
               <label><input type="radio" name="cardTheme" checked={value.themeMode !== "light"} onChange={() => update({ themeMode: "dark" })} />Светлый</label>
               <label><input type="radio" name="cardTheme" checked={value.themeMode === "light"} onChange={() => update({ themeMode: "light" })} />Тёмный</label>
             </fieldset>
+            </AdvancedSettings>
           </div>
-          <div className="apple-card-design-preview"><span>ГЛАЗАМИ КЛИЕНТА</span>{previewCard}</div>
+          {!mobile && <div className="apple-card-design-preview"><span>ГЛАЗАМИ КЛИЕНТА</span>{previewCard}</div>}
         </div>
-        <div className="apple-actions">
-          <span role="status">{message || (dirty ? "Есть неопубликованные изменения" : "Все изменения опубликованы")}</span>
-          <button
-            type="button"
-            className="is-primary"
-            disabled={!loaded || saving || uploading !== null || !dirty || (value.loyaltyMode === "discount" && value.discountMax < value.discountStart)}
-            onClick={() => setPublishOpen(true)}
-          >
-            <Save aria-hidden="true" />Опубликовать
-          </button>
-        </div>
+        {!mobile && actions}
       </section>
+      </div>
+
+      {mobile && <>
+        <div className={styles.preview} role="tabpanel" id={`${editorId}-panel-1`} aria-labelledby={`${editorId}-tab-1`} hidden={editorTab !== 1} tabIndex={0}>{previewCard}</div>
+        {actions}
+      </>}
 
       {previewOpen && (
         <div className="program-dialog-bg" onMouseDown={(e) => { if (e.target === e.currentTarget) setPreviewOpen(false); }}>

@@ -1,9 +1,25 @@
 package main
 
 import (
+	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestServerAndDatabaseResourceBounds(t *testing.T) {
+	server := newHTTPServer(":8080", http.NewServeMux())
+	if server.ReadTimeout != 30*time.Second || server.WriteTimeout != 60*time.Second || server.IdleTimeout != 60*time.Second || server.MaxHeaderBytes != 32<<10 {
+		t.Fatal("HTTP resource bounds missing")
+	}
+	config, err := databasePoolConfig("postgres://test@localhost/test?pool_max_conns=1000&statement_timeout=0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.MaxConns != 20 || config.ConnConfig.ConnectTimeout != 5*time.Second || config.ConnConfig.RuntimeParams["statement_timeout"] != "30000" || config.ConnConfig.RuntimeParams["lock_timeout"] != "5000" || config.ConnConfig.RuntimeParams["idle_in_transaction_session_timeout"] != "30000" {
+		t.Fatal("database resource bounds bypassed by DSN")
+	}
+}
 
 // A configuration that is safe to run in production. Each guard test starts
 // from this and spoils exactly one value, so a failure names the guard that
@@ -11,7 +27,8 @@ import (
 func productionDefaults() map[string]string {
 	return map[string]string{
 		"APP_ENV":                    "production",
-		"DATABASE_URL":               "postgres://tappix:7gK9pL2vR4xN6mQ8@db:5432/tappix?sslmode=require",
+		"DATABASE_URL":               "postgres://tappix:7gK9pL2vR4xN6mQ8@db:5432/tappix?sslmode=verify-full",
+		"REDIS_TLS":                  "true",
 		"JWT_SECRET":                 "d1f4a7b0c3e6h9k2m5p8s1v4y7B0E3H6",
 		"INTEGRATION_ENCRYPTION_KEY": "a7c4e1f8b5d2g9h6k3m0p7s4v1y8B5E2",
 		"REDIS_ADDR":                 "redis.internal:6379",
@@ -57,6 +74,11 @@ func TestProductionGuards(t *testing.T) {
 		want  string
 	}{
 		{"OTP left in development mode", "OTP_DEV_MODE", "true", "OTP_DEV_MODE"},
+		{"OTP flag missing", "OTP_DEV_MODE", "", "OTP_DEV_MODE"},
+		{"OTP flag misspelled", "OTP_DEV_MODE", "flase", "OTP_DEV_MODE"},
+		{"environment misspelled", "APP_ENV", "prodution", "APP_ENV"},
+		{"environment padded", "APP_ENV", " production ", "APP_ENV"},
+		{"demo seed enabled", "TAPPIX_SEED_DEMO", "1", "TAPPIX_SEED_DEMO"},
 		{"mail sent without TLS", "SMTP_TLS", "false", "SMTP_TLS"},
 		{"signing secret too short", "JWT_SECRET", "short", "JWT_SECRET"},
 		{"signing secret still says secret", "JWT_SECRET", "my-super-secret-value-long-enough", "JWT_SECRET"},
@@ -66,6 +88,10 @@ func TestProductionGuards(t *testing.T) {
 		{"CORS origin differs", "WEB_ORIGIN", "https://other.tappix.kz", "WEB_ORIGIN"},
 		{"metrics token missing", "METRICS_TOKEN", "", "METRICS_TOKEN"},
 		{"database url missing", "DATABASE_URL", "", "DATABASE_URL"},
+		{"database certificate not verified", "DATABASE_URL", "postgres://user:abc@db/app?sslmode=require", "DATABASE_URL"},
+		{"fake TLS in password", "DATABASE_URL", "postgres://user:sslmode=verify-full@db/app?sslmode=disable", "DATABASE_URL"},
+		{"duplicate TLS mode", "DATABASE_URL", "postgres://user:abc@db/app?sslmode=verify-full&sslmode=disable", "DATABASE_URL"},
+		{"redis encryption missing", "REDIS_TLS", "", "REDIS_TLS"},
 		{"integration key missing", "INTEGRATION_ENCRYPTION_KEY", "", "INTEGRATION_ENCRYPTION_KEY"},
 		{"whatsapp token missing from partial configuration", "WHATSAPP_ACCESS_TOKEN", "", "WHATSAPP_ACCESS_TOKEN"},
 		{"release identity missing", "RELEASE_SHA", "", "RELEASE_SHA"},
@@ -84,6 +110,13 @@ func TestProductionGuards(t *testing.T) {
 				t.Fatalf("error does not name %s, operator cannot act on it: %v", c.want, err)
 			}
 		})
+	}
+}
+
+func TestRedisTLSAndPoolLimits(t *testing.T) {
+	options := redisOptions(lookup(productionDefaults()))
+	if options.TLSConfig == nil || options.TLSConfig.InsecureSkipVerify || options.PoolSize != 20 || options.PoolTimeout != 2*time.Second {
+		t.Fatal("Redis transport or resource bounds missing")
 	}
 }
 

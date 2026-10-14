@@ -382,7 +382,8 @@ export function CustomersPage() {
       </nav>}
       {open && (
         <div className="sheet-bg" onMouseDown={event => { if(event.target===event.currentTarget&&!saving)setOpen(false) }}>
-          <form ref={customerDialog} className="sheet" role="dialog" aria-modal="true" aria-labelledby="new-customer-title" onSubmit={create}>
+          <div className="customer-dialog-frame" role="dialog" aria-modal="true" aria-labelledby="new-customer-title">
+          <form ref={customerDialog} className="sheet" onSubmit={create}>
             <h2 id="new-customer-title">Новый клиент</h2>
             <label>
               Имя
@@ -411,6 +412,7 @@ export function CustomersPage() {
               <button className="primary-action" disabled={saving}>{saving?"Создаём…":"Создать"}</button>
             </div>
           </form>
+          </div>
         </div>
       )}
     </SectionShell>

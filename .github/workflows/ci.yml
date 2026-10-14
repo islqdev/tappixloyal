@@ -1,8 +1,9 @@
 name: Tappix CI
 
 on:
+  workflow_call:
   push:
-    branches: [main]
+    branches: [main, 'chore/predeploy-*']
   pull_request:
 
 permissions:
@@ -13,6 +14,41 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  deployment-security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Scan Git history for secrets (redacted, offline)
+        run: >-
+          docker run --rm --network none
+          -v "$PWD:/repo:ro"
+          -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/repo
+          ghcr.io/gitleaks/gitleaks:v8.30.1
+          git /repo --config /repo/.gitleaks.toml --log-opts=--all --redact=100 --no-banner
+      - name: Verify build context and production database guards
+        run: npm run test:deployment-security
+
+  monitoring:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify monitoring rules and mock notifications
+        run: npm run test:monitoring
+      - name: Verify operations bot setup without real delivery
+        run: node --test infrastructure/scripts/telegram-alert-check.test.mjs
+      - name: Verify Strix source and secret guards (no paid scan)
+        run: node --test infrastructure/scripts/strix-audit.test.mjs
+
   quality:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -21,7 +57,7 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.25.x'
+          go-version: '1.26.9'
           cache-dependency-path: apps/api/go.sum
 
       - uses: actions/setup-node@v4
@@ -32,9 +68,19 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
+      - name: Audit dependency security
+        run: npm audit --audit-level=high
+
+      - name: Verify Next lint dependency compatibility
+        run: npm run test:lint-security
+
       - name: Test API
         working-directory: apps/api
         run: go test ./...
+
+      - name: Audit reachable Go vulnerabilities
+        working-directory: apps/api
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 ./...
 
       - name: Check API formatting
         working-directory: apps/api
@@ -42,6 +88,9 @@ jobs:
 
       - name: Test frontend
         run: npm run test:unit
+
+      - name: Test isolated showcase seed guards
+        run: node --test infrastructure/scripts/seed-showcase.test.mjs
 
       - name: Lint frontend
         run: npm run lint
@@ -61,11 +110,42 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.9'
+          cache-dependency-path: apps/api/go.sum
+
       - name: Build and start the stack
         run: docker compose up -d --wait postgres redis mailpit
 
       - name: Apply database migrations
         run: TAPPIX_SEED_DEMO=1 npm run db:migrate
+
+      - name: Create disposable email test database
+        run: docker compose exec -T postgres createdb -U tappix tappix_email_ci
+
+      - name: Create disposable wallet test database
+        run: docker compose exec -T postgres createdb -U tappix tappix_wallet_ci
+
+      - name: Create disposable tenant isolation test database
+        run: docker compose exec -T postgres createdb -U tappix tenant_isolation_test
+
+      - name: Create disposable database privilege test database
+        run: docker compose exec -T postgres createdb -U tappix tappix_hardening_test
+
+      - name: Test API with database, Redis and race detector
+        working-directory: apps/api
+        env:
+          TEST_DATABASE_URL: postgres://tappix:tappix_local@127.0.0.1:5432/tappix?sslmode=disable
+          EMAIL_TEST_DATABASE_URL: postgres://tappix:tappix_local@127.0.0.1:5432/tappix_email_ci?sslmode=disable
+          WALLET_TEST_DATABASE_URL: postgres://tappix:tappix_local@127.0.0.1:5432/tappix_wallet_ci?sslmode=disable
+          TENANT_GUEST_TEST_DATABASE_URL: postgres://tappix:tappix_local@127.0.0.1:5432/tenant_isolation_test?sslmode=disable
+          TENANT_GUEST_TEST_REDIS: 127.0.0.1:6379
+          LOYALTY_TEST_DATABASE_URL: postgres://tappix:tappix_local@127.0.0.1:5432/tappix?sslmode=disable
+          TEST_REDIS_ADDR: 127.0.0.1:6379
+          OTP_TEST_REDIS: 127.0.0.1:6379
+          HARDENING_TEST_DATABASE_URL: postgres://tappix:tappix_local@127.0.0.1:5432/tappix_hardening_test?sslmode=disable
+        run: go test -race -count=1 ./...
 
       - name: Build and start application services
         run: docker compose up -d --build api web nginx
@@ -92,7 +172,10 @@ jobs:
         env:
           VUS: 2
           DURATION: 10s
-        run: npm run test:load
+        run: |
+          # The preceding security burst intentionally exhausts the shared IP budget.
+          sleep 61
+          npm run test:load
 
       - name: Show service logs on failure
         if: failure()
@@ -104,6 +187,11 @@ jobs:
 
   browser-e2e:
     runs-on: ubuntu-latest
+    # Each viewport gets its own database and real rate-limit budget.
+    strategy:
+      fail-fast: false
+      matrix:
+        viewport: [desktop, mobile-320, mobile-375, mobile-390, mobile-430]
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
@@ -138,7 +226,48 @@ jobs:
           exit 1
 
       - name: Run browser E2E
-        run: npm run test:e2e
+        env:
+          E2E_BASE_URL: http://localhost:8088
+          E2E_PROJECT: ${{ matrix.viewport }}
+        run: npm run test:e2e -- --project="$E2E_PROJECT"
+
+      - name: Verify real guest workflow and isolated backup restore
+        if: matrix.viewport == 'desktop'
+        env:
+          TAPPIX_LAUNCH_LIVE: isolated
+          TAPPIX_LAUNCH_AUDIT: "1"
+          TAPPIX_LAUNCH_PROXY: caddy
+        run: |
+          docker pull caddy:2.10-alpine
+          export TAPPIX_LAUNCH_API_IMAGE="$(docker compose images -q api)"
+          export TAPPIX_LAUNCH_WEB_IMAGE="$(docker compose images -q web)"
+          node infrastructure/scripts/platform-launch-live.mjs
+
+      - name: Record isolated launch evidence in the job log and summary
+        if: matrix.viewport == 'desktop'
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { appendFileSync, readFileSync, readdirSync } from 'node:fs';
+          import { createHash } from 'node:crypto';
+          const runs = readdirSync('artifacts').filter(name => /^tappix-launch-live-[a-f0-9-]+$/.test(name));
+          assert.equal(runs.length, 1, 'Expected exactly one isolated launch run');
+          const files = ['manifest.json', 'workflow.json', 'backup-restore.json'];
+          const evidence = files.map(name => {
+            const bytes = readFileSync(`artifacts/${runs[0]}/${name}`);
+            return { name, sha256: createHash('sha256').update(bytes).digest('hex'), data: JSON.parse(bytes) };
+          });
+          for (const item of evidence) assert.equal(item.data.status, 'passed', `${item.name} must pass`);
+          assert.deepEqual(evidence[0].data.cleanupFailures, [], 'Isolated resources must be cleaned up');
+          assert.deepEqual(evidence[1].data.pageErrors, [], 'Guest workflow must have no runtime errors');
+          assert.equal(evidence[2].data.sourceCompared, true, 'Restored data must match the source');
+          const tables = Object.keys(evidence[2].data.snapshot.tables).length;
+          assert.ok(tables > 0, 'Restore must compare tables');
+          const summary = JSON.stringify({ commit: process.env.GITHUB_SHA, status: 'passed', restoredTables: tables,
+            evidence: evidence.map(({ name, sha256 }) => ({ name, sha256 })) }, null, 2);
+          console.log(summary);
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## Isolated launch and restore\n\n\`\`\`json\n${summary}\n\`\`\`\n`);
+          NODE
 
       - name: Upload Playwright report
         id: playwright-report
@@ -146,10 +275,27 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.viewport }}
           path: playwright-report/
           retention-days: 7
 
+      - name: Upload isolated launch and restore evidence (no database dumps)
+        id: launch-evidence
+        if: always() && matrix.viewport == 'desktop'
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: isolated-launch-restore
+          path: |
+            artifacts/tappix-launch-live-*/manifest.json
+            artifacts/tappix-launch-live-*/workflow.json
+            artifacts/tappix-launch-live-*/backup-restore.json
+            artifacts/tappix-launch-live-*/browser/
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Warn when isolated launch archive is unavailable
+        if: always() && steps.launch-evidence.outcome == 'failure'
+        run: echo "::warning::Launch archive upload failed. Verification remains mandatory; its evidence hashes and restore result are retained in the job log and summary. Check artifact storage quota."
       - name: Warn when Playwright report is unavailable
         if: always() && steps.playwright-report.outcome == 'failure'
         run: echo "::warning::Playwright report upload failed. Check artifact storage quota; test results remain available in the Run browser E2E log."

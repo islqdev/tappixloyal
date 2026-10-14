@@ -90,7 +90,7 @@ func (a *api) requestCustomerEmail(w http.ResponseWriter, r *http.Request, login
 	}
 	customerID, companyID := claims.Subject, claims.CompanyID
 	if login {
-		err = a.db.QueryRow(r.Context(), `SELECT c.id,c.company_id FROM customer_verified_emails e JOIN customers c ON c.id=e.customer_id AND c.company_id=e.company_id AND c.deleted_at IS NULL JOIN companies co ON co.id=c.company_id AND co.status='active' WHERE co.slug=$1 AND e.email=$2`, company, email).Scan(&customerID, &companyID)
+		err = a.db.QueryRow(r.Context(), `SELECT c.id,c.company_id FROM customer_verified_emails e JOIN customers c ON c.id=e.customer_id AND c.company_id=e.company_id AND c.deleted_at IS NULL JOIN companies co ON co.id=c.company_id AND co.status='active' AND co.deleted_at IS NULL WHERE co.slug=$1 AND e.email=$2`, company, email).Scan(&customerID, &companyID)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			fail(w, 503, "EMAIL_UNAVAILABLE", "Email временно недоступен")
 			return
@@ -170,12 +170,12 @@ func (a *api) confirmCustomerEmail(w http.ResponseWriter, r *http.Request, login
 		}
 	} else {
 		var valid bool
-		err = a.db.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM customer_verified_emails e JOIN customers c ON c.id=e.customer_id AND c.company_id=e.company_id AND c.deleted_at IS NULL JOIN companies co ON co.id=c.company_id AND co.status='active' WHERE e.company_id=$1 AND e.customer_id=$2 AND e.email=$3 AND co.slug=$4)`, record.CompanyID, record.CustomerID, record.Email, company).Scan(&valid)
+		err = a.db.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM customer_verified_emails e JOIN customers c ON c.id=e.customer_id AND c.company_id=e.company_id AND c.deleted_at IS NULL JOIN companies co ON co.id=c.company_id AND co.status='active' AND co.deleted_at IS NULL WHERE e.company_id=$1 AND e.customer_id=$2 AND e.email=$3 AND co.slug=$4)`, record.CompanyID, record.CustomerID, record.Email, company).Scan(&valid)
 		if err != nil || !valid {
 			fail(w, 401, "CODE_INVALID", "Email больше не привязан к этой карте")
 			return
 		}
-		access, refresh, e := a.issueTokens(r, record.CustomerID, record.CompanyID, "customer")
+		access, refresh, e := a.issueTokens(withGuestWalletProof(r, "email", record.Email), record.CustomerID, record.CompanyID, "customer")
 		if e != nil {
 			fail(w, 503, "LOGIN_UNAVAILABLE", "Не удалось создать сессию")
 			return

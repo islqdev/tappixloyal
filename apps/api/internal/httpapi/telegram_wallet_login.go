@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -75,7 +76,7 @@ func (a *api) telegramWalletExchange(w http.ResponseWriter, r *http.Request) {
 		fail(w, 401, "INVALID_LINK", "Привязка карты больше не действует")
 		return
 	}
-	access, refresh, err := a.issueTokens(r, record.CustomerID, record.CompanyID, "customer")
+	access, refresh, err := a.issueTokens(withGuestWalletProof(r, "telegram", strconv.FormatInt(record.UserID, 10)), record.CustomerID, record.CompanyID, "customer")
 	if err != nil {
 		fail(w, 503, "LOGIN_UNAVAILABLE", "Не удалось открыть карту. Запросите новую ссылку")
 		return

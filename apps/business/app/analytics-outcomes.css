@@ -35,3 +35,22 @@
 .insight-metrics .risk-metric > span,.insight-metrics .risk-metric > small { color:#5b6575!important; }
 .analytics-segments header span,.analytics-top header span,.loyalty-economy header span { color:var(--accent)!important; }
 .analytics-segments article small,.analytics-top header > small,.analytics-top > a small,.loyalty-economy article > span,.loyalty-economy article > small,.loyalty-economy header > small { color:#5b6575!important; }
+
+/* Long comparison labels must fit the narrowest mobile grid track. */
+.analytics-page-v11 .insight-metrics article {
+  min-width: 0;
+  grid-template-columns: auto minmax(0, 1fr);
+}
+.analytics-page-v11 .business-outcomes article,
+.analytics-page-v11 .business-outcomes article > div {
+  min-width: 0;
+}
+.analytics-page-v11 .business-outcomes article > div {
+  grid-template-columns: minmax(0, 1fr);
+}
+.analytics-page-v11 .metric-delta,
+.analytics-page-v11 .outcome-delta {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

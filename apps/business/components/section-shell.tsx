@@ -186,7 +186,8 @@ export function SectionShell({
     setSwitchError("");
     try {
       await api(`/workspaces/${id}/switch`, { method: "POST" });
-      window.location.assign("/");
+      // Reload all tenant-scoped state without retaining the previous workspace.
+      window.location.replace("/");
     } catch (error) {
       setSwitchError(error instanceof Error ? error.message : "Не удалось сменить компанию");
       setSwitchingWorkspace(false);

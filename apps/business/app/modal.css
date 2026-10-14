@@ -1,1 +1,76 @@
 .modal-backdrop{position:fixed;inset:0;z-index:80;background:rgba(20,18,35,.48);backdrop-filter:blur(3px);display:grid;place-items:center;padding:18px}.modal{width:min(480px,100%);background:#fff;border-radius:18px;padding:22px;box-shadow:0 30px 80px rgba(18,15,40,.24)}.modal-head{display:flex;align-items:flex-start;justify-content:space-between}.modal h2{margin:0;font-size:20px}.modal-head p{margin:6px 0 0;color:var(--muted)}.modal form{display:grid;grid-template-columns:1fr 1fr;gap:15px;margin-top:22px}.modal label{display:flex;flex-direction:column;gap:7px;color:#555164;font-size:12px;font-weight:700}.modal label input{height:44px;border:1px solid var(--line);border-radius:10px;padding:0 12px;outline:0;color:var(--text);font-size:15px}.modal label input:focus{border-color:var(--primary);box-shadow:0 0 0 3px rgba(105,82,232,.12)}.modal-actions{grid-column:1/-1;display:flex;justify-content:flex-end;gap:10px;margin-top:8px}.primary:disabled{opacity:.55;cursor:not-allowed}@media(max-width:520px){.modal form{grid-template-columns:1fr}.modal-actions{grid-column:1/-1}}
+
+/* Named dialog containers preserve the existing form layouts and submit behavior. */
+.product-shell .customer-dialog-frame { width: min(460px, 100%); }
+.product-shell .report-dialog-frame { width: min(570px, 100%); }
+.product-shell .approval-dialog-frame { width: min(440px, 100%); }
+.product-shell .risk-dialog-bg { grid-template-columns: minmax(0, 1fr); }
+.product-shell .risk-dialog-frame { width: min(520px, 100%); min-width: 0; }
+.product-shell .risk-dialog fieldset span { min-width: 0; grid-template-columns: 20px minmax(0, 1fr); }
+.product-shell .risk-dialog footer { flex-wrap: wrap; }
+.product-shell .risk-dialog footer button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.product-shell .customer-dialog-frame .sheet,
+.product-shell .approval-dialog-frame .approval-dialog {
+  max-height: calc(100dvh - 40px);
+  overflow: auto;
+}
+
+/* Legacy form/confirmation styles use white surfaces and implicit button text. */
+.product-shell .confirm-dialog,
+.product-shell .report-dialog,
+.product-shell .approval-dialog,
+.product-shell .referral-example-bg > section {
+  background: var(--surface);
+  color: var(--text);
+}
+.product-shell .sheet label,
+.product-shell .approval-dialog label {
+  color: var(--text);
+}
+.product-shell .confirm-dialog p,
+.product-shell .approval-dialog p {
+  color: var(--text-muted);
+}
+.product-shell .sheet > div > button:first-child,
+.product-shell .confirm-actions > button:not(.confirm-proceed),
+.product-shell .report-dialog header button,
+.product-shell .report-dialog footer > button:first-child,
+.product-shell .approval-dialog > div > button:first-child,
+.product-shell .program-preview-dialog header button,
+.product-shell .program-publish-dialog header button,
+.product-shell .program-publish-dialog footer button:not(.primary),
+.product-shell .referral-example-bg header button,
+.product-shell .risk-dialog header button,
+.product-shell .risk-dialog footer button:first-child {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--text);
+}
+.product-shell .confirm-actions > button:not(.confirm-proceed):hover,
+.product-shell .sheet > div > button:first-child:hover {
+  background: var(--surface-subtle);
+  color: var(--text);
+}
+
+html[data-theme="dark"] .product-shell .program-preview-dialog header small,
+html[data-theme="dark"] .product-shell .program-publish-dialog header small,
+html[data-theme="dark"] .product-shell .report-dialog header small,
+html[data-theme="dark"] .product-shell .referral-example-bg header small,
+html[data-theme="dark"] .product-shell .risk-dialog > small {
+  color: var(--focus);
+}
+html[data-theme="dark"] .product-shell .command-panel > div a {
+  background: var(--surface);
+}
+html[data-theme="dark"] .product-shell .command-panel > div a:hover,
+html[data-theme="dark"] .product-shell .command-panel > div a:focus-visible,
+html[data-theme="dark"] .product-shell .command-panel kbd {
+  background: var(--surface-subtle);
+  color: var(--text);
+}
+
+/* The passive cashier surface stays white independently of guest-card branding. */
+.cashier-card[role="dialog"] > header small,
+.cashier-card[role="dialog"] .cashier-human-code small {
+  color: var(--card-dark-ink);
+}

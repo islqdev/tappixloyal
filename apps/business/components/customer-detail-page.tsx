@@ -110,6 +110,10 @@ export function CustomerDetailPage({ id }: { id: string }) {
   async function bonusSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const data = Object.fromEntries(new FormData(e.currentTarget));
+    if ([...String(data.description || "").trim()].length < 5 || [...String(data.description || "").trim()].length > 500) {
+      setMsg("Укажите причину операции: от 5 до 500 символов");
+      return;
+    }
     try {
       await api(`/customers/${id}/bonus`, {
         method: "POST",
@@ -436,6 +440,8 @@ export function CustomerDetailPage({ id }: { id: string }) {
               <input
                 name="description"
                 required
+                minLength={5}
+                maxLength={500}
                 placeholder="Причина операции"
               />
             </label>

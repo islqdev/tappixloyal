@@ -32,7 +32,10 @@ test("does not claim revenue is shown when campaign economics are unavailable", 
   expect(screen.getByText(/1 принято SMTP · 0 ошибок/)).toBeInTheDocument();
   await userEvent.click(await screen.findByRole("button", { name: "Результаты" }));
 
-  expect(await screen.findByText("ЭКОНОМИКА ПОКА НЕДОСТУПНА")).toBeInTheDocument();
+  expect(await screen.findByRole("region", { name: "Визиты после рассылки" })).toBeVisible();
+  expect(screen.getByText("ЭКОНОМИКА ПОКА НЕДОСТУПНА")).not.toBeVisible();
+  await userEvent.click(screen.getByText("Доставка, переходы и экономика"));
+  expect(screen.getByText("ЭКОНОМИКА ПОКА НЕДОСТУПНА")).toBeVisible();
   expect(screen.queryByText("Показана атрибутированная выручка")).not.toBeInTheDocument();
 });
 

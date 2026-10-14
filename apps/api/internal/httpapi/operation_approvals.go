@@ -19,12 +19,27 @@ func (a *api) requestBonusApproval(w http.ResponseWriter, r *http.Request, in bo
 	tenant := companyID(r)
 	claims := identity(r)
 	operation := "bonus." + in.Operation
+	tx, err := a.db.Begin(r.Context())
+	if err != nil {
+		fail(w, 500, "APPROVAL_REQUEST_FAILED", "Не удалось начать операцию")
+		return
+	}
+	defer tx.Rollback(r.Context())
 	var id, status string
-	err := a.db.QueryRow(r.Context(), `INSERT INTO operation_approvals(company_id,customer_id,requested_by,branch_id,operation,amount,reason,idempotency_key)
+	err = tx.QueryRow(r.Context(), `INSERT INTO operation_approvals(company_id,customer_id,requested_by,branch_id,operation,amount,reason,idempotency_key)
 		SELECT $1,c.id,$2,b.id,$3,$4,$5,coalesce(nullif($6,''),gen_random_uuid()::text)
 		FROM customers c JOIN branches b ON b.company_id=c.company_id AND b.id=$7 AND b.is_active AND b.deleted_at IS NULL
 		WHERE c.company_id=$1 AND c.id=$8 AND c.deleted_at IS NULL AND b.id=(SELECT branch_id FROM users WHERE company_id=$1 AND id=$2)
-		ON CONFLICT(company_id,idempotency_key) DO UPDATE SET idempotency_key=operation_approvals.idempotency_key RETURNING id,status`, tenant, claims.Subject, operation, in.Amount, strings.TrimSpace(in.Description), strings.TrimSpace(in.IdempotencyKey), strings.TrimSpace(in.BranchID), r.PathValue("id")).Scan(&id, &status)
+		ON CONFLICT(company_id,idempotency_key) DO NOTHING RETURNING id,status`, tenant, claims.Subject, operation, in.Amount, strings.TrimSpace(in.Description), strings.TrimSpace(in.IdempotencyKey), strings.TrimSpace(in.BranchID), r.PathValue("id")).Scan(&id, &status)
+	if errors.Is(err, pgx.ErrNoRows) && strings.TrimSpace(in.IdempotencyKey) != "" {
+		err = tx.QueryRow(r.Context(), `SELECT a.id,a.status FROM operation_approvals a JOIN branches b ON b.id=a.branch_id AND b.company_id=a.company_id AND b.is_active AND b.deleted_at IS NULL
+			JOIN customers c ON c.id=a.customer_id AND c.company_id=a.company_id AND c.deleted_at IS NULL
+			WHERE a.company_id=$1 AND a.idempotency_key=$2 AND a.requested_by=$3 AND a.customer_id=$4 AND a.branch_id=$5 AND a.operation=$6 AND a.amount=$7 AND b.id=(SELECT branch_id FROM users WHERE company_id=$1 AND id=$3)`, tenant, strings.TrimSpace(in.IdempotencyKey), claims.Subject, r.PathValue("id"), strings.TrimSpace(in.BranchID), operation, in.Amount).Scan(&id, &status)
+		if err == nil {
+			write(w, 202, envelope{Success: true, Data: map[string]any{"id": id, "status": status, "approvalRequired": true, "message": "Заявка отправлена владельцу"}})
+			return
+		}
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		fail(w, 404, "CUSTOMER_OR_BRANCH_NOT_FOUND", "Клиент или филиал не найден либо недоступен сотруднику")
 		return
@@ -33,8 +48,12 @@ func (a *api) requestBonusApproval(w http.ResponseWriter, r *http.Request, in bo
 		fail(w, 500, "APPROVAL_REQUEST_FAILED", "Не удалось отправить заявку владельцу")
 		return
 	}
+	err = appendSensitiveAudit(r, tx, tenant, "loyalty.approval.requested", "operation_approval", id, in.Description, nil, map[string]any{"status": status, "operation": operation, "amount": in.Amount, "customerId": r.PathValue("id"), "branchId": in.BranchID})
+	if err != nil || tx.Commit(r.Context()) != nil {
+		fail(w, 500, "APPROVAL_REQUEST_FAILED", "Не удалось сохранить заявку")
+		return
+	}
 	a.recordRisk(r, r.PathValue("id"), in.BranchID, operation, "blocked", "Крупная операция отправлена владельцу на подтверждение", map[string]any{"amount": in.Amount, "approvalId": id})
-	_, _ = a.db.Exec(r.Context(), `INSERT INTO audit_logs(company_id,actor_id,action,entity_type,entity_id,request_id,after_data) VALUES($1,$2,'loyalty.approval.requested','operation_approval',$3,$4,jsonb_build_object('operation',$5::text,'amount',$6::integer,'customerId',$7::text,'branchId',$8::text))`, tenant, claims.Subject, id, r.Header.Get("X-Request-ID"), operation, in.Amount, r.PathValue("id"), in.BranchID)
 	write(w, 202, envelope{Success: true, Data: map[string]any{"id": id, "status": status, "approvalRequired": true, "message": "Заявка отправлена владельцу"}})
 }
 
@@ -84,8 +103,7 @@ func (a *api) decideOperationApproval(w http.ResponseWriter, r *http.Request) {
 		fail(w, 422, "VALIDATION_ERROR", "Выберите одобрение или отклонение")
 		return
 	}
-	if len([]rune(in.Reason)) < 4 {
-		fail(w, 422, "REASON_REQUIRED", "Укажите причину решения — минимум 4 символа")
+	if !validateSensitiveReason(w, &in.Reason) {
 		return
 	}
 	tenant := companyID(r)
@@ -113,11 +131,19 @@ func (a *api) decideOperationApproval(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !expiresAt.After(time.Now()) {
-		_, _ = tx.Exec(r.Context(), `UPDATE operation_approvals SET status='expired',decided_at=now(),decided_by=$3,decision_reason='Истёк срок рассмотрения' WHERE company_id=$1 AND id=$2`, tenant, r.PathValue("id"), claims.Subject)
-		_ = tx.Commit(r.Context())
+		_, err = tx.Exec(r.Context(), `UPDATE operation_approvals SET status='expired',decided_at=now(),decided_by=$3,decision_reason='Истёк срок рассмотрения' WHERE company_id=$1 AND id=$2`, tenant, r.PathValue("id"), claims.Subject)
+		if err == nil {
+			err = appendSensitiveAudit(r, tx, tenant, "loyalty.approval.expired", "operation_approval", r.PathValue("id"), in.Reason, map[string]any{"status": status}, map[string]any{"status": "expired", "customerId": customerID})
+		}
+		if err != nil || tx.Commit(r.Context()) != nil {
+			fail(w, 500, "APPROVAL_DECISION_FAILED", "Не удалось сохранить решение")
+			return
+		}
 		fail(w, 409, "APPROVAL_EXPIRED", "Срок рассмотрения заявки истёк")
 		return
 	}
+	before := map[string]any{"status": status, "customerId": customerID}
+	after := map[string]any{"status": in.Decision, "decision": in.Decision, "customerId": customerID, "amount": amount, "operation": operation, "requestedBy": requesterID, "requestReason": reason}
 	if in.Decision == "rejected" {
 		_, err = tx.Exec(r.Context(), `UPDATE operation_approvals SET status='rejected',decided_at=now(),decided_by=$3,decision_reason=$4 WHERE company_id=$1 AND id=$2`, tenant, r.PathValue("id"), claims.Subject, in.Reason)
 	} else {
@@ -131,6 +157,8 @@ func (a *api) decideOperationApproval(w http.ResponseWriter, r *http.Request) {
 			ledgerOperation = "debit"
 			eventType = "bonus.spent"
 		}
+		before["balance"] = balance
+		after["balanceAfter"] = next
 		if err == nil && next < 0 {
 			fail(w, 409, "INSUFFICIENT_POINTS", "Баланс клиента изменился — бонусов недостаточно")
 			return
@@ -156,7 +184,7 @@ func (a *api) decideOperationApproval(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err == nil {
-		_, err = tx.Exec(r.Context(), `INSERT INTO audit_logs(company_id,actor_id,action,entity_type,entity_id,request_id,after_data) VALUES($1,$2,$3,'operation_approval',$4,$5,jsonb_build_object('decision',$6::text,'reason',$7::text,'customerId',$8::text,'amount',$9::integer))`, tenant, claims.Subject, "loyalty.approval."+in.Decision, r.PathValue("id"), r.Header.Get("X-Request-ID"), in.Decision, in.Reason, customerID, amount)
+		err = appendSensitiveAudit(r, tx, tenant, "loyalty.approval."+in.Decision, "operation_approval", r.PathValue("id"), in.Reason, before, after)
 	}
 	if err != nil || tx.Commit(r.Context()) != nil {
 		fail(w, 500, "APPROVAL_DECISION_FAILED", "Не удалось сохранить решение")

@@ -97,6 +97,11 @@ func (a *api) campaignAnalytics(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "CAMPAIGN_ANALYTICS_FAILED", "Не удалось рассчитать результаты кампании")
 		return
 	}
+	var visitRecipients, visitingGuests, observedVisits int
+	if err := a.db.QueryRow(r.Context(), campaignVisitsSQL, companyID(r), r.PathValue("id"), windowDays).Scan(&visitRecipients, &visitingGuests, &observedVisits); err != nil {
+		fail(w, 500, "CAMPAIGN_ANALYTICS_FAILED", "Не удалось рассчитать визиты после рассылки")
+		return
+	}
 	messageSpend := float64(accepted) * messageCost
 	rewardSpend := float64(redemptions) * rewardCost
 	totalCost := messageSpend + rewardSpend
@@ -147,6 +152,7 @@ func (a *api) campaignAnalytics(w http.ResponseWriter, r *http.Request) {
 	}
 	write(w, 200, envelope{Success: true, Data: map[string]any{
 		"campaignId": r.PathValue("id"), "name": name, "status": status, "channel": channel, "sentAt": sentAt,
+		"visits":                map[string]int{"accepted": visitRecipients, "guests": visitingGuests, "visits": observedVisits},
 		"attributionWindowDays": windowDays, "holdoutPercent": holdoutPercent, "upliftConfigured": upliftConfigured, "upliftAvailable": upliftAvailable,
 		"upliftUnavailableReason": func() string {
 			if !upliftConfigured {

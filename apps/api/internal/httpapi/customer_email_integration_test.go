@@ -27,7 +27,7 @@ func TestCustomerEmailIntegration(t *testing.T) {
 	}
 	defer db.Close()
 	// This fixture runs only in a disposable database, never in the application DB.
-	_, err = db.Exec(ctx, `CREATE TABLE companies(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),slug text,status text); CREATE TABLE customers(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),company_id uuid REFERENCES companies(id),deleted_at timestamptz,email text);`)
+	_, err = db.Exec(ctx, `CREATE TABLE companies(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),slug text,status text,deleted_at timestamptz); CREATE TABLE customers(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),company_id uuid REFERENCES companies(id),deleted_at timestamptz,email text);`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,8 +92,36 @@ func TestCustomerEmailIntegration(t *testing.T) {
 		t.Fatal("cross-tenant login accepted")
 	}
 	input["company"] = "email-test"
-	if w := call(a.customerEmailLoginVerify, input, false); w.Code != 200 || len(w.Result().Cookies()) == 0 {
+	w := call(a.customerEmailLoginVerify, input, false)
+	if w.Code != 200 || len(w.Result().Cookies()) == 0 {
 		t.Fatalf("login did not issue session: %d", w.Code)
+	}
+	var access, refresh string
+	for _, cookie := range w.Result().Cookies() {
+		if cookie.Name == "tappix_guest_access" {
+			access = cookie.Value
+		}
+		if cookie.Name == "tappix_guest_refresh" {
+			refresh = cookie.Value
+		}
+	}
+	if authAccess(a, access, "/api/v1/customer/me") != 204 {
+		t.Fatal("email-issued guest session rejected")
+	}
+	refreshed := authCall(a.refresh, refreshInput{refresh})
+	if refreshed.Code != 200 || strings.Contains(refreshed.Body.String(), "accessToken") {
+		t.Fatal("guest refresh failed or exposed tokens")
+	}
+	for _, cookie := range refreshed.Result().Cookies() {
+		if cookie.Name == "tappix_guest_access" {
+			access = cookie.Value
+		}
+	}
+	if authAccess(a, access, "/api/v1/customer/me") != 204 {
+		t.Fatal("refreshed email session rejected")
+	}
+	if authCall(a.logout, refreshInput{refresh}).Code != 200 || authAccess(a, access, "/api/v1/customer/me") != 401 {
+		t.Fatal("email session was not revoked")
 	}
 	if w := call(a.customerEmailLoginVerify, input, false); w.Code != 401 {
 		t.Fatal("login replay accepted")

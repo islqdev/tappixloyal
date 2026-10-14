@@ -1,0 +1,46 @@
+groups:
+  - name: tappix-backups
+    rules:
+      - alert: TappixBackupFailed
+        expr: (tappix_backup_last_run_success{job="tappix-backups"} == 0) and on(job, instance) (tappix_backup_last_finished_timestamp_seconds >= tappix_backup_last_started_timestamp_seconds)
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "Tappix backup job failed"
+          runbook_url: "docs/runbooks/offsite-backups.md#backup-alerts"
+      - alert: TappixBackupStale
+        expr: (tappix_backup_last_success_timestamp_seconds{job="tappix-backups"} == 0) or (time() - tappix_backup_last_success_timestamp_seconds{job="tappix-backups"} > 36 * 3600)
+        for: 15m
+        labels: {severity: critical}
+        annotations:
+          summary: "Tappix has no confirmed backup in the last 36 hours"
+          runbook_url: "docs/runbooks/offsite-backups.md#backup-alerts"
+      - alert: TappixOffsiteBackupStale
+        expr: (tappix_backup_last_offsite_success_timestamp_seconds{job="tappix-backups"} == 0) or (time() - tappix_backup_last_offsite_success_timestamp_seconds{job="tappix-backups"} > 36 * 3600)
+        for: 15m
+        labels: {severity: critical}
+        annotations:
+          summary: "Tappix has no confirmed offsite backup in the last 36 hours"
+          runbook_url: "docs/runbooks/offsite-backups.md#backup-alerts"
+      - alert: TappixBackupStuck
+        expr: (time() - tappix_backup_last_started_timestamp_seconds{job="tappix-backups"} > 4 * 3600) and on(job, instance) (tappix_backup_last_started_timestamp_seconds > tappix_backup_last_finished_timestamp_seconds)
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "Tappix backup has not finished for over four hours"
+          runbook_url: "docs/runbooks/offsite-backups.md#backup-alerts"
+      - alert: TappixBackupMonitoringMissing
+        expr: |
+          (up{job="tappix-backups"} == 0)
+          or absent(up{job="tappix-backups"})
+          or (node_textfile_scrape_error{job="tappix-backups"} == 1)
+          or absent(tappix_backup_last_started_timestamp_seconds{job="tappix-backups"})
+          or absent(tappix_backup_last_finished_timestamp_seconds{job="tappix-backups"})
+          or absent(tappix_backup_last_success_timestamp_seconds{job="tappix-backups"})
+          or absent(tappix_backup_last_offsite_success_timestamp_seconds{job="tappix-backups"})
+          or absent(tappix_backup_last_run_success{job="tappix-backups"})
+        for: 15m
+        labels: {severity: critical}
+        annotations:
+          summary: "Tappix backup status cannot be monitored"
+          runbook_url: "docs/runbooks/offsite-backups.md#backup-alerts"

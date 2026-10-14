@@ -37,16 +37,17 @@ func telemetryRoute(r *http.Request) string {
 	if r.Pattern != "" && r.Pattern != "/api/v1/" {
 		return r.Pattern
 	}
-	segments := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
-	for index, segment := range segments {
-		if len(segment) > 24 || isUUID(segment) {
-			segments[index] = "{id}"
-		}
+	// Unknown paths and requests rejected before routing must not create labels.
+	return "unmatched"
+}
+
+func telemetryMethod(method string) string {
+	switch method {
+	case "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS":
+		return method
+	default:
+		return "OTHER"
 	}
-	if len(segments) == 0 || segments[0] == "" {
-		return "/"
-	}
-	return "/" + strings.Join(segments, "/")
 }
 
 func isUUID(value string) bool {
@@ -92,6 +93,9 @@ func (w *responseTelemetry) Write(body []byte) (int, error) {
 var requestMetrics sync.Map
 var requestDurationMicros sync.Map
 var activeRequests atomic.Int64
+var trafficRateRejected atomic.Uint64
+var trafficCapacityRejected atomic.Uint64
+var trafficLimiterUnavailable atomic.Uint64
 var workersReady atomic.Bool
 
 // MarkWorkersReady exposes the embedded worker subsystem to health checks and
@@ -115,12 +119,13 @@ func (a *api) observe(next http.Handler) http.Handler {
 			response.status = http.StatusOK
 		}
 		route := telemetryRoute(r)
+		method := telemetryMethod(r.Method)
 		statusClass := strconv.Itoa(response.status/100) + "xx"
-		metricCounter(r.Method + "|" + route + "|" + statusClass).Add(1)
+		metricCounter(method + "|" + route + "|" + statusClass).Add(1)
 		duration := time.Since(started)
-		durationCounter, _ := requestDurationMicros.LoadOrStore(r.Method+"|"+route, &atomic.Uint64{})
+		durationCounter, _ := requestDurationMicros.LoadOrStore(method+"|"+route, &atomic.Uint64{})
 		durationCounter.(*atomic.Uint64).Add(uint64(duration.Microseconds()))
-		slog.Info("http.request", "event_type", "http.request", "method", r.Method, "route", route, "status", response.status, "duration_ms", duration.Milliseconds(), "response_bytes", response.bytes, "request_id", response.Header().Get("X-Request-ID"), "tenant_id", telemetryIdentity.tenantID, "actor_id", telemetryIdentity.actorID)
+		slog.Info("http.request", "event_type", "http.request", "method", method, "route", route, "status", response.status, "duration_ms", duration.Milliseconds(), "response_bytes", response.bytes, "request_id", response.Header().Get("X-Request-ID"), "tenant_id", telemetryIdentity.tenantID, "actor_id", telemetryIdentity.actorID)
 	})
 }
 
@@ -131,6 +136,10 @@ func (a *api) metrics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+	fmt.Fprint(w, "# HELP tappix_traffic_rejections_total Requests rejected by traffic protection.\n# TYPE tappix_traffic_rejections_total counter\n")
+	fmt.Fprintf(w, "tappix_traffic_rejections_total{reason=\"rate_limit\"} %d\n", trafficRateRejected.Load())
+	fmt.Fprintf(w, "tappix_traffic_rejections_total{reason=\"capacity\"} %d\n", trafficCapacityRejected.Load())
+	fmt.Fprintf(w, "tappix_traffic_rejections_total{reason=\"limiter_unavailable\"} %d\n", trafficLimiterUnavailable.Load())
 	fmt.Fprint(w, "# HELP tappix_http_requests_total Total HTTP requests by route and status class.\n# TYPE tappix_http_requests_total counter\n")
 	keys := []string{}
 	requestMetrics.Range(func(key, _ any) bool { keys = append(keys, key.(string)); return true })

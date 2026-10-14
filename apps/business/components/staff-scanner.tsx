@@ -12,12 +12,14 @@ import {
   Plus,
   RotateCcw,
   ScanLine,
+  Search,
   ShieldCheck,
   UserRound,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { SectionShell } from "./section-shell";
 import { useConfirm } from "./use-confirm";
+import styles from "./staff-scanner.module.css";
 type Customer = {
   id: string;
   firstName: string;
@@ -60,6 +62,9 @@ export function StaffScanner() {
     reader = useRef<{ stop: () => Promise<void>; clear: () => void } | null>(
       null,
     );
+  const pending = useRef(false);
+  // Retain ambiguous requests until acknowledged. Reload/unmount loses this map.
+  const retryKeys = useRef(new Map<string, string>());
   useEffect(() => {
     api<Branch[]>("/branches")
       .then((items) => {
@@ -72,9 +77,30 @@ export function StaffScanner() {
       void reader.current?.stop().catch(() => undefined);
     };
   }, []);
-  async function find(raw: string) {
+  function beginPending() {
+    if (pending.current) return false;
+    pending.current = true;
     setBusy(true);
     setMessage("");
+    return true;
+  }
+  function endPending() {
+    pending.current = false;
+    setBusy(false);
+  }
+  async function mutate<T>(path: string, payload: Record<string, string | number>) {
+    const fingerprint = JSON.stringify([customer?.id, path, payload]);
+    const idempotencyKey = retryKeys.current.get(fingerprint) ?? crypto.randomUUID();
+    retryKeys.current.set(fingerprint, idempotencyKey);
+    const result = await api<T>(path, {
+      method: "POST",
+      body: JSON.stringify({ ...payload, idempotencyKey }),
+    });
+    retryKeys.current.delete(fingerprint);
+    return result;
+  }
+  async function find(raw: string) {
+    if (!beginPending()) return;
     try {
       const id = lookupId(raw),
         value = raw.replace(/\s/g, "");
@@ -93,7 +119,7 @@ export function StaffScanner() {
     } catch (e) {
       setMessage(e instanceof Error ? e.message : "Клиент не найден");
     } finally {
-      setBusy(false);
+      endPending();
     }
   }
   async function stop() {
@@ -105,6 +131,7 @@ export function StaffScanner() {
     setScanning(false);
   }
   async function scan() {
+    if (pending.current) return;
     try {
       const { Html5Qrcode } = await import("html5-qrcode");
       const x = new Html5Qrcode("staff-reader");
@@ -125,18 +152,14 @@ export function StaffScanner() {
     }
   }
   async function visit() {
-    if (!customer || !branchId) return;
-    setBusy(true);
+    if (!customer || !branchId || !beginPending()) return;
     try {
-      const r = await api<{ totalVisits: number; pointsAdded: number }>(
+      const r = await mutate<{ totalVisits: number; pointsAdded: number }>(
         "/visits",
         {
-          method: "POST",
-          body: JSON.stringify({
-            customerId: customer.id,
-            branchId,
-            comment: "Staff Mode",
-          }),
+          customerId: customer.id,
+          branchId,
+          comment: "Staff Mode",
         },
       );
       const nextProgress = progress
@@ -164,28 +187,23 @@ export function StaffScanner() {
         e instanceof Error ? e.message : "Не удалось выполнить операцию",
       );
     } finally {
-      setBusy(false);
+      endPending();
     }
   }
   async function redeem(reward: Reward) {
-    if (!customer || !branchId) return;
-    if (
-      !(await ask({
-        title: "Использовать награду?",
-        description: `Клиент получит «${reward.name}». Операция сохранится в истории.`,
-        confirmLabel: "Использовать",
-      }))
-    )
-      return;
-    setBusy(true);
+    if (!customer || !branchId || !beginPending()) return;
     try {
-      await api(`/rewards/${reward.id}/redeem`, {
-        method: "POST",
-        body: JSON.stringify({
-          branchId,
-          reason: "Staff Mode",
-          idempotencyKey: crypto.randomUUID(),
-        }),
+      if (
+        !(await ask({
+          title: "Использовать награду?",
+          description: `Клиент получит «${reward.name}». Операция сохранится в истории.`,
+          confirmLabel: "Использовать",
+        }))
+      )
+        return;
+      await mutate(`/rewards/${reward.id}/redeem`, {
+        branchId,
+        reason: "Staff Mode",
       });
       setRewards((items) =>
         items.map((item) =>
@@ -204,25 +222,25 @@ export function StaffScanner() {
         e instanceof Error ? e.message : "Не удалось использовать награду",
       );
     } finally {
-      setBusy(false);
+      endPending();
     }
   }
   async function adjust(e: FormEvent) {
     e.preventDefault();
-    if (!customer || !operation || !branchId) return;
-    setBusy(true);
+    if (!customer || !operation || !branchId || pending.current) return;
+    if ([...reason.trim()].length < 5 || [...reason.trim()].length > 500) {
+      setMessage("Укажите причину операции: от 5 до 500 символов");
+      return;
+    }
+    if (!beginPending()) return;
     try {
-      const r = await api<{ balance?: number; approvalRequired?: boolean }>(
+      const r = await mutate<{ balance?: number; approvalRequired?: boolean }>(
         `/customers/${customer.id}/bonus`,
         {
-          method: "POST",
-          body: JSON.stringify({
-            operation,
-            amount: Number(amount),
-            description: reason,
-            branchId,
-            idempotencyKey: crypto.randomUUID(),
-          }),
+          operation,
+          amount: Number(amount),
+          description: reason,
+          branchId,
         },
       );
       setCustomer({
@@ -240,10 +258,11 @@ export function StaffScanner() {
         e instanceof Error ? e.message : "Не удалось выполнить операцию",
       );
     } finally {
-      setBusy(false);
+      endPending();
     }
   }
   function reset() {
+    if (pending.current) return;
     setCustomer(null);
     setProgress(null);
     setRewards([]);
@@ -260,7 +279,7 @@ export function StaffScanner() {
       >
         <main className="staff-operational-screen">
           <header className="staff-service-header">
-            <button onClick={reset}>
+            <button type="button" className={styles.secondary} onClick={reset} disabled={busy}>
               <RotateCcw />
               Следующий клиент
             </button>
@@ -319,7 +338,8 @@ export function StaffScanner() {
               Точка
               <select
                 value={branchId}
-                onChange={(e) => setBranchId(e.target.value)}
+                disabled={busy}
+                onChange={(e) => { if (!pending.current) setBranchId(e.target.value); }}
               >
                 {branches.map((x) => (
                   <option key={x.id} value={x.id}>
@@ -354,11 +374,11 @@ export function StaffScanner() {
               ))}
           </section>
           <section className="staff-actions-secondary">
-            <button onClick={() => setOperation("credit")}>
+            <button disabled={busy} onClick={() => { if (!pending.current) setOperation("credit"); }}>
               <Plus />
               Начислить бонусы
             </button>
-            <button onClick={() => setOperation("debit")}>
+            <button disabled={busy} onClick={() => { if (!pending.current) setOperation("debit"); }}>
               <Minus />
               Списать бонусы
             </button>
@@ -371,7 +391,7 @@ export function StaffScanner() {
                     ? "Начислить бонусы"
                     : "Списать бонусы"}
                 </strong>
-                <button type="button" onClick={() => setOperation(null)}>
+                <button type="button" disabled={busy} onClick={() => { if (!pending.current) setOperation(null); }}>
                   Отмена
                 </button>
               </header>
@@ -381,7 +401,8 @@ export function StaffScanner() {
                   type="number"
                   min="1"
                   value={amount}
-                  onChange={(e) => setAmount(e.target.value)}
+                  disabled={busy}
+                  onChange={(e) => { if (!pending.current) setAmount(e.target.value); }}
                   required
                   autoFocus
                 />
@@ -390,9 +411,11 @@ export function StaffScanner() {
                 Причина
                 <input
                   value={reason}
-                  onChange={(e) => setReason(e.target.value)}
+                  disabled={busy}
+                  onChange={(e) => { if (!pending.current) setReason(e.target.value); }}
                   required
-                  minLength={4}
+                  minLength={5}
+                  maxLength={500}
                 />
               </label>
               <button className="primary-action" disabled={busy}>
@@ -469,14 +492,16 @@ export function StaffScanner() {
               <input
                 ref={inputRef}
                 name="code"
+                disabled={busy}
                 inputMode="tel"
                 placeholder="482 731 или +7 700…"
                 required
               />
               <small>Введите 6 цифр с карты или полный номер телефона</small>
             </label>
-            <button disabled={busy}>
-              {busy ? <LoaderCircle className="spin" /> : "Найти"}
+            <button type="submit" className={styles.primary} disabled={busy} aria-busy={busy}>
+              {busy ? <LoaderCircle className="spin" aria-hidden="true" /> : <Search aria-hidden="true" />}
+              Найти
             </button>
           </form>
         </section>

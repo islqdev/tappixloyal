@@ -1,0 +1,31 @@
+# Run on a DIFFERENT host/provider from Tappix, not beside the application.
+services:
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    restart: unless-stopped
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=7d"]
+    volumes:
+      - ./infrastructure/monitoring/prometheus-external.yml:/etc/prometheus/prometheus.yml:ro
+      - ./infrastructure/monitoring/probe-alerts.yml:/etc/prometheus/probe-alerts.yml:ro
+      - ./infrastructure/secrets/public-targets.json:/etc/prometheus/public-targets.json:ro
+      - external_prometheus_data:/prometheus
+    depends_on: [blackbox, alertmanager]
+    ports: ["127.0.0.1:19090:9090"]
+  blackbox:
+    image: prom/blackbox-exporter:v0.29.0
+    restart: unless-stopped
+    command: ["--config.file=/etc/blackbox/blackbox.yml"]
+    volumes:
+      - ./infrastructure/monitoring/blackbox.yml:/etc/blackbox/blackbox.yml:ro
+  alertmanager:
+    image: prom/alertmanager:v0.34.1
+    restart: unless-stopped
+    command: ["--config.file=/etc/alertmanager/alertmanager.yml", "--storage.path=/alertmanager", "--cluster.listen-address="]
+    volumes:
+      - ./infrastructure/monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - ./infrastructure/secrets/alert_telegram_token:/run/secrets/alert_telegram_token:ro
+      - ./infrastructure/secrets/alert_telegram_chat_id:/run/secrets/alert_telegram_chat_id:ro
+      - external_alertmanager_data:/alertmanager
+volumes:
+  external_prometheus_data:
+  external_alertmanager_data:

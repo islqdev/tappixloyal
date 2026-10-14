@@ -1,0 +1,118 @@
+.settings,
+.advanced,
+.advancedContent {
+  display: contents;
+}
+
+.settings[hidden],
+.advancedContent[hidden],
+.preview[hidden] {
+  display: none;
+}
+
+.tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-subtle);
+}
+
+.tabs button {
+  min-width: 0;
+  min-height: 44px;
+  padding: 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.tabs button[aria-selected="true"] {
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.tabs button:focus-visible,
+.disclosure:focus-visible,
+.settings:focus-visible,
+.preview:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.disclosure {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 12px 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-align: left;
+  cursor: pointer;
+}
+
+.disclosure svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+
+.disclosure[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
+@media (max-width: 760px) {
+  .settings {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    min-width: 0;
+  }
+
+  .advanced {
+    display: block;
+    border-top: 1px solid var(--border);
+  }
+
+  .advancedContent {
+    display: grid;
+    gap: 18px;
+  }
+
+  .settings :global(.apple-config) > .advanced {
+    margin: 0 18px;
+  }
+
+  .settings :global(.apple-config) > .advanced :global(.apple-row) {
+    padding-right: 0;
+    padding-left: 0;
+  }
+
+  .preview {
+    min-width: 0;
+  }
+
+  .preview :global(.phone-preview) {
+    width: 100%;
+    max-width: 390px;
+    margin: 0 auto;
+  }
+}

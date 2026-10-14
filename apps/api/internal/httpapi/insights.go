@@ -119,14 +119,18 @@ func (a *api) analytics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var totalCustomers, periodVisits, pointsIssued, pointsRedeemed, active, repeatActive, newCustomers int
-	_ = a.db.QueryRow(r.Context(), `SELECT
-		 (SELECT count(*) FROM customers c WHERE c.company_id=$1 AND c.deleted_at IS NULL AND ($3::text = '' OR EXISTS(SELECT 1 FROM visits vf WHERE vf.company_id=c.company_id AND vf.customer_id=c.id AND vf.branch_id=CAST(NULLIF($3::text,'') AS uuid))))),
+	err = a.db.QueryRow(r.Context(), `SELECT
+		 (SELECT count(*) FROM customers c WHERE c.company_id=$1 AND c.deleted_at IS NULL AND ($3::text = '' OR EXISTS(SELECT 1 FROM visits vf WHERE vf.company_id=c.company_id AND vf.customer_id=c.id AND vf.branch_id=CAST(NULLIF($3::text,'') AS uuid)))),
 		 (SELECT count(*) FROM visits v WHERE v.company_id=$1 AND v.created_at>=current_date-make_interval(days=>$2-1) AND ($3::text = '' OR v.branch_id=CAST(NULLIF($3::text,'') AS uuid))),
 		 (SELECT coalesce(sum(amount),0) FROM bonus_ledger b WHERE b.company_id=$1 AND b.operation='credit' AND b.created_at>=current_date-make_interval(days=>$2-1) AND ($3::text = '' OR EXISTS(SELECT 1 FROM visits v WHERE v.company_id=b.company_id AND v.customer_id=b.customer_id AND v.branch_id=CAST(NULLIF($3::text,'') AS uuid)))),
 		 (SELECT coalesce(sum(amount),0) FROM bonus_ledger b WHERE b.company_id=$1 AND b.operation='debit' AND b.created_at>=current_date-make_interval(days=>$2-1) AND ($3::text = '' OR EXISTS(SELECT 1 FROM visits v WHERE v.company_id=b.company_id AND v.customer_id=b.customer_id AND v.branch_id=CAST(NULLIF($3::text,'') AS uuid)))),
 		 (SELECT count(DISTINCT customer_id) FROM visits v WHERE v.company_id=$1 AND v.created_at>=current_date-make_interval(days=>$2-1) AND ($3::text = '' OR v.branch_id=CAST(NULLIF($3::text,'') AS uuid))),
 		 (SELECT count(*) FROM (SELECT customer_id FROM visits v WHERE v.company_id=$1 AND v.created_at>=current_date-make_interval(days=>$2-1) AND ($3::text = '' OR v.branch_id=CAST(NULLIF($3::text,'') AS uuid)) GROUP BY customer_id HAVING count(*)>=2) q),
-		 (SELECT count(*) FROM customers c WHERE c.company_id=$1 AND c.deleted_at IS NULL AND c.created_at>=current_date-make_interval(days=>$2-1) AND ($3::text = '' OR EXISTS(SELECT 1 FROM visits vf WHERE vf.company_id=c.company_id AND vf.customer_id=c.id AND vf.branch_id=CAST(NULLIF($3::text,'') AS uuid)))))`, tenant, days, branchArg).Scan(&totalCustomers, &periodVisits, &pointsIssued, &pointsRedeemed, &active, &repeatActive, &newCustomers)
+		 (SELECT count(*) FROM customers c WHERE c.company_id=$1 AND c.deleted_at IS NULL AND c.created_at>=current_date-make_interval(days=>$2-1) AND ($3::text = '' OR EXISTS(SELECT 1 FROM visits vf WHERE vf.company_id=c.company_id AND vf.customer_id=c.id AND vf.branch_id=CAST(NULLIF($3::text,'') AS uuid))))`, tenant, days, branchArg).Scan(&totalCustomers, &periodVisits, &pointsIssued, &pointsRedeemed, &active, &repeatActive, &newCustomers)
+	if err != nil {
+		fail(w, 500, "DATABASE_ERROR", "Не удалось рассчитать итоги аналитики")
+		return
+	}
 	var previousVisits, previousActive, previousNew, previousIssued int
 	_ = a.db.QueryRow(r.Context(), `SELECT
 	 (SELECT count(*) FROM visits v WHERE v.company_id=$1 AND v.created_at>=current_date-make_interval(days=>$2*2-1) AND v.created_at<current_date-make_interval(days=>$2-1) AND ($3::text='' OR v.branch_id=nullif($3::text,'')::uuid)),
@@ -210,7 +214,7 @@ func (a *api) auditMutations(next http.Handler) http.Handler {
 }
 func (a *api) auditList(w http.ResponseWriter, r *http.Request) {
 	claims, _ := r.Context().Value(identityKey).(tokenClaims)
-	query := `SELECT a.id,a.action,a.entity_type,coalesce(a.request_id,''),coalesce(a.ip::text,''),a.created_at,coalesce(u.first_name,'System'),coalesce(c.name,'Tappix') FROM audit_logs a LEFT JOIN users u ON u.id=a.actor_id LEFT JOIN companies c ON c.id=a.company_id`
+	query := `SELECT a.id,a.action,a.entity_type,coalesce(a.request_id,''),coalesce(a.ip::text,''),a.created_at,coalesce(u.first_name,'System'),coalesce(c.name,'Tappix'),coalesce(a.after_data->>'reason','') FROM audit_logs a LEFT JOIN users u ON u.id=a.actor_id LEFT JOIN companies c ON c.id=a.company_id`
 	args := []any{}
 	if claims.Role != "super_admin" {
 		query += ` WHERE a.company_id=$1`
@@ -226,14 +230,14 @@ func (a *api) auditList(w http.ResponseWriter, r *http.Request) {
 	items := []map[string]any{}
 	for rows.Next() {
 		var id int64
-		var action, entity, requestID, user, company string
+		var action, entity, requestID, user, company, reason string
 		var ip string
 		var created time.Time
-		if err := rows.Scan(&id, &action, &entity, &requestID, &ip, &created, &user, &company); err != nil {
+		if err := rows.Scan(&id, &action, &entity, &requestID, &ip, &created, &user, &company, &reason); err != nil {
 			fail(w, 500, "DATABASE_ERROR", "Не удалось загрузить аудит")
 			return
 		}
-		items = append(items, map[string]any{"id": id, "action": action, "entityType": entity, "requestId": requestID, "ip": ip, "createdAt": created, "user": user, "company": company})
+		items = append(items, map[string]any{"id": id, "action": action, "entityType": entity, "requestId": requestID, "ip": ip, "createdAt": created, "user": user, "company": company, "reason": reason})
 	}
 	if rows.Err() != nil {
 		fail(w, 500, "DATABASE_ERROR", "Не удалось загрузить аудит")

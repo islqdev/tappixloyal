@@ -4,9 +4,13 @@ This runbook prepares and operates a real deployment. It does not claim that a s
 
 ## Current status
 
+The table below records the earlier infrastructure preparation. Before executing
+this runbook, close the blockers in the [2026-09-30 release review](release-readiness-2026-09-30.md).
+The current public-release verdict is NO-GO, not simply waiting for server access.
+
 | Area | Status | Evidence / blocker |
 |---|---|---|
-| Production deployment | READY FOR SERVER ACCESS | No host, DNS zone, registry access or approved domains were supplied. |
+| Production deployment | PREPARED, NOT APPROVED | Host/domain/registry, approved legal documents and final release evidence remain required. |
 | Poster | READY FOR CREDENTIALS | Adapter and automated tests exist; no real Poster token/account supplied. |
 | iiko | BLOCKED | No implemented adapter and no real account. |
 | Syrve | BLOCKED | No implemented adapter and no real account. |
@@ -25,10 +29,10 @@ This runbook prepares and operates a real deployment. It does not claim that a s
 
 ## Before first deployment
 
-1. Create an Ubuntu/Debian host with Docker Engine + Compose, firewall ports 22/80/443, and enough encrypted disk for uploads and monitoring.
+1. Create an Ubuntu/Debian host with Docker Engine + Compose and enough encrypted disk for uploads and monitoring. Follow the [network boundary checklist](runbooks/production-network.md): SSH only from an approved administrator source, public 80/443 only as required by the reviewed edge/certificate design, IPv4 and IPv6 covered.
 2. Point the approved application domain to the host. `APP_DOMAIN` is configuration, never compiled into the application.
 3. Provision PostgreSQL with TLS and automated provider snapshots, and Redis with authentication on private networking. Do not expose either to the Internet.
-4. Copy `.env.production.example` to `.env.production`, replace all `REQUIRED_*` values, set mode `0600`, and use immutable image tags produced by `Build production images`.
+4. Copy `.env.production.example` to `.env.production`, replace all `REQUIRED_*` values, set mode `0600`, and use `repository@sha256:...` references from the approved `release-images.json` artifact produced by `Build production images`. Tags named after a commit are still mutable.
 5. Create `infrastructure/secrets/metrics_token` from exactly `METRICS_TOKEN`, mode `0600`. It is gitignored.
 6. Generate independent secrets, for example `openssl rand -hex 32`; never reuse JWT, database, Redis, integration or metrics secrets.
 7. Leave all SMTP fields blank together and all WhatsApp fields blank together until credentials exist. A partially configured provider fails startup.
@@ -45,7 +49,13 @@ chmod 600 .env.production infrastructure/secrets/metrics_token
 sh infrastructure/scripts/deploy-production.sh .env.production
 ```
 
-The script refuses dirty code, mutable `latest` images, release/SHA mismatch, missing metrics secret, non-production mode and non-TLS PostgreSQL. It applies each migration transactionally before changing application containers, starts API/web, waits for internal health, then enables Caddy and verifies public HTTPS. Caddy handles HTTP-to-HTTPS and ACME renewal automatically.
+The script refuses dirty code, non-digest images, release/SHA mismatch, missing
+monitoring secrets, non-production mode, non-TLS PostgreSQL and unsafe resolved
+Compose networking. It pulls images before applying migrations, then starts
+monitoring and API/web, waits for internal health, enables Caddy and verifies
+public HTTPS. Caddy handles HTTP-to-HTTPS and ACME renewal. See the
+[release and rollback procedure](runbooks/release-and-rollback.md) for approval
+and schema-compatibility requirements. Passing local tests is not a deployment.
 
 After deployment record:
 
@@ -73,7 +83,11 @@ Enable MFA immediately. Create the pilot owner through the normal invitation/onb
 
 ## Monitoring and daily operations
 
-Prometheus is private and scrapes authenticated `/metrics`. Alerts cover API down, repeated 5xx, workers not ready and integration failures. Connect the existing organization alert receiver/Grafana after server access; no public dashboard is exposed by this stack.
+Prometheus is private and scrapes authenticated `/metrics`. Alerts cover API
+down, repeated 5xx, workers not ready and integration failures. The isolated
+Telegram outage/recovery drill passed; permanent monitoring and the off-host
+observer still need deployment. See [alerting](runbooks/tappix-alerts.md). Rotate
+the operations token shared in chat before deploying; no public dashboard is exposed.
 
 Daily operator check:
 
@@ -86,26 +100,44 @@ Also review Caddy certificate expiry/renewal logs, Prometheus active alerts, rec
 
 ## Backups and restore drill
 
-Install the provided systemd unit/timer, then verify it is active:
+Install the provided systemd unit/timer without enabling the timer yet:
 
 ```sh
 sudo cp infrastructure/systemd/tappix-backup.* /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable --now tappix-backup.timer
 sudo systemctl start tappix-backup.service
 sudo systemctl status tappix-backup.service tappix-backup.timer
 ```
 
-Backups are custom-format PostgreSQL dumps, mode `0600`, SHA-256 checked, daily with 14-day default local retention. Configure encrypted off-host replication or provider object storage before calling disaster recovery ready. At least monthly, restore the latest dump into a separate temporary database; never test restore over production:
+Backups are custom-format PostgreSQL dumps, mode `0600`, SHA-256 checked, with
+14-day default local retention. Configure and verify [encrypted offsite
+backups](runbooks/offsite-backups.md) and restore the downloaded archive before
+enabling `tappix-backup.timer`. Uploads/files are NOT included in the database
+dump and still need a coordinated backup/restore strategy. At least monthly,
+restore the latest dump into a separate temporary database; never test restore
+over production:
 
 ```sh
-RESTORE_TEST_DATABASE_URL='postgres://.../tappix_restore_test?sslmode=require' \
-  sh infrastructure/scripts/verify-production-backup.sh /var/backups/tappix/<latest.dump>
+sh infrastructure/scripts/verify-production-backup.sh /var/backups/tappix/<latest.dump>
 ```
+
+Requires Node.js 22+ and the local `postgres:17-alpine` image. The verifier refuses
+`RESTORE_TEST_DATABASE_URL`: it creates and removes its own labelled container,
+with no network, published ports or live credentials. It checks the checksum,
+migration history, critical tables and visit/reward company consistency. The
+verification database uses a 1 GiB tmpfs and 2 GiB memory cap; larger restores
+need a separately reviewed capacity change. Only restore trusted archives:
+[PostgreSQL warns that restoring a dump executes code from its source](https://www.postgresql.org/docs/17/app-pgrestore.html).
+
+`platform-launch-live.mjs` additionally freezes its synthetic source, creates a
+custom-format dump and compares critical-table row counts and content hashes
+after restoration. This proves the test data round trip, not off-host storage,
+production-scale recovery time, restored grants, or uploaded-file recovery.
 
 ## Rollback
 
-Keep `.env.production.rollback` with the previous immutable image tags and SHA. Application rollback is explicit:
+Keep `.env.production.rollback` with the previous immutable image digests and SHA,
+plus the reviewed runtime settings. Application rollback is explicit:
 
 ```sh
 CONFIRM_ROLLBACK=tappix sh infrastructure/scripts/rollback-production.sh .env.production.rollback
@@ -123,4 +155,4 @@ Migrations are not reversed automatically. Only additive/backward-compatible mig
 
 ## Release record
 
-For every release record: Git SHA, immutable API/web image digests, deployment UTC time, maximum migration version, health response, latest successful backup UTC time, active alerts, operator and rollback image tags.
+For every release record: Git SHA, immutable API/web image digests, deployment UTC time, maximum migration version, health response, latest successful offsite backup and restore UTC time, active alerts, operator and rollback image digests.

@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -30,10 +31,11 @@ type otpVerifyInput struct {
 	Code    string `json:"code"`
 }
 type otpRecord struct {
-	CustomerID string `json:"customerId"`
-	CompanyID  string `json:"companyId"`
-	CodeHash   string `json:"codeHash"`
-	Attempts   int    `json:"attempts"`
+	TelegramUserID int64  `json:"telegramUserId,omitempty"`
+	CustomerID     string `json:"customerId"`
+	CompanyID      string `json:"companyId"`
+	CodeHash       string `json:"codeHash"`
+	Attempts       int    `json:"attempts"`
 }
 
 var nonDigits = regexp.MustCompile(`\D`)
@@ -60,8 +62,8 @@ func (a *api) customerOTPRequest(w http.ResponseWriter, r *http.Request) {
 		fail(w, 503, "TELEGRAM_UNAVAILABLE", "Вход через Telegram временно недоступен")
 		return
 	}
-	var chatID int64
-	err := a.db.QueryRow(r.Context(), `SELECT c.id,c.company_id,l.chat_id FROM customers c JOIN companies co ON co.id=c.company_id AND co.status='active' JOIN telegram_customer_links l ON l.company_id=c.company_id AND l.customer_id=c.id WHERE co.slug=$1 AND regexp_replace(c.phone,'\D','','g')=$2 AND c.deleted_at IS NULL`, strings.ToLower(strings.TrimSpace(in.Company)), nonDigits.ReplaceAllString(in.Phone, "")).Scan(&customerID, &companyID, &chatID)
+	var chatID, telegramUserID int64
+	err := a.db.QueryRow(r.Context(), `SELECT c.id,c.company_id,l.chat_id,l.telegram_user_id FROM customers c JOIN companies co ON co.id=c.company_id AND co.status='active' JOIN telegram_customer_links l ON l.company_id=c.company_id AND l.customer_id=c.id WHERE co.slug=$1 AND regexp_replace(c.phone,'\D','','g')=$2 AND c.deleted_at IS NULL`, strings.ToLower(strings.TrimSpace(in.Company)), nonDigits.ReplaceAllString(in.Phone, "")).Scan(&customerID, &companyID, &chatID, &telegramUserID)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		fail(w, 503, "LOGIN_UNAVAILABLE", "Вход временно недоступен")
 		return
@@ -75,7 +77,7 @@ func (a *api) customerOTPRequest(w http.ResponseWriter, r *http.Request) {
 		}
 		code := fmt.Sprintf("%06d", int(buf[0])<<16|int(buf[1])<<8|int(buf[2]))
 		code = code[len(code)-6:]
-		record, _ := json.Marshal(otpRecord{CustomerID: customerID, CompanyID: companyID, CodeHash: otpHash(code)})
+		record, _ := json.Marshal(otpRecord{CustomerID: customerID, CompanyID: companyID, CodeHash: otpHash(code), TelegramUserID: telegramUserID})
 		if e := a.redis.Set(r.Context(), otpKey(in.Company, in.Phone), record, 5*time.Minute).Err(); e != nil {
 			fail(w, 500, "OTP_ERROR", "Не удалось сохранить код")
 			return
@@ -109,6 +111,15 @@ func (a *api) customerOTPVerify(w http.ResponseWriter, r *http.Request) {
 		fail(w, 401, "OTP_INVALID", "Неверный код")
 		return
 	}
+	if record.TelegramUserID > 0 {
+		proof := &guestWalletProof{"telegram", strconv.FormatInt(record.TelegramUserID, 10)}
+		valid, e := a.guestProofValid(r.Context(), record.CompanyID, record.CustomerID, proof)
+		if e != nil || !valid {
+			fail(w, 401, "OTP_INVALID", "Привязка Telegram изменилась. Запросите новый код")
+			return
+		}
+		r = withGuestWalletProof(r, proof.Provider, proof.Value)
+	}
 	access, refresh, err := a.issueTokens(r, record.CustomerID, record.CompanyID, "customer")
 	if err != nil {
 		fail(w, 500, "TOKEN_ERROR", "Не удалось создать сессию")
@@ -119,6 +130,9 @@ func (a *api) customerOTPVerify(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *api) sendWhatsAppOTP(r *http.Request, phone, code string) error {
+	if err := requirePaidEgress(); err != nil {
+		return err
+	}
 	if a.whatsappToken == "" || a.whatsappPhoneID == "" {
 		return fmt.Errorf("whatsapp is not configured")
 	}
@@ -145,6 +159,9 @@ func (a *api) sendWhatsAppOTP(r *http.Request, phone, code string) error {
 }
 
 func sendWhatsAppText(ctx context.Context, phone, message string) (string, error) {
+	if err := requirePaidEgress(); err != nil {
+		return "", err
+	}
 	token, phoneID := os.Getenv("WHATSAPP_ACCESS_TOKEN"), os.Getenv("WHATSAPP_PHONE_NUMBER_ID")
 	if token == "" || phoneID == "" {
 		return "", fmt.Errorf("whatsapp is not configured")

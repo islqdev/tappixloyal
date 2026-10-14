@@ -427,6 +427,14 @@ func (a *api) transitionReward(w http.ResponseWriter, r *http.Request, target st
 	defer tx.Rollback(r.Context())
 	tenant := companyID(r)
 	claims := identity(r)
+	var customerID, status string
+	var expires, reservedUntil *time.Time
+	err = tx.QueryRow(r.Context(), `SELECT customer_id,status,expires_at,reserved_until FROM customer_rewards WHERE company_id=$1 AND id=$2 FOR UPDATE`, tenant, r.PathValue("id")).Scan(&customerID, &status, &expires, &reservedUntil)
+	if err != nil {
+		fail(w, 404, "REWARD_NOT_FOUND", "Награда не найдена")
+		return
+	}
+	// A concurrent retry must see the transaction committed by the lock holder.
 	idempotency := strings.TrimSpace(in.IdempotencyKey)
 	if idempotency != "" {
 		idempotency = target + ":" + r.PathValue("id") + ":" + idempotency
@@ -436,16 +444,10 @@ func (a *api) transitionReward(w http.ResponseWriter, r *http.Request, target st
 			return
 		}
 	}
-	var customerID, status string
-	var expires, reservedUntil *time.Time
-	err = tx.QueryRow(r.Context(), `SELECT customer_id,status,expires_at,reserved_until FROM customer_rewards WHERE company_id=$1 AND id=$2 FOR UPDATE`, tenant, r.PathValue("id")).Scan(&customerID, &status, &expires, &reservedUntil)
-	if err != nil {
-		fail(w, 404, "REWARD_NOT_FOUND", "Награда не найдена")
-		return
-	}
 	now := time.Now()
 	if expires != nil && !expires.After(now) {
-		target = "expired"
+		fail(w, 409, "REWARD_INVALID_TRANSITION", "Награда недоступна или уже обработана")
+		return
 	}
 	status = effectiveRewardStatus(status, reservedUntil, now)
 	valid := false
@@ -540,6 +542,13 @@ func (a *api) transitionRewardDirect(w http.ResponseWriter, r *http.Request, tar
 	defer tx.Rollback(r.Context())
 	tenant := companyID(r)
 	claims := identity(r)
+	var customerID, status string
+	var expires, reserved *time.Time
+	if tx.QueryRow(r.Context(), `SELECT customer_id,status,expires_at,reserved_until FROM customer_rewards WHERE company_id=$1 AND id=$2 FOR UPDATE`, tenant, r.PathValue("id")).Scan(&customerID, &status, &expires, &reserved) != nil {
+		fail(w, 404, "REWARD_NOT_FOUND", "Награда не найдена")
+		return
+	}
+	// Keep replay lookup behind the same lock used by the POST endpoints.
 	idempotency := strings.TrimSpace(in.IdempotencyKey)
 	if idempotency != "" {
 		idempotency = target + ":" + r.PathValue("id") + ":" + idempotency
@@ -548,12 +557,6 @@ func (a *api) transitionRewardDirect(w http.ResponseWriter, r *http.Request, tar
 			write(w, 200, envelope{Success: true, Data: map[string]any{"id": existing, "status": target, "idempotentReplay": true}})
 			return
 		}
-	}
-	var customerID, status string
-	var expires, reserved *time.Time
-	if tx.QueryRow(r.Context(), `SELECT customer_id,status,expires_at,reserved_until FROM customer_rewards WHERE company_id=$1 AND id=$2 FOR UPDATE`, tenant, r.PathValue("id")).Scan(&customerID, &status, &expires, &reserved) != nil {
-		fail(w, 404, "REWARD_NOT_FOUND", "Награда не найдена")
-		return
 	}
 	now := time.Now()
 	status = effectiveRewardStatus(status, reserved, now)
@@ -574,7 +577,7 @@ func (a *api) transitionRewardDirect(w http.ResponseWriter, r *http.Request, tar
 	if target == "reserved" {
 		reservedUntil = now.Add(time.Duration(in.ReservationMinutes) * time.Minute)
 	}
-	_, err = tx.Exec(r.Context(), `UPDATE customer_rewards SET status=$3,reserved_at=CASE WHEN $3='reserved' THEN now() ELSE reserved_at END,reserved_until=$4,reserved_by=CASE WHEN $3='reserved' THEN $5 ELSE reserved_by END,redeemed_at=CASE WHEN $3='redeemed' THEN now() ELSE NULL END,redeemed_by=CASE WHEN $3='redeemed' THEN $5 ELSE NULL END,cancelled_at=CASE WHEN $3='cancelled' THEN now() ELSE NULL END,cancelled_by=CASE WHEN $3='cancelled' THEN $5 ELSE NULL END WHERE company_id=$1 AND id=$2`, tenant, r.PathValue("id"), target, reservedUntil, claims.Subject)
+	_, err = tx.Exec(r.Context(), `UPDATE customer_rewards SET status=$3::varchar,reserved_at=CASE WHEN $3::varchar='reserved' THEN now() ELSE reserved_at END,reserved_until=$4,reserved_by=CASE WHEN $3::varchar='reserved' THEN $5 ELSE reserved_by END,redeemed_at=CASE WHEN $3::varchar='redeemed' THEN now() ELSE NULL END,redeemed_by=CASE WHEN $3::varchar='redeemed' THEN $5 ELSE NULL END,cancelled_at=CASE WHEN $3::varchar='cancelled' THEN now() ELSE NULL END,cancelled_by=CASE WHEN $3::varchar='cancelled' THEN $5 ELSE NULL END WHERE company_id=$1 AND id=$2`, tenant, r.PathValue("id"), target, reservedUntil, claims.Subject)
 	if err == nil {
 		_, err = tx.Exec(r.Context(), `INSERT INTO reward_transactions(company_id,reward_id,customer_id,actor_id,operation,from_status,to_status,reason,idempotency_key) VALUES($1,$2,$3,$4,$5,$6,$5,$7,nullif($8,'')) ON CONFLICT(company_id,idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING`, tenant, r.PathValue("id"), customerID, claims.Subject, target, status, in.Reason, idempotency)
 	}

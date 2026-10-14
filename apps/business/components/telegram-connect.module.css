@@ -1,5 +1,6 @@
 .connection {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 14px;
   width: 100%;
@@ -16,7 +17,7 @@
   color: var(--guest-primary, var(--accent));
 }
 
-.copy { flex: 1; min-width: 0; }
+.copy { flex: 1 1 180px; min-width: 0; }
 .copy strong { display: block; font-size: 15px; }
 .copy p { margin: 4px 0 0; color: inherit; opacity: .76; font-size: 13px; line-height: 1.5; }
 .copy small { display: block; margin-top: 6px; color: var(--danger); }
@@ -27,12 +28,13 @@
   justify-content: center;
   gap: 8px;
   min-height: 44px;
-  padding: 0 14px;
+  max-width: 100%;
+  padding: 8px 14px;
   border-radius: 8px;
   font: inherit;
   font-size: 13px;
   font-weight: 700;
-  white-space: nowrap;
+  white-space: normal;
 }
 
 .connection button svg { width: 17px; height: 17px; }

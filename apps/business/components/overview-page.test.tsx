@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
 const api = vi.fn();
@@ -27,7 +27,7 @@ const trend = Array.from({ length: 30 }, (_, index) => ({
 
 const dashboard = {
   period: { label: "30 дней", from: "2026-08-01", to: "2026-08-30" },
-  metrics: { visits: 620, customers: 30, returning: 140, rewards: 15 },
+  metrics: { visits: 735, customers: 30, returning: 140, rewards: 15 },
   previous: { visits: 500, customers: 30, returning: 175, rewards: 0 },
   loyalty: { repeatRate: 42.4, redemptionRate: 61.8, closeToReward: 7, averageVisits: 3.25 },
   trend,
@@ -106,13 +106,71 @@ describe("OverviewPage", () => {
     api.mockReset();
   });
 
+  test("keeps four actual KPIs and owner actions above collapsed details", async () => {
+    respond();
+    render(<OverviewPage />);
+    const metrics = await screen.findByRole("region", { name: "Основные показатели" });
+    expect(within(metrics).getAllByRole("article")).toHaveLength(4);
+    expect(within(metrics).getAllByRole("article").map((item) => item.querySelector("small")?.textContent)).toEqual([
+      "Посещения", "Новые гости", "Награды", "Вернувшиеся гости",
+    ]);
+    expect(screen.getByRole("link", { name: "Открыть кассу" })).toHaveAttribute("href", "/scanner");
+    expect(screen.getByRole("link", { name: "Результаты рассылок" })).toHaveAttribute("href", "/campaigns");
+    const details = screen.getByText("Подробнее о бизнесе").closest("details")!;
+    expect(details).not.toHaveAttribute("open");
+    expect(within(details).getByText("Посещения по дням")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Подробнее о бизнесе"));
+    expect(details).toHaveAttribute("open");
+    expect(screen.getByRole("heading", { name: "Как клиенты возвращаются" })).toBeVisible();
+  });
+
+  test.each([null, undefined, NaN, Infinity, -1])("rejects invalid KPI %s without inventing a zero", async (visits) => {
+    api.mockImplementation((path: string) => Promise.resolve(path === "/branches" ? [] : { ...dashboard, metrics: { ...dashboard.metrics, visits } }));
+    render(<OverviewPage />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("обзор в неизвестном формате");
+    expect(screen.queryByRole("region", { name: "Основные показатели" })).not.toBeInTheDocument();
+  });
+
+  test("launch checklist requires true and marks the first incomplete step, not the completed count", async () => {
+    api.mockImplementation((path: string) => Promise.resolve(path === "/branches" ? [] : {
+      ...dashboard, onboarding: { program: "true", reward: false, device: true, testCustomer: true, launched: "false" },
+    }));
+    render(<OverviewPage />);
+    await screen.findByText("Подготовьте программу к первому гостю");
+    expect(screen.getByText("2 из 5 шагов выполнено")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Бизнес и программа" })).toHaveClass("is-current");
+    expect(screen.getByRole("link", { name: "QR или NFC" })).toHaveClass("is-done");
+    expect(screen.queryByRole("region", { name: "Основные показатели" })).not.toBeInTheDocument();
+  });
+
+  test("a slower previous selection cannot overwrite the current period", async () => {
+    let resolveOld!: (value: unknown) => void;
+    api.mockImplementation((path: string) => path === "/branches" ? Promise.resolve([])
+      : path.includes("period=30d") ? new Promise((resolve) => { resolveOld = resolve; })
+      : Promise.resolve({ ...dashboard, period: { ...dashboard.period, label: "Сегодня" }, metrics: { ...dashboard.metrics, visits: 4 } }));
+    render(<OverviewPage />);
+    fireEvent.click(screen.getByRole("radio", { name: "Сегодня" }));
+    expect(await screen.findByText("4")).toBeInTheDocument();
+    await act(async () => resolveOld(dashboard));
+    expect(screen.getByText("4")).toBeInTheDocument();
+    expect(screen.queryByText("735")).not.toBeInTheDocument();
+  });
+
+  test("missing secondary metrics stay unknown while the actual KPIs remain available", async () => {
+    api.mockImplementation((path: string) => Promise.resolve(path === "/branches" ? [] : { ...dashboard, loyalty: {} }));
+    render(<OverviewPage />);
+    await screen.findByText("735");
+    fireEvent.click(screen.getByText("Подробнее о бизнесе"));
+    expect(screen.getAllByText("Нет данных")).toHaveLength(4);
+  });
+
   test("показывает четыре KPI с пилюлями изменения и подписью направления", async () => {
     respond();
     render(<OverviewPage />);
 
     expect(await screen.findByText("Посещения")).toBeInTheDocument();
-    expect(screen.getByText("620")).toBeInTheDocument();
-    expect(screen.getByText("+24%")).toBeInTheDocument();
+    expect(screen.getByText("735")).toBeInTheDocument();
+    expect(screen.getByText("+47%")).toBeInTheDocument();
     expect(screen.getByText("Рост к прошлому периоду")).toBeInTheDocument();
     expect(screen.getByText("−20%")).toBeInTheDocument();
     expect(screen.getByText("Снижение к прошлому периоду")).toBeInTheDocument();
@@ -126,7 +184,7 @@ describe("OverviewPage", () => {
 
     // customers идёт по кругу 0,1,2 — диапазон 0…2, а не 10…39 из посещений.
     expect(
-      await screen.findByRole("img", { name: /Новые клиенты по дням.*от 0 до 2 в день/ }),
+      await screen.findByRole("img", { name: /Новые гости по дням.*от 0 до 2 в день/ }),
     ).toBeInTheDocument();
     expect(screen.getByRole("img", { name: /Посещения по дням.*от 10 до 39 в день/ })).toBeInTheDocument();
   });
@@ -140,6 +198,23 @@ describe("OverviewPage", () => {
     ).toBeInTheDocument();
   });
 
+  test.each(["2026-09-30", "2026-09-30T00:00:00Z"])("keeps the calendar bucket %s on September 30 in every browser timezone", async (date) => {
+    respond({
+      ...dashboard,
+      metrics: { ...dashboard.metrics, visits: 8 },
+      trend: [
+        { ...trend[0], date: "2026-09-29T00:00:00Z", visits: 2, value: 2 },
+        { ...trend[1], date, visits: 6, value: 6 },
+      ],
+    });
+    render(<OverviewPage />);
+
+    expect(await screen.findByRole("img", { name: /Посещения по дням.*всего 8, пик 6 — 30 сент\./ })).toBeInTheDocument();
+    expect(screen.getByText("Пик 6 — 30 сент.")).toBeInTheDocument();
+    expect(screen.getByText("30 сент.", { exact: true })).toBeInTheDocument();
+    expect(screen.getByText("29 сент.", { exact: true })).toBeInTheDocument();
+    expect(screen.queryByText("28 сент.", { exact: true })).not.toBeInTheDocument();
+  });
   test("KPI посещений и сумма дневного ряда описывают один период", async () => {
     const visits = trend.reduce((sum, point) => sum + point.visits, 0);
     respond({ ...dashboard, metrics: { ...dashboard.metrics, visits } });
@@ -155,6 +230,63 @@ describe("OverviewPage", () => {
 
     expect(await screen.findByText("За этот период посещений нет")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Открыть Staff Mode/ })).toHaveAttribute("href", "/scanner");
+    expect(screen.queryByText("Данные графика недоступны")).not.toBeInTheDocument();
+  });
+
+  test.each([
+    ["empty", []],
+    ["missing visit values", trend.map(({ date }) => ({ date }))],
+    ["partial values", trend.map((point, index) => index ? point : { date: point.date })],
+    ["non-finite values", trend.map((point) => ({ ...point, visits: NaN }))],
+    ["negative values", trend.map((point) => ({ ...point, visits: -1 }))],
+    ["invalid date", trend.map((point) => ({ ...point, date: "invalid" }))],
+    ["null point", [null]],
+    ["KPI mismatch", trend.map((point) => ({ ...point, visits: 0 }))],
+  ])("unavailable %s series never claims zero visits", async (_name, points) => {
+    api.mockImplementation((path: string) => Promise.resolve(path === "/branches" ? [] : { ...dashboard, trend: points }));
+    render(<OverviewPage />);
+
+    expect(await screen.findByText("Данные графика недоступны")).toBeInTheDocument();
+    expect(screen.getByText("735")).toBeInTheDocument();
+    expect(screen.queryByText("За этот период посещений нет")).not.toBeInTheDocument();
+    expect(screen.queryByRole("img", { name: /Посещения по дням.*всего/ })).not.toBeInTheDocument();
+  });
+
+  test("empty trend is unavailable even when the KPI is zero", async () => {
+    respond({ ...dashboard, metrics: { ...dashboard.metrics, visits: 0 }, trend: [] });
+    render(<OverviewPage />);
+    expect(await screen.findByText("Данные графика недоступны")).toBeInTheDocument();
+    expect(screen.queryByText("За этот период посещений нет")).not.toBeInTheDocument();
+  });
+
+  test.each([0, 4])("today supports a single confirmed bucket with %d visits", async (visits) => {
+    respond({ ...dashboard, period: { ...dashboard.period, label: "Сегодня" }, metrics: { ...dashboard.metrics, visits }, trend: [{ ...trend[0], visits, value: visits }] });
+    render(<OverviewPage />);
+    if (visits === 0) {
+      expect(await screen.findByText("За этот период посещений нет")).toBeInTheDocument();
+    } else {
+      expect(await screen.findByRole("img", { name: /Посещения по дням за период «Сегодня»: всего 4/ })).toBeInTheDocument();
+    }
+    expect(screen.queryByText("Данные графика недоступны")).not.toBeInTheDocument();
+  });
+
+  test("legacy value-only visits still render when their total matches", async () => {
+    api.mockImplementation((path: string) => Promise.resolve(path === "/branches" ? [] : { ...dashboard, trend: trend.map(({ date, value }) => ({ date, value })) }));
+    render(<OverviewPage />);
+    expect(await screen.findByRole("img", { name: /Посещения по дням.*всего 735/ })).toBeInTheDocument();
+  });
+
+  test("changing period and branch keeps graph and KPI on the returned selection", async () => {
+    respond();
+    render(<OverviewPage />);
+    await screen.findByText("735");
+    respond({ ...dashboard, period: { ...dashboard.period, label: "Сегодня" }, metrics: { ...dashboard.metrics, visits: 4 }, trend: [{ ...trend[0], visits: 4, value: 4 }] });
+    fireEvent.click(screen.getByRole("radio", { name: "Сегодня" }));
+    expect(await screen.findByRole("img", { name: /Посещения по дням за период «Сегодня»: всего 4/ })).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("combobox", { name: "Филиал" }), { target: { value: "b1" } });
+    expect(await screen.findByRole("img", { name: /Посещения по дням за период «Сегодня»: всего 4/ })).toBeInTheDocument();
+    expect(api).toHaveBeenLastCalledWith("/dashboard?period=today&branch=b1");
+    expect(screen.getByText("4")).toBeInTheDocument();
   });
 
   test("показывает охват метрик и правильную форму слова при выборе филиала", async () => {
@@ -168,7 +300,7 @@ describe("OverviewPage", () => {
     expect(await screen.findByText("1 действие")).toBeInTheDocument();
     fireEvent.change(screen.getByRole("combobox", { name: "Филиал" }), { target: { value: "b1" } });
 
-    expect(await screen.findByText("Новые клиенты · вся компания")).toBeInTheDocument();
+    expect(await screen.findByText("Новые гости · вся компания")).toBeInTheDocument();
     expect(screen.getByText("Награды · вся компания")).toBeInTheDocument();
     expect(screen.getByText("Показатели всей компании")).toBeInTheDocument();
   });
@@ -190,6 +322,10 @@ describe("OverviewPage", () => {
     expect(within(alert).getByText("Не удалось обновить обзор")).toBeInTheDocument();
     expect(within(alert).getByText("Нет связи с сервером")).toBeInTheDocument();
     expect(within(alert).getByRole("button", { name: /Повторить/ })).toBeInTheDocument();
+    expect(screen.queryByText("За этот период посещений нет")).not.toBeInTheDocument();
+    respond();
+    fireEvent.click(within(alert).getByRole("button", { name: /Повторить/ }));
+    expect(await screen.findByRole("img", { name: /Посещения по дням.*всего 735/ })).toBeInTheDocument();
   });
 
   test('ответ чужой формы даёт состояние ошибки, а не падение экрана', async () => {
@@ -219,8 +355,10 @@ describe("OverviewPage", () => {
     );
     render(<OverviewPage />);
 
-    expect(await screen.findByText('620')).toBeInTheDocument();
+    expect(await screen.findByText('735')).toBeInTheDocument();
     expect(screen.queryByRole('img', { name: /по дням/ })).not.toBeInTheDocument();
+    expect(screen.getByText("Данные графика недоступны")).toBeInTheDocument();
+    expect(screen.queryByText("За этот период посещений нет")).not.toBeInTheDocument();
   });
 
   test('onboarding: null не роняет экран', async () => {

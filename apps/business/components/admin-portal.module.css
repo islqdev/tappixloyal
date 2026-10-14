@@ -1,0 +1,40 @@
+.console :global(.confirm-backdrop) {
+  z-index: 1200;
+}
+.console :global(.confirm-dialog) textarea {
+  width: 100%;
+  margin-block: 8px;
+  padding: 12px;
+  border: 1px solid var(--border-default, #dce1e8);
+  border-radius: 8px;
+  background: #fff;
+  color: #20232a;
+  font: inherit;
+}
+.console :global(.platform-company-modal) > section {
+  max-height: 90dvh;
+  overflow-y: auto;
+}
+.console :global(.platform-table) button {
+  padding: 8px 12px;
+  color: #4b38bb;
+  cursor: pointer;
+}
+.console :global(.platform-toolbar) input {
+  color: #20232a;
+  background: #fff;
+}
+.console h1 {
+  letter-spacing: 0;
+}
+.console > aside nav button:not(:global(.current)):is(:hover, :focus-visible) {
+  background: #323734 !important;
+  color: #fff !important;
+}
+.console > aside nav button {
+  transition: none !important;
+}
+.console :global(.platform-company-modal) button:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}

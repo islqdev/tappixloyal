@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 	posintegration "github.com/tappix/platform/apps/api/internal/integration"
@@ -65,9 +67,10 @@ type customerInput struct {
 	Birthday  string `json:"birthday"`
 }
 type visitInput struct {
-	CustomerID string `json:"customerId"`
-	BranchID   string `json:"branchId"`
-	Comment    string `json:"comment"`
+	CustomerID     string `json:"customerId"`
+	BranchID       string `json:"branchId"`
+	Comment        string `json:"comment"`
+	IdempotencyKey string `json:"idempotencyKey"`
 }
 
 func New(db *pgxpool.Pool, redisClient *redis.Client, jwtSecret string) http.Handler {
@@ -173,6 +176,7 @@ func New(db *pgxpool.Pool, redisClient *redis.Client, jwtSecret string) http.Han
 	protected.Handle("PATCH /api/v1/devices/{id}", a.requireRoles(http.HandlerFunc(a.updateDevice), "company_owner"))
 	protected.Handle("DELETE /api/v1/devices/{id}", a.requireRoles(http.HandlerFunc(a.deleteDevice), "company_owner"))
 	protected.Handle("GET /api/v1/customer/me", a.requireRoles(http.HandlerFunc(a.customerMe), "customer"))
+	protected.Handle("GET /api/v1/customer/cards", a.requireRoles(http.HandlerFunc(a.customerCards), "customer"))
 	protected.Handle("PATCH /api/v1/customer/me", a.requireRoles(http.HandlerFunc(a.updateCustomerProfile), "customer"))
 	protected.Handle("GET /api/v1/customer/history", a.requireRoles(http.HandlerFunc(a.customerHistory), "customer"))
 	protected.Handle("GET /api/v1/customer/rewards", a.requireModule("loyalty", a.requireRoles(http.HandlerFunc(a.customerOwnRewards), "customer")))
@@ -194,11 +198,18 @@ func New(db *pgxpool.Pool, redisClient *redis.Client, jwtSecret string) http.Han
 	protected.Handle("PATCH /api/v1/admin/plans/{code}", a.requireRoles(http.HandlerFunc(a.adminUpdatePlan), "super_admin"))
 	protected.Handle("GET /api/v1/admin/users", a.requireRoles(http.HandlerFunc(a.adminUsers), "super_admin"))
 	protected.Handle("GET /api/v1/admin/analytics", a.requireRoles(http.HandlerFunc(a.adminPlatformAnalytics), "super_admin"))
+	protected.Handle("GET /api/v1/admin/activity", a.requireRoles(http.HandlerFunc(a.adminActivity), "super_admin"))
+	protected.Handle("GET /api/v1/admin/attention", a.requireRoles(http.HandlerFunc(a.adminAttention), "super_admin"))
+	protected.Handle("GET /api/v1/admin/companies/{id}/overview", a.requireRoles(http.HandlerFunc(a.adminCompanyOverview), "super_admin"))
+	protected.Handle("GET /api/v1/admin/directory", a.requireRoles(http.HandlerFunc(a.adminDirectory), "super_admin"))
 	protected.Handle("GET /api/v1/admin/customers", a.requireRoles(http.HandlerFunc(a.adminCustomers), "super_admin"))
 	protected.Handle("GET /api/v1/admin/companies/{id}", a.requireRoles(http.HandlerFunc(a.adminCompanyDetail), "super_admin"))
 	protected.Handle("PATCH /api/v1/admin/companies/{id}/subscription", a.requireRoles(http.HandlerFunc(a.adminUpdateSubscription), "super_admin"))
 	protected.Handle("PATCH /api/v1/admin/companies/{id}/status", a.requireRoles(http.HandlerFunc(a.adminUpdateCompanyStatus), "super_admin"))
 	protected.Handle("GET /api/v1/analytics", a.requirePermission("analytics.read", http.HandlerFunc(a.analytics)))
+	protected.Handle("GET /api/v1/analytics/summary", a.requirePermission("analytics.read", http.HandlerFunc(a.analyticsSummary)))
+	protected.Handle("GET /api/v1/analytics/sales-summary", a.requirePermission("analytics.read", http.HandlerFunc(a.analyticsSalesSummary)))
+	protected.Handle("GET /api/v1/analytics/audience", a.requirePermission("analytics.read", a.requirePermission("customers.read", http.HandlerFunc(a.analyticsAudience))))
 	protected.Handle("GET /api/v1/analytics/business", a.requirePermission("analytics.read", http.HandlerFunc(a.businessAnalytics)))
 	protected.Handle("GET /api/v1/analytics/outcomes", a.requirePermission("analytics.read", http.HandlerFunc(a.businessOutcomes)))
 	protected.Handle("GET /api/v1/analytics/bonus-liability", a.requirePermission("bonus_liability.read", http.HandlerFunc(a.bonusLiability)))
@@ -215,6 +226,7 @@ func New(db *pgxpool.Pool, redisClient *redis.Client, jwtSecret string) http.Han
 	protected.Handle("GET /api/v1/reports/runs/{id}/download", a.requirePermission("analytics.read", http.HandlerFunc(a.downloadReportRun)))
 	protected.Handle("POST /api/v1/loyalty/expire-bonuses", a.requireRoles(http.HandlerFunc(a.expireBonusLotsNow), "company_owner"))
 	protected.Handle("GET /api/v1/audit", a.requireRoles(http.HandlerFunc(a.auditList), "company_owner", "super_admin"))
+	protected.Handle("GET /api/v1/company/audit", a.requireRoles(http.HandlerFunc(a.auditList), "company_owner"))
 	protected.Handle("GET /api/v1/operation-approvals", a.requireRoles(http.HandlerFunc(a.listOperationApprovals), "company_owner"))
 	protected.Handle("POST /api/v1/operation-approvals/{id}/decision", a.requireRoles(http.HandlerFunc(a.decideOperationApproval), "company_owner"))
 	protected.Handle("GET /api/v1/settings/company", a.requireRoles(http.HandlerFunc(a.getCompanySettings), "company_owner"))
@@ -230,7 +242,7 @@ func New(db *pgxpool.Pool, redisClient *redis.Client, jwtSecret string) http.Han
 	protected.Handle("GET /api/v1/api-keys", a.requireModule("api", a.requireRoles(http.HandlerFunc(a.listAPIKeys), "company_owner")))
 	protected.Handle("POST /api/v1/api-keys", a.requireModule("api", a.requireRoles(http.HandlerFunc(a.createAPIKey), "company_owner")))
 	protected.Handle("DELETE /api/v1/api-keys/{id}", a.requireModule("api", a.requireRoles(http.HandlerFunc(a.revokeAPIKey), "company_owner")))
-	protected.Handle("POST /api/v1/upload", a.requirePermission("files.manage", http.HandlerFunc(a.uploadFile)))
+	protected.Handle("POST /api/v1/upload", a.requirePermission("files.manage", requestCapacity(4, http.HandlerFunc(a.uploadFile))))
 	protected.Handle("GET /api/v1/files", a.requirePermission("files.read", http.HandlerFunc(a.listFiles)))
 	protected.Handle("DELETE /api/v1/files/{id}", a.requireRoles(http.HandlerFunc(a.deleteFile), "company_owner"))
 	protected.Handle("GET /api/v1/settings/integrations", a.requireRoles(http.HandlerFunc(a.getIntegrations), "company_owner"))
@@ -266,7 +278,7 @@ func New(db *pgxpool.Pool, redisClient *redis.Client, jwtSecret string) http.Han
 	protected.Handle("POST /api/v1/partnerships/{id}/offers", a.requireModule("partnerships", a.requirePermission("partnerships.manage", http.HandlerFunc(a.createPartnershipOffer))))
 	protected.Handle("POST /api/v1/partnership-offers/redeem", a.requireModule("partnerships", a.requirePermission("partnerships.manage", http.HandlerFunc(a.redeemPartnershipOffer))))
 	mux.Handle("/api/v1/", a.authenticate(a.requireWritableSubscription(a.auditMutations(protected))))
-	return recoverer(cors(requestID(a.observe(a.rateLimit(csrfProtection(mux))))))
+	return recoverer(requestCapacity(128, cors(requestID(a.observe(a.rateLimit(csrfProtection(mux)))))))
 }
 
 func (a *api) health(w http.ResponseWriter, r *http.Request) {
@@ -527,6 +539,12 @@ func (a *api) createVisit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tenant := companyID(r)
+	idempotency := strings.TrimSpace(in.IdempotencyKey)
+	if idempotency != "" {
+		idempotency = fmt.Sprintf("manual-visit:%x", sha256.Sum256([]byte(idempotency)))
+	}
+	// Resolve the rule before taking a pool connection for the locked mutation.
+	points := a.pointsForEvent(r.Context(), tenant, "visit_created", 20)
 	tx, err := a.db.Begin(r.Context())
 	if err != nil {
 		fail(w, 500, "DATABASE_ERROR", "Не удалось начать операцию")
@@ -553,6 +571,33 @@ func (a *api) createVisit(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "DATABASE_ERROR", "Не удалось загрузить клиента")
 		return
 	}
+	// Replay under the customer lock, before either time-based visit limit.
+	if idempotency != "" {
+		var matches bool
+		var response map[string]any
+		err = tx.QueryRow(r.Context(), `SELECT
+			v.customer_id=$3 AND v.employee_id=$4 AND v.branch_id=$5 AND coalesce(v.comment,'')=$6,
+			e.properties->'response'
+			FROM visits v LEFT JOIN customer_events e ON e.company_id=v.company_id AND e.idempotency_key='visit:'||v.id::text
+			WHERE v.company_id=$1 AND v.idempotency_key=$2`, tenant, idempotency, in.CustomerID, claims.Subject, in.BranchID, in.Comment).Scan(&matches, &response)
+		if err == nil {
+			if !matches {
+				fail(w, 409, "IDEMPOTENCY_CONFLICT", "Ключ операции уже использован с другими параметрами")
+				return
+			}
+			if response == nil {
+				fail(w, 500, "VISIT_FAILED", "Не удалось загрузить результат предыдущего посещения")
+				return
+			}
+			response["idempotentReplay"] = true
+			write(w, 201, envelope{Success: true, Data: response})
+			return
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			fail(w, 500, "VISIT_FAILED", "Не удалось проверить предыдущее посещение")
+			return
+		}
+	}
 	var duplicate bool
 	if err = tx.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM visits WHERE company_id=$1 AND customer_id=$2 AND created_at>now()-interval '2 minutes')`, tenant, in.CustomerID).Scan(&duplicate); err != nil {
 		fail(w, 500, "DATABASE_ERROR", "Не удалось проверить последнее посещение")
@@ -575,16 +620,20 @@ func (a *api) createVisit(w http.ResponseWriter, r *http.Request) {
 		fail(w, 409, "VISIT_LIMIT_REACHED", "За 24 часа уже отмечено 5 посещений. Обратитесь к владельцу")
 		return
 	}
-	points := a.pointsForEvent(r.Context(), tenant, "visit_created", 20)
 	var visitID string
-	err = tx.QueryRow(r.Context(), `INSERT INTO visits(company_id,branch_id,customer_id,employee_id,points_added,comment) SELECT $1,b.id,$3,$4,$5,$6 FROM branches b WHERE b.company_id=$1 AND b.id=$2 AND b.deleted_at IS NULL RETURNING id`, tenant, in.BranchID, in.CustomerID, claims.Subject, points, in.Comment).Scan(&visitID)
+	err = tx.QueryRow(r.Context(), `INSERT INTO visits(company_id,branch_id,customer_id,employee_id,points_added,comment,idempotency_key) SELECT $1,b.id,$3,$4,$5,$6,nullif($7,'') FROM branches b WHERE b.company_id=$1 AND b.id=$2 AND b.deleted_at IS NULL RETURNING id`, tenant, in.BranchID, in.CustomerID, claims.Subject, points, in.Comment, idempotency).Scan(&visitID)
+	var conflict *pgconn.PgError
+	if errors.As(err, &conflict) && conflict.Code == "23505" && conflict.ConstraintName == "visits_company_id_idempotency_key_key" {
+		fail(w, 409, "IDEMPOTENCY_CONFLICT", "Ключ операции уже использован с другими параметрами")
+		return
+	}
 	if err == nil {
 		_, err = tx.Exec(r.Context(), `UPDATE customers SET total_visits=total_visits+1,total_points=total_points+$3,level=CASE WHEN total_visits+1>=50 THEN 'vip' WHEN total_visits+1>=25 THEN 'gold' WHEN total_visits+1>=10 THEN 'silver' ELSE 'basic' END,updated_at=now() WHERE company_id=$1 AND id=$2`, tenant, in.CustomerID, points)
 	}
-	if err == nil {
+	if err == nil && points > 0 {
 		var ledgerID string
 		err = tx.QueryRow(r.Context(), `INSERT INTO bonus_ledger(company_id,customer_id,visit_id,operation,amount,balance_after,description) VALUES($1,$2,$3,'credit',$4,$5,'Бонус за посещение') RETURNING id`, tenant, in.CustomerID, visitID, points, balance+points).Scan(&ledgerID)
-		if err == nil && points > 0 {
+		if err == nil {
 			err = posintegration.IssueBonusLot(r.Context(), tx, tenant, in.CustomerID, ledgerID, "", points)
 		}
 	}
@@ -596,8 +645,9 @@ func (a *api) createVisit(w http.ResponseWriter, r *http.Request) {
 			rewardName = fmt.Sprintf("%d наград", len(issued))
 		}
 	}
+	response := map[string]any{"id": visitID, "pointsAdded": points, "balance": balance + points, "totalVisits": visits + 1, "reward": rewardName}
 	if err == nil {
-		err = appendCustomerEvent(r, tx, tenant, in.CustomerID, "visit.completed", in.BranchID, "visit:"+visitID, map[string]any{"visitId": visitID, "pointsAdded": points, "totalVisits": visits + 1})
+		err = appendCustomerEvent(r, tx, tenant, in.CustomerID, "visit.completed", in.BranchID, "visit:"+visitID, map[string]any{"visitId": visitID, "pointsAdded": points, "totalVisits": visits + 1, "response": response})
 	}
 	if err == nil && visits+1 == 2 {
 		err = appendCustomerEvent(r, tx, tenant, in.CustomerID, "customer.returned", in.BranchID, "visit-return:"+visitID, map[string]any{"reason": "second_visit", "totalVisits": visits + 1})
@@ -615,7 +665,7 @@ func (a *api) createVisit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	logDomainEvent(r, "loyalty.visit.recorded", in.CustomerID, "visit_id", visitID, "branch_id", in.BranchID, "points_added", points)
-	write(w, 201, envelope{Success: true, Data: map[string]any{"id": visitID, "pointsAdded": points, "balance": balance + points, "totalVisits": visits + 1, "reward": rewardName}})
+	write(w, 201, envelope{Success: true, Data: response})
 }
 
 func (a *api) listBranches(w http.ResponseWriter, r *http.Request) {
@@ -719,7 +769,7 @@ func cors(next http.Handler) http.Handler {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Access-Control-Allow-Credentials", "true")
 		}
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-CSRF-Token")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-CSRF-Token, X-Tappix-Card")
 		w.Header().Set("Access-Control-Allow-Methods", "GET,POST,PATCH,DELETE,OPTIONS")
 		if r.Method == "OPTIONS" {
 			w.WriteHeader(204)
@@ -731,7 +781,7 @@ func cors(next http.Handler) http.Handler {
 func requestID(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := r.Header.Get("X-Request-ID")
-		if id == "" {
+		if len(id) == 0 || len(id) > 64 || strings.ContainsAny(id, "\r\n\t") {
 			id = strconv.FormatInt(time.Now().UnixNano(), 36)
 		}
 		w.Header().Set("X-Request-ID", id)

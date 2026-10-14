@@ -89,11 +89,11 @@ export function SubscriptionPage() {
           <section className="pricing-section" id="plans">
             <div className="pricing-heading">
               <span>ТАРИФЫ TAPPIX</span>
-              <h2>Выберите возможности под ваш рост</h2>
+              <h2>Тариф под задачи заведения</h2>
               <p>
-                Единые цены для сайта и Billing. Годовая оплата экономит стоимость двух месяцев.
+                Начните с одной точки. Несколько филиалов и нагрузку согласуем до подключения.
               </p>
-              <div className="billing-switch" role="group" aria-label="Период оплаты"><button className={!annual ? "active" : ""} onClick={() => setAnnual(false)}>Ежемесячно</button><button className={annual ? "active" : ""} onClick={() => setAnnual(true)}>За год <small>2 месяца бесплатно</small></button></div>
+              <div className="billing-switch" role="group" aria-label="Период оплаты"><button aria-pressed={!annual} className={!annual ? "active" : ""} onClick={() => setAnnual(false)}>Ежемесячно</button><button aria-pressed={annual} className={annual ? "active" : ""} onClick={() => setAnnual(true)}>За год</button></div>
             </div>
             <div className="pricing-grid">
               {plans.map((plan) => {
@@ -108,7 +108,8 @@ export function SubscriptionPage() {
                   >
                     {current && <b className="current-ribbon">Ваш тариф</b>}
                     <h3>{plan.name}</h3>
-                    <p>{plan.description}</p>
+                    <p>{presentation.description}</p>
+                    <p>{presentation.locations}</p>
                     <strong>
                       {(annual ? plan.annualPrice : plan.monthlyPrice).toLocaleString("ru-RU")} ₸{" "}
                       <small>/ {annual ? "год" : "месяц"}</small>

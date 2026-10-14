@@ -7,7 +7,7 @@ set -eu
 : "${BOOTSTRAP_ADMIN_PASSWORD:?BOOTSTRAP_ADMIN_PASSWORD is required}"
 [ ${#BOOTSTRAP_ADMIN_PASSWORD} -ge 16 ] || { echo "Bootstrap password must contain at least 16 characters" >&2; exit 2; }
 case "$BOOTSTRAP_ADMIN_PASSWORD" in Admin2026\!|Tappix2026\!|DocMed2026\!|*REQUIRED*|*changeme*) echo "Demo/placeholder password refused" >&2; exit 2;; esac
-case "$DATABASE_URL" in *sslmode=require*|*sslmode=verify-*) ;; *) echo "Production DATABASE_URL must require TLS" >&2; exit 2;; esac
+node infrastructure/scripts/validate-production-dsn.mjs
 
 docker run --rm -i -e DATABASE_URL postgres:17-alpine psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
   -v admin_email="$BOOTSTRAP_ADMIN_EMAIL" -v admin_password="$BOOTSTRAP_ADMIN_PASSWORD" <<'SQL'
