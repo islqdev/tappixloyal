@@ -8,7 +8,7 @@ const fixtures: Record<string, unknown> = {
   ...sharedFixtures,
   "/reports/schedules": [{ id: "dialog-report", name: "Тестовый отчёт", channel: "email", recipients: ["test@example.invalid"], frequency: "weekly", timezone: "Asia/Almaty", sendHour: 9, format: "pdf", active: true }],
   "/reports/runs": [],
-  "/audit": [],
+  "/company/audit": [],
   "/operation-approvals": [{ id: "dialog-approval", operation: "bonus.credit", amount: 5000, reason: "Проверка начисления", status: "pending", requestedAt: "2026-09-30T08:00:00Z", expiresAt: "2026-10-01T08:00:00Z", customerId: "dialog-customer", customer: "Тестовый клиент", branch: "Тестовый филиал", requester: "Тестовый сотрудник" }],
   "/risk-investigations": { items: [{ id: "dialog-risk", operation: "bonus.credit", ruleCode: "large_manual_adjustment", severity: "blocked", status: "open", reason: "Проверка крупного начисления", createdAt: "2026-09-30T08:00:00Z", customer: "Тестовый клиент", phone: "", branch: "Тестовый филиал", actor: "Тестовый сотрудник", resolution: "", metadata: {} }], summary: { open: 1, blocked: 1, reviewed30Days: 0 } },
   "/referrals/program": null,

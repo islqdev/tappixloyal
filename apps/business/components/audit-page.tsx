@@ -24,7 +24,7 @@ export function AuditPage() {
   const [saving,setSaving]=useState(false);
   const [msg, setMsg] = useState("");
   const decisionDialogRef=useDialogFocusTrap<HTMLFormElement>(Boolean(decision),()=>setDecision(null));
-  function load(){return Promise.all([api<Audit[]>("/audit"),api<OperationApproval[]>("/operation-approvals?status=pending")]).then(([audit,pending])=>{setItems(audit);setApprovals(pending)}).catch((e)=>setMsg(e.message))}
+  function load(){return Promise.all([api<Audit[]>("/company/audit"),api<OperationApproval[]>("/operation-approvals?status=pending")]).then(([audit,pending])=>{setItems(audit);setApprovals(pending)}).catch((e)=>setMsg(e.message))}
   useEffect(() => {void load()}, []);
   async function submitDecision(event:FormEvent<HTMLFormElement>){event.preventDefault();if(!decision)return;const data=new FormData(event.currentTarget);setSaving(true);setMsg("");try{await api(`/operation-approvals/${decision.id}/decision`,{method:"POST",body:JSON.stringify({decision:decision.value,reason:String(data.get("reason")||"")})});setDecision(null);await load()}catch(error){setMsg(error instanceof Error?error.message:"Не удалось сохранить решение")}finally{setSaving(false)}}
   return (
