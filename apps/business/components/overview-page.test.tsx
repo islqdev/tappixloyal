@@ -215,7 +215,6 @@ describe("OverviewPage", () => {
     expect(screen.getByText("29 сент.", { exact: true })).toBeInTheDocument();
     expect(screen.queryByText("28 сент.", { exact: true })).not.toBeInTheDocument();
   });
-
   test("KPI посещений и сумма дневного ряда описывают один период", async () => {
     const visits = trend.reduce((sum, point) => sum + point.visits, 0);
     respond({ ...dashboard, metrics: { ...dashboard.metrics, visits } });

@@ -19,7 +19,6 @@ async function authRequest<T extends APIResponse | Response>(operation: () => Pr
   await sleep((seconds + 1) * 1000);
   return operation();
 }
-
 export async function registerCustomer(page: Page) {
   const baseURL = process.env.E2E_BASE_URL ?? "http://localhost:8088";
   const owner = await request.newContext({ baseURL });

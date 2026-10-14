@@ -49,7 +49,6 @@ test("link failure is recoverable without exposing provider details or removing 
   expect(fetch).toHaveBeenCalledTimes(3);
   expect(fetch.mock.calls.map(([,init])=>init.method)).toEqual(["GET","POST","POST"]);
 });
-
 test("offers Telegram when the bot is configured", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({ success: true, data: { configured: true, linked: false, subscribed: false } }) }));
   render(<TelegramConnect />);

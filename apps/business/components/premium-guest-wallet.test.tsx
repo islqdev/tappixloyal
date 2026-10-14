@@ -220,7 +220,6 @@ describe("PremiumGuestWallet hierarchy", () => {
     expect(screen.queryByText("Уже доступна")).not.toBeInTheDocument();
   });
 });
-
 test("restores the detailed wallet while retaining Telegram and the customer QR", async () => {
   const profile = { firstName: "Анна", company: "Dentline", companySlug: "dentline", points: 20, portal: {} };
   const wallet = {

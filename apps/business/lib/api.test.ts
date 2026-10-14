@@ -148,6 +148,7 @@ describe("api", () => {
   });
 });
 
+
 describe("checkApiCompatibility", () => {
   beforeEach(() => vi.stubGlobal("fetch", vi.fn()));
   afterEach(() => vi.unstubAllGlobals());

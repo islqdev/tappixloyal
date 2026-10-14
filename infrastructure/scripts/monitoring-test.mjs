@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync, rmSync, chmodSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
@@ -10,6 +10,8 @@ import { setTimeout as sleep } from 'node:timers/promises';
 const root = resolve(import.meta.dirname, '../..');
 const config = join(root, 'infrastructure/monitoring');
 const work = mkdtempSync(join(tmpdir(), 'tappix-monitoring-test-'));
+// This directory contains synthetic fixtures only, read by non-root containers.
+chmodSync(work, 0o755);
 const containers = [];
 const messages = [];
 let responseMode = 'ok';

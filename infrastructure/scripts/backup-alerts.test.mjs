@@ -22,6 +22,8 @@ const metric = field => `tappix_backup_${field}_timestamp_seconds`;
 
 test('backup rules fire for failures, stale/offsite/missing/stuck states and clear on recovery', t => {
   const dir = mkdtempSync(join(tmpdir(), 'tappix-backup-rules-'));
+  // Promtool runs as nobody; Linux preserves the host directory permissions.
+  chmodSync(dir, 0o755);
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const defaults = {
     up: '1+0x2300', node_textfile_scrape_error: '0+0x2300',
