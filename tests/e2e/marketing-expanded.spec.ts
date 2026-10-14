@@ -88,9 +88,9 @@ for (const theme of ["light", "dark"] as const) {
   });
 }
 
-test("tablet and wide layouts keep navigation and hero within the viewport", async ({ page }, testInfo) => {
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  for (const width of [768, 959, 960, 1024, 1100, 1101, 1920]) {
+for (const width of [768, 959, 960, 1024, 1100, 1101, 1920]) {
+  test(`${width}px layout keeps navigation and hero within the viewport`, async ({ page }, testInfo) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
     await page.setViewportSize({ width, height: 1024 });
     await page.goto("/welcome");
     await page.evaluate(() => document.fonts.ready);
@@ -123,5 +123,5 @@ test("tablet and wide layouts keep navigation and hero within the viewport", asy
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await testInfo.attach(`tablet-${width}`, { body: await page.screenshot({ fullPage: true }), contentType: "image/png" });
-  }
-});
+  });
+}

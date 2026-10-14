@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
-import { loginAsOwner } from "./helpers/session";
+import { openSettledPage, ownerStorageState } from "./helpers/business-page";
 
 // Every business route reachable from the shell. The happy-path spec checks a
 // handful of screens in the middle of a user journey; this sweep is the gate
@@ -32,16 +32,18 @@ const routes = [
   "/onboarding",
 ] as const;
 
-test("every business page is free of WCAG A/AA violations", async ({ page }) => {
-  test.slow();
-  await loginAsOwner(page);
+let ownerState: Awaited<ReturnType<typeof ownerStorageState>>;
+test.beforeAll(async ({ browser, baseURL }) => { ownerState = await ownerStorageState(browser, baseURL); });
+test.use({ storageState: async ({}, use) => { await use(ownerState); } });
 
-  const failures: string[] = [];
-  for (const route of routes) {
-    await page.goto(route);
-    // The shell renders immediately and fills in from the API; wait for the
-    // network to settle so axe sees the same DOM a user would.
-    await page.waitForLoadState("networkidle");
+for (const route of routes) {
+  test(`${route}: business page is free of WCAG A/AA violations`, async ({ page }) => {
+    const auditResponse = route === "/audit"
+      ? page.waitForResponse(response => new URL(response.url()).pathname === "/api/v1/company/audit")
+      : null;
+    await openSettledPage(page, route);
+    if (auditResponse) expect((await auditResponse).status()).toBe(200);
+    const failures: string[] = [];
 
     const results = await new AxeBuilder({ page })
       .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
@@ -59,7 +61,6 @@ test("every business page is free of WCAG A/AA violations", async ({ page }) => 
         `${route} — ${violation.id} (${violation.impact}, ${violation.nodes.length} шт.): ${violation.help}\n${detail}`,
       );
     }
-  }
-
-  expect(failures, `\n${failures.join("\n")}\n`).toEqual([]);
-});
+    expect(failures, `\n${failures.join("\n")}\n`).toEqual([]);
+  });
+}
