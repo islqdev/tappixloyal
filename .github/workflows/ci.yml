@@ -235,6 +235,7 @@ jobs:
         if: matrix.viewport == 'desktop'
         env:
           TAPPIX_LAUNCH_LIVE: isolated
+          TAPPIX_LAUNCH_AUDIT: "1"
           TAPPIX_LAUNCH_PROXY: caddy
         run: |
           docker pull caddy:2.10-alpine
