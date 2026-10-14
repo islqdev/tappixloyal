@@ -4,7 +4,11 @@
 .product-shell .customer-dialog-frame { width: min(460px, 100%); }
 .product-shell .report-dialog-frame { width: min(570px, 100%); }
 .product-shell .approval-dialog-frame { width: min(440px, 100%); }
-.product-shell .risk-dialog-frame { width: min(520px, 100%); }
+.product-shell .risk-dialog-bg { grid-template-columns: minmax(0, 1fr); }
+.product-shell .risk-dialog-frame { width: min(520px, 100%); min-width: 0; }
+.product-shell .risk-dialog fieldset span { min-width: 0; grid-template-columns: 20px minmax(0, 1fr); }
+.product-shell .risk-dialog footer { flex-wrap: wrap; }
+.product-shell .risk-dialog footer button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .product-shell .customer-dialog-frame .sheet,
 .product-shell .approval-dialog-frame .approval-dialog {
   max-height: calc(100dvh - 40px);

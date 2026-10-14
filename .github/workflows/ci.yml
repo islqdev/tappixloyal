@@ -187,8 +187,12 @@ jobs:
 
   browser-e2e:
     runs-on: ubuntu-latest
-    # Five viewports plus real authentication journeys that honor Retry-After.
-    timeout-minutes: 45
+    # Each viewport gets its own database and real rate-limit budget.
+    strategy:
+      fail-fast: false
+      matrix:
+        viewport: [desktop, mobile-320, mobile-375, mobile-390, mobile-430]
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
 
@@ -224,9 +228,11 @@ jobs:
       - name: Run browser E2E
         env:
           E2E_BASE_URL: http://localhost:8088
-        run: npm run test:e2e
+          E2E_PROJECT: ${{ matrix.viewport }}
+        run: npm run test:e2e -- --project="$E2E_PROJECT"
 
       - name: Verify real guest workflow and isolated backup restore
+        if: matrix.viewport == 'desktop'
         env:
           TAPPIX_LAUNCH_LIVE: isolated
           TAPPIX_LAUNCH_PROXY: caddy
@@ -242,12 +248,12 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.viewport }}
           path: playwright-report/
           retention-days: 7
 
       - name: Upload isolated launch and restore evidence (no database dumps)
-        if: always()
+        if: always() && matrix.viewport == 'desktop'
         uses: actions/upload-artifact@v4
         with:
           name: isolated-launch-restore
