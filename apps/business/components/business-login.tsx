@@ -2,7 +2,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
-import { Eye, EyeOff, LockKeyhole } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, Eye, EyeOff, LockKeyhole } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { QRCodeSVG } from "qrcode.react";
 import { csrfHeaders } from "@/lib/csrf";
@@ -43,7 +43,21 @@ export function BusinessLogin() {
 		router.replace(result.user.role === "super_admin" ? "/admin" : result.user.role === "employee" ? "/scanner" : "/");
     } catch (error) { setMsg(error instanceof Error ? error.message : "Не удалось войти"); } finally { setLoading(false); }
   }
-  async function enableMfa(e:FormEvent<HTMLFormElement>){e.preventDefault();setLoading(true);setMsg("");setMsgIsSuccess(false);try{const code=String(new FormData(e.currentTarget).get("code")||"");await request("/auth/mfa/enable?aud=platform",{code},"platform");router.replace("/admin")}catch(error){setMsg(error instanceof Error?error.message:"Не удалось включить MFA")}finally{setLoading(false)}}
+  async function enableMfa(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setLoading(true); setMsg(""); setMsgIsSuccess(false);
+    try {
+      const code = String(new FormData(e.currentTarget).get("code") || "");
+      await request("/auth/mfa/enable?aud=platform", { code }, "platform");
+      setMfaSetup(null);
+      setMfaChallenge("");
+      setPendingCredentials({ email: "", password: "" });
+      setMsgIsSuccess(true);
+      setMsg("MFA включена. Войдите снова с паролем и кодом из приложения.");
+    } catch (error) {
+      setMsg(error instanceof Error ? error.message : "Не удалось включить MFA");
+    } finally { setLoading(false); }
+  }
   async function forgot(e: FormEvent<HTMLFormElement>) {
     e.preventDefault(); setLoading(true); setMsg(""); setMsgIsSuccess(false);
     try { await request("/auth/forgot-password", { email: String(new FormData(e.currentTarget).get("email") || "") }); setMsgIsSuccess(true); setMsg("Если аккаунт существует, ссылка отправлена на email. Она действует 30 минут."); }
@@ -55,7 +69,18 @@ export function BusinessLogin() {
     try { await request("/auth/reset-password", { token: resetToken, newPassword: password }); window.history.replaceState({}, "", "/login"); setMode("login"); setMsgIsSuccess(true); setMsg("Пароль изменён. Теперь войдите с новым паролем."); }
     catch (error) { setMsg(error instanceof Error ? error.message : "Не удалось изменить пароль"); } finally { setLoading(false); }
   }
-  return <div className="business-login"><nav className="login-public-nav" aria-label="Навигация"><Link href="/welcome">На главную</Link><Link href="/welcome/pricing">Подключить Tappix</Link></nav><section><div className="login-art"><div className="portal-logo"><Image className="product-mark" src="/tappix-mark.png" alt="" aria-hidden width={32} height={32} priority/>Tappix</div><div className="login-context"><small className="login-kicker">Платформа лояльности</small><h1>Клиенты возвращаются.<br />Бизнес растёт.</h1><p>Один спокойный рабочий экран для программы, сотрудников и результатов.</p><ul><li>Запустите программу за несколько минут</li><li>Покажите клиенту понятную карту</li></ul></div><small>© 2026 Tappix Platform</small></div>
+  return <div className="business-login">
+    <nav className="login-public-nav" aria-label="Навигация">
+      <Link className="login-nav-brand" href="/welcome" aria-label="Tappix — на главную">
+        <Image src="/tappix-mark.png" alt="" aria-hidden width={32} height={32} priority />
+        <span>Tappix</span>
+      </Link>
+      <div className="login-nav-actions">
+        <Link className="login-nav-back" href="/welcome"><ArrowLeft size={16} aria-hidden="true" />На главную</Link>
+        <Link className="login-nav-connect" href="/welcome/pricing">Подключить Tappix<ArrowUpRight size={16} aria-hidden="true" /></Link>
+      </div>
+    </nav>
+    <section><div className="login-art"><div className="portal-logo"><Image className="product-mark" src="/tappix-mark.png" alt="" aria-hidden width={32} height={32} priority/>Tappix</div><div className="login-context"><small className="login-kicker">Платформа лояльности</small><h1>Клиенты возвращаются.<br />Бизнес растёт.</h1><p>Один спокойный рабочий экран для программы, сотрудников и результатов.</p><ul><li>Запустите программу за несколько минут</li><li>Покажите клиенту понятную карту</li></ul></div><small>© 2026 Tappix Platform</small></div>
     {mode === "login" && !mfaSetup && <form onSubmit={submit}><span className="login-lock"><LockKeyhole /></span><h2>{mfaChallenge?"Подтвердите вход":"Вход в Tappix"}</h2><p>{mfaChallenge?"Откройте приложение-аутентификатор и введите текущие шесть цифр.":"Введите данные владельца или сотрудника."}</p>{msg && <div className={msgIsSuccess ? "login-notice" : "login-error"} role={msgIsSuccess ? "status" : "alert"}>{msg}</div>}{!mfaChallenge&&<><label>Email<input name="email" type="email" autoComplete="email" required /></label><label>Пароль<div className="password-field"><input name="password" type={show ? "text" : "password"} autoComplete="current-password" required /><button type="button" aria-label={show ? "Скрыть пароль" : "Показать пароль"} onClick={() => setShow(!show)}>{show ? <EyeOff /> : <Eye />}</button></div></label></>}{mfaChallenge&&<><label>Код подтверждения<input name="mfaCode" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} placeholder="000 000" required autoFocus/></label><button className="login-text-action" type="button" onClick={()=>{setMfaChallenge("");setPendingCredentials({email:"",password:""});setMsg("")}}>Войти другим аккаунтом</button></>}<button className="login-submit" disabled={loading}>{loading ? "Проверяем…" : "Продолжить"}</button>{!mfaChallenge&&<button className="login-text-action" type="button" onClick={() => { setMode("forgot"); setMsg(""); }}>Забыли пароль?</button>}</form>}
     {mode === "login" && mfaSetup && <form onSubmit={enableMfa}><span className="login-lock"><LockKeyhole /></span><h2>Защитите Platform Console</h2><p>MFA обязательна для владельца платформы. Отсканируйте QR в приложении-аутентификаторе.</p>{msg&&<div className={msgIsSuccess ? "login-notice" : "login-error"} role={msgIsSuccess ? "status" : "alert"}>{msg}</div>}<div className="mfa-setup-qr"><QRCodeSVG value={mfaSetup.otpauthUri} size={168}/></div><details><summary>Ввести ключ вручную</summary><code>{mfaSetup.secret}</code></details><label>Код из приложения<input name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required autoFocus/></label><button className="login-submit" disabled={loading}>{loading?"Проверяем…":"Включить MFA и продолжить"}</button></form>}
     {mode === "forgot" && <form onSubmit={forgot}><span className="login-lock"><LockKeyhole /></span><h2>Восстановление пароля</h2><p>Отправим одноразовую ссылку на email владельца или сотрудника.</p>{msg && <div className={msgIsSuccess ? "login-notice" : "login-error"} role={msgIsSuccess ? "status" : "alert"}>{msg}</div>}<label>Email<input name="email" type="email" autoComplete="email" required autoFocus /></label><button className="login-submit" disabled={loading}>{loading ? "Отправляем…" : "Получить ссылку"}</button><button className="login-text-action" type="button" onClick={() => { setMode("login"); setMsg(""); }}>Вернуться ко входу</button></form>}

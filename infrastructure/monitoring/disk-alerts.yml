@@ -1,0 +1,31 @@
+groups:
+  - name: tappix-disk
+    rules:
+      - alert: TappixDiskSpaceLow
+        expr: tappix_disk_available_bytes{job="tappix-backups"} / tappix_disk_size_bytes{job="tappix-backups"} < 0.1
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Tappix filesystem has less than 10 percent free space"
+          runbook_url: "docs/runbooks/disk-monitoring.md"
+      - alert: TappixDiskSpaceCritical
+        expr: tappix_disk_available_bytes{job="tappix-backups"} / tappix_disk_size_bytes{job="tappix-backups"} < 0.05
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "Tappix filesystem has less than 5 percent free space"
+          runbook_url: "docs/runbooks/disk-monitoring.md"
+      - alert: TappixDiskInodesCritical
+        expr: (tappix_disk_inodes_free{job="tappix-backups"} / tappix_disk_inodes{job="tappix-backups"} < 0.05) and on(job, instance, target) (tappix_disk_inodes{job="tappix-backups"} > 0)
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "Tappix filesystem has less than 5 percent free inodes"
+          runbook_url: "docs/runbooks/disk-monitoring.md"
+      - alert: TappixDiskMonitoringMissing
+        expr: absent(tappix_disk_last_success_timestamp_seconds{job="tappix-backups"}) or (time() - tappix_disk_last_success_timestamp_seconds{job="tappix-backups"} > 600)
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "Tappix disk statistics are missing or stale"
+          runbook_url: "docs/runbooks/disk-monitoring.md"

@@ -24,7 +24,11 @@ test("new visitors can navigate public pages on desktop and mobile", async ({ br
           errors.length = 0;
           const response = await page.goto(path);
           if (path === "/") await expect(page).toHaveURL(/\/welcome$/);
-          if (path === "/login") await expect(page.getByRole("link", { name: "На главную" })).toBeVisible();
+          if (path === "/login") {
+            const home = page.getByRole("link", { name: "Tappix — на главную", exact: true });
+            await expect(home).toBeVisible();
+            await expect(home).toHaveAttribute("href", "/welcome");
+          }
           if (path === "/join/invalid-audit-token") await expect(page.getByRole("link", { name: "Войти в свою карту" })).toBeVisible();
           await expect(page.locator("body")).toBeVisible();
           await page.waitForLoadState("networkidle");

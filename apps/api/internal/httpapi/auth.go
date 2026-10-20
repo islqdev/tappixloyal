@@ -26,6 +26,7 @@ type refreshInput struct {
 	RefreshToken string `json:"refreshToken"`
 }
 type tokenClaims struct {
+	CompanyEpochs    map[string]int64  `json:"-"`
 	WalletProof      *guestWalletProof `json:"-"`
 	Subject          string            `json:"sub"`
 	CompanyID        string            `json:"companyId"`
@@ -36,6 +37,7 @@ type tokenClaims struct {
 	ExpiresAt        int64             `json:"exp"`
 }
 type sessionData struct {
+	CompanyEpochs     map[string]int64  `json:"companyEpochs,omitempty"`
 	WalletProof       *guestWalletProof `json:"walletProof,omitempty"`
 	UserID            string            `json:"userId"`
 	CompanyID         string            `json:"companyId"`
@@ -56,9 +58,10 @@ func (a *api) login(w http.ResponseWriter, r *http.Request) {
 	}
 	var userID, firstName, lastName, role, hash string
 	var mfaEnabled bool
+	var authEpoch int64
 	var mfaSecret *string
 	var nullableCompany *string
-	err := a.db.QueryRow(r.Context(), `SELECT u.id,u.company_id,u.first_name,u.last_name,u.role,u.password_hash,u.mfa_enabled,u.mfa_secret FROM users u LEFT JOIN companies c ON c.id=u.company_id WHERE lower(u.email)=lower($1) AND u.status='active' AND u.deleted_at IS NULL AND (u.role='super_admin' OR c.status='active')`, strings.TrimSpace(in.Email)).Scan(&userID, &nullableCompany, &firstName, &lastName, &role, &hash, &mfaEnabled, &mfaSecret)
+	err := a.db.QueryRow(r.Context(), `SELECT u.id,u.company_id,u.first_name,u.last_name,u.role,u.password_hash,u.mfa_enabled,u.mfa_secret,u.auth_epoch FROM users u LEFT JOIN companies c ON c.id=u.company_id WHERE lower(u.email)=lower($1) AND u.status='active' AND u.deleted_at IS NULL AND (u.role='super_admin' OR c.status='active')`, strings.TrimSpace(in.Email)).Scan(&userID, &nullableCompany, &firstName, &lastName, &role, &hash, &mfaEnabled, &mfaSecret, &authEpoch)
 	if errors.Is(err, pgx.ErrNoRows) {
 		fail(w, 401, "INVALID_CREDENTIALS", "Неверный email или пароль")
 		return
@@ -85,7 +88,7 @@ func (a *api) login(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	r = r.WithContext(context.WithValue(r.Context(), authKey("credentialVersion"), tokenHash(hash)))
+	r = r.WithContext(context.WithValue(r.Context(), authKey("credentialVersion"), authCredentialVersion(hash, authEpoch)))
 	access, refresh, err := a.issueTokens(r, userID, companyID, role)
 	if err != nil {
 		fail(w, 500, "TOKEN_ERROR", "Не удалось создать сессию")
@@ -122,7 +125,7 @@ func (a *api) refresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var session sessionData
-	if json.Unmarshal(raw, &session) != nil || session.Version != 1 || session.SessionID == "" || (session.Role != "customer" && session.CredentialVersion == "") {
+	if json.Unmarshal(raw, &session) != nil || session.Version != 1 || session.SessionID == "" || ((session.Role != "customer" || session.WalletProof != nil) && session.CredentialVersion == "") {
 		fail(w, 401, "INVALID_REFRESH_TOKEN", "Сессия повреждена")
 		return
 	}
@@ -279,7 +282,7 @@ func (a *api) authenticate(next http.Handler) http.Handler {
 		}
 		if claims.SupportSessionID != "" {
 			var active bool
-			_ = a.db.QueryRow(r.Context(), `SELECT revoked_at IS NULL AND expires_at>now() FROM support_sessions WHERE id=$1 AND actor_id=$2 AND company_id=$3`, claims.SupportSessionID, claims.Subject, claims.CompanyID).Scan(&active)
+			_ = a.db.QueryRow(r.Context(), `SELECT s.revoked_at IS NULL AND s.expires_at>now() AND s.company_auth_epoch=c.auth_epoch AND c.status='active' AND c.deleted_at IS NULL FROM support_sessions s JOIN companies c ON c.id=s.company_id WHERE s.id=$1 AND s.actor_id=$2 AND s.company_id=$3`, claims.SupportSessionID, claims.Subject, claims.CompanyID).Scan(&active)
 			if !active {
 				fail(w, 401, "SUPPORT_SESSION_EXPIRED", "Сессия поддержки завершена")
 				return

@@ -19,6 +19,9 @@ Existing local stacks, database records and real provider credentials were not c
 | Network timeouts | Headers 5s; body 30s; response 60s; idle 60s |
 | Database | Pool maximum 20; connect 5s; statement 30s; lock 5s; idle transaction 30s |
 | Redis | Pool 20; connect 3s; read/write/pool wait 2s |
+| Upload storage (2026-10-20, pending deployment) | 250 MiB / 1,000 active files per company; 2 GiB / 8,000 active files globally; atomic check and insert under a PostgreSQL advisory lock |
+| Customer CSV (2026-10-20, pending deployment) | 10,000 rows by default, 16 MiB output, 30s query context; one export per tenant and two global database slots; overflow rejects before sending CSV |
+| Report queue (2026-10-20, pending deployment) | 100 queued/processing jobs per company, 1,000 globally; admission serialized across replicas; at most 20 recipients per report, including existing schedules at delivery |
 
 Rate-limit checks are atomic. IP/group rejections do not consume global admission.
 Global admission blocks new per-IP keys once exhausted. Random paths cannot
@@ -85,7 +88,7 @@ Setting it to true removes that block. Do not enable it before the owner supplie
 the budget, actual providers/tariffs and approved hard-stop controls. No new paid
 provider, AI scan, auto-top-up or autoscaling was enabled during this task.
 
-No monthly GB egress cutoff, database/upload disk quota, AI account cap or total
+No monthly GB egress cutoff, filesystem/database disk quota, AI account cap or total
 hosting spend ceiling has been configured. Request/CPU/memory limits do not cap
 bandwidth billing or an external provider invoice. Before launch:
 
@@ -98,6 +101,27 @@ bandwidth billing or an external provider invoice. Before launch:
 4. Keep credentials per service, narrowly scoped and out of browser bundles.
    If any real key was ever published, revoke/rotate it; deleting a file alone
    does not invalidate the key or remove it from Git history.
+
+The new upload limits account for active `files` records, not orphan files,
+temporary files, tombstone rows, backup archives or database volume growth.
+Failed physical deletion does not release quota. A crash between filesystem and
+database operations still needs reconciliation; this is not a filesystem quota.
+The defaults are conservative pilot settings, not a promised tariff allowance.
+Configure them in the API environment using `UPLOAD_COMPANY_MAX_BYTES`,
+`UPLOAD_TOTAL_MAX_BYTES`, `UPLOAD_COMPANY_MAX_FILES`, `UPLOAD_TOTAL_MAX_FILES`,
+`EXPORT_MAX_ROWS`, `REPORT_COMPANY_QUEUE_LIMIT`, `REPORT_TOTAL_QUEUE_LIMIT`.
+Zero/negative/invalid values fall back to defaults instead of disabling protection.
+`EXPORT_MAX_ROWS` cannot exceed 100,000; the 16 MiB byte cap still applies.
+All writer replicas must be upgraded together: old code does not acquire these
+locks. The current runtime role must retain visibility across tenants for global
+accounting; switching to tenant-scoped RLS requires a separate quota mechanism.
+
+Queue bounds limit pending work, not monthly sends or retained report artifacts.
+Finished records, schedules and notification history still need a retention
+policy. Campaign audience selection is capped at 500, and atomic draft claiming
+prevents concurrent requests from sending the same campaign twice; it does not
+limit the aggregate number of distinct campaigns. Keep paid egress disabled until
+durable cost reservations and provider hard caps are configured.
 
 ## DDoS and Alert Response
 

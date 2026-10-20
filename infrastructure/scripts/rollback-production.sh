@@ -7,6 +7,9 @@ echo "Rollback never reverses migrations automatically. Confirm the previous app
 [ "${CONFIRM_ROLLBACK:-}" = "tappix" ] || { echo "Set CONFIRM_ROLLBACK=tappix to continue" >&2; exit 2; }
 . infrastructure/scripts/release-common.sh
 release_preflight rollback
+# Old validators ignore auth_epoch and could revive unindexed legacy sessions.
+git cat-file -e "${RELEASE_SHA}:apps/api/migrations/000053_auth_epoch.up.sql" 2>/dev/null || refuse "Rollback target predates durable MFA session revocation; deploy a compatible patched release"
+git cat-file -e "${RELEASE_SHA}:apps/api/migrations/000054_company_auth_epoch.up.sql" 2>/dev/null || refuse "Rollback target predates durable company session revocation; deploy a compatible patched release"
 unset MIGRATION_DATABASE_URL
 release_network_preflight
 compose_checked pull api web

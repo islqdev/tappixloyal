@@ -35,10 +35,10 @@ func TestGuestWalletIntegration(t *testing.T) {
 	}
 	defer db.Close()
 	// Explicit disposable database only; do not point this fixture at application data.
-	_, err = db.Exec(ctx, `CREATE TABLE companies(id uuid PRIMARY KEY, name text,slug text,status text,deleted_at timestamptz);
+	_, err = db.Exec(ctx, `CREATE TABLE companies(id uuid PRIMARY KEY, name text,slug text,status text,deleted_at timestamptz,auth_epoch bigint NOT NULL DEFAULT 0);
  CREATE TABLE customers(id uuid PRIMARY KEY,company_id uuid,deleted_at timestamptz,total_points int,total_visits int);
- CREATE TABLE customer_verified_emails(company_id uuid,customer_id uuid,email text);
- CREATE TABLE telegram_customer_links(company_id uuid,customer_id uuid,telegram_user_id bigint);`)
+ CREATE TABLE customer_verified_emails(company_id uuid,customer_id uuid,email text,verified_at timestamptz NOT NULL DEFAULT now());
+ CREATE TABLE telegram_customer_links(company_id uuid,customer_id uuid,telegram_user_id bigint,linked_at timestamptz NOT NULL DEFAULT now());`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +48,7 @@ func TestGuestWalletIntegration(t *testing.T) {
 	companies := []string{"11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222", "33333333-3333-3333-3333-333333333333"}
 	ids := []string{"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", "cccccccc-cccc-cccc-cccc-cccccccccccc"}
 	for i, id := range ids {
-		if _, err = db.Exec(ctx, `INSERT INTO companies VALUES($1,$2,$2,'active',NULL)`, companies[i], "business-"+id[:1]); err != nil {
+		if _, err = db.Exec(ctx, `INSERT INTO companies(id,name,slug,status,deleted_at) VALUES($1,$2,$2,'active',NULL)`, companies[i], "business-"+id[:1]); err != nil {
 			t.Fatal(err)
 		}
 		if _, err = db.Exec(ctx, `INSERT INTO customers VALUES($1,$2,NULL,$3,$4)`, id, companies[i], 100*(i+1), i+1); err != nil {
@@ -60,10 +60,10 @@ func TestGuestWalletIntegration(t *testing.T) {
 			email = "other@example.test"
 			tg = 456
 		}
-		if _, err = db.Exec(ctx, `INSERT INTO customer_verified_emails VALUES($1,$2,$3)`, companies[i], id, email); err != nil {
+		if _, err = db.Exec(ctx, `INSERT INTO customer_verified_emails(company_id,customer_id,email) VALUES($1,$2,$3)`, companies[i], id, email); err != nil {
 			t.Fatal(err)
 		}
-		if _, err = db.Exec(ctx, `INSERT INTO telegram_customer_links VALUES($1,$2,$3)`, companies[i], id, tg); err != nil {
+		if _, err = db.Exec(ctx, `INSERT INTO telegram_customer_links(company_id,customer_id,telegram_user_id) VALUES($1,$2,$3)`, companies[i], id, tg); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -159,8 +159,8 @@ func TestGuestWalletIntegration(t *testing.T) {
 		if _, err = db.Exec(ctx, "DELETE FROM "+table+" WHERE customer_id=$1", ids[0]); err != nil {
 			t.Fatal(err)
 		}
-		if w = call(ids[1], selected); w.Code != 403 {
-			t.Fatal("revoked anchor accepted")
+		if w = call(ids[1], selected); w.Code != 401 {
+			t.Fatalf("revoked anchor session was not invalidated: %d", w.Code)
 		}
 		if _, err = db.Exec(ctx, "INSERT INTO "+table+"(company_id,customer_id,"+column+") VALUES($1,$2,$3)", companies[0], ids[0], value); err != nil {
 			t.Fatal(err)

@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url';
 const label = 'tappix.qa.backup-restore';
 const criticalTables = ['companies', 'users', 'customers', 'company_settings', 'loyalty_rules',
   'loyalty_programs', 'loyalty_program_versions', 'visits', 'customer_rewards',
-  'sales_transactions', 'customer_events', 'audit_logs', 'customer_verified_emails', 'telegram_customer_links'];
+  'sales_transactions', 'customer_events', 'audit_logs', 'customer_verified_emails', 'telegram_customer_links',
+  'bonus_ledger', 'customer_wheel_spins', 'files'];
 
 function docker(args) {
   try {
@@ -86,7 +87,8 @@ export function assertSnapshot(expected, actual) {
   }
 }
 
-export async function verifyBackup(path, expected, { registerCleanup } = {}) {
+export async function verifyBackup(path, expected, { registerCleanup, files, format = 'custom' } = {}) {
+  if (!['custom', 'sql.gz'].includes(format)) throw new Error('Unsupported backup format.');
   const archive = await verifyArchive(path);
   const name = `tappix-restore-${randomUUID()}`;
   let created = false;
@@ -102,10 +104,14 @@ export async function verifyBackup(path, expected, { registerCleanup } = {}) {
     docker(['rm', '--force', '--volumes', name]);
     created = false;
   };
-  const interrupted = () => { try { cleanup(); } finally { process.exit(130); } };
+  const interrupted = signal => { try { cleanup(); } finally { process.exit(signal === 'SIGTERM' ? 143 : 130); } };
+  // A caller registering cleanup owns signal handling for the entire operation.
+  // Exiting here would bypass its finally blocks (including extracted uploads).
   registerCleanup?.(cleanup);
-  process.once('SIGINT', interrupted);
-  process.once('SIGTERM', interrupted);
+  if (!registerCleanup) {
+    process.once('SIGINT', interrupted);
+    process.once('SIGTERM', interrupted);
+  }
   try {
     // A lost CLI response does not imply Docker failed to create the container.
     created = true;
@@ -120,10 +126,23 @@ export async function verifyBackup(path, expected, { registerCleanup } = {}) {
     }
     if (!ready) throw new Error('Disposable restore database did not become ready.');
     // Copy only this archive, never mount a host directory or pass live credentials.
-    docker(['cp', archive, `${name}:/tmp/archive.dump`]);
-    docker(['exec', name, 'pg_restore', '--no-owner', '--no-privileges', '--exit-on-error',
-      '--single-transaction', '-U', 'restore_check', '-d', 'restored', '/tmp/archive.dump']);
+    if (format === 'sql.gz') {
+      docker(['cp', archive, `${name}:/tmp/archive.sql.gz`]);
+      // Decompress fully before psql so gzip failures cannot be hidden by a pipe.
+      docker(['exec', name, 'sh', '-c',
+        'gzip -dc /tmp/archive.sql.gz > /tmp/archive.sql && exec psql -X -q -v ON_ERROR_STOP=1 --single-transaction -U restore_check -d restored -f /tmp/archive.sql']);
+    } else {
+      docker(['cp', archive, `${name}:/tmp/archive.dump`]);
+      docker(['exec', name, 'pg_restore', '--no-owner', '--no-privileges', '--exit-on-error',
+        '--single-transaction', '-U', 'restore_check', '-d', 'restored', '/tmp/archive.dump']);
+    }
     const snapshot = await databaseSnapshot(name, 'restore_check', 'restored');
+    if (files) {
+      const actual = JSON.parse(docker(psqlArgs(name, 'restore_check', 'restored',
+        `SELECT COALESCE(json_agg(json_build_object('name','uploads/'||storage_name,'size',size_bytes) ORDER BY storage_name),'[]') FROM files WHERE deleted_at IS NULL`)));
+      const wanted = files.map(({ name, size }) => ({ name, size })).sort((a,b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+      if (JSON.stringify(actual) !== JSON.stringify(wanted)) throw new Error('Restored database file inventory differs from the bundle.');
+    }
     if (expected) assertSnapshot(expected, snapshot);
     return { status: 'passed', sourceCompared: Boolean(expected), snapshot };
   } finally {
@@ -137,7 +156,8 @@ export async function verifyBackup(path, expected, { registerCleanup } = {}) {
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     if (process.env.RESTORE_TEST_DATABASE_URL) throw new Error('External restore targets are no longer accepted. Unset RESTORE_TEST_DATABASE_URL.');
-    console.log(JSON.stringify(await verifyBackup(process.argv[2]), null, 2));
+    const format = process.argv[3] === '--legacy-sql-gzip' ? 'sql.gz' : 'custom';
+    console.log(JSON.stringify(await verifyBackup(process.argv[2], undefined, { format }), null, 2));
   } catch (error) {
     console.error(error.code ? 'Backup file could not be read.' : error.message);
     process.exitCode = 1;

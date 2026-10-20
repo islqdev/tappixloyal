@@ -150,7 +150,7 @@ func TestPaidEgressReportRechecksEachWhatsAppRecipient(t *testing.T) {
 		calls++
 		t.Setenv("PAID_EGRESS_ENABLED", "false")
 	})
-	status, message := deliverReport(t.Context(), nil, "company", "run", "fixture-secret", "whatsapp", []string{"77001234567", "77001234568"}, "subject", reportData{}, []byte("report"), "report.txt", "text/plain")
+	status, message := sendReport(t.Context(), nil, "company", "run", "fixture-secret", "whatsapp", []string{"77001234567", "77001234568"}, "subject", reportData{}, []byte("report"), "report.txt", "text/plain", 0)
 	if status != "failed" || message != paidEgressUnavailableMessage || calls != 1 {
 		t.Fatal("report did not stop sending after paid egress was disabled")
 	}
@@ -192,7 +192,7 @@ func paidEgressReportError(ctx context.Context, channel string) string {
 	if channel == "whatsapp" {
 		recipient = "77001234567"
 	}
-	status, message := deliverReport(ctx, nil, "company", "run", "fixture-secret", channel, []string{recipient}, "subject", reportData{}, []byte("report"), "report.txt", "text/plain")
+	status, message := sendReport(ctx, nil, "company", "run", "fixture-secret", channel, []string{recipient}, "subject", reportData{}, []byte("report"), "report.txt", "text/plain", 0)
 	if status == "sent" {
 		return ""
 	}

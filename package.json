@@ -2,6 +2,7 @@
   "name": "tappix",
   "private": true,
   "scripts": {
+    "check:recovery": "node infrastructure/scripts/recovery-readiness.mjs",
     "dev": "npm --workspace @tappix/business run dev",
     "build": "npm --workspace @tappix/business run build",
     "lint": "npm --workspace @tappix/business run lint",
@@ -25,7 +26,7 @@
     "test:security": "sh infrastructure/scripts/security-test.sh",
     "test:deployment-security": "node --test infrastructure/scripts/build-context.test.mjs infrastructure/scripts/production-preflight.test.mjs infrastructure/scripts/deploy-production.test.mjs infrastructure/scripts/validate-production-dsn.test.mjs infrastructure/scripts/verify-production-backup.test.mjs infrastructure/scripts/check-production-network.test.mjs infrastructure/scripts/backup-offsite.test.mjs infrastructure/scripts/backup-status.test.mjs infrastructure/scripts/deterministic-analytics-cleanup.test.mjs",
     "test:lint-security": "node --test infrastructure/scripts/next-lint-glob.test.mjs",
-    "test:monitoring": "node --test infrastructure/scripts/backup-alerts.test.mjs && node infrastructure/scripts/monitoring-test.mjs",
+    "test:monitoring": "node --test infrastructure/scripts/backup-alerts.test.mjs infrastructure/scripts/disk-status.test.mjs infrastructure/scripts/disk-alerts.test.mjs && node infrastructure/scripts/monitoring-test.mjs",
     "test:backup": "archive=$(BACKUP_DIR=$(mktemp -d) sh infrastructure/scripts/backup-postgres.sh) && sh infrastructure/scripts/verify-backup.sh \"$archive\"",
     "test:e2e:install": "playwright install chromium",
     "db:seed-operations": "docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U tappix -d tappix < apps/api/migrations/000005_subscription_devices_demo.up.sql",

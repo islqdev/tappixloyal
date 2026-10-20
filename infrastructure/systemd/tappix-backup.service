@@ -1,5 +1,5 @@
 [Unit]
-Description=Tappix PostgreSQL production backup
+Description=Tappix coordinated database and uploads offsite backup
 Wants=network-online.target
 After=network-online.target docker.service
 
@@ -8,9 +8,11 @@ Type=oneshot
 WorkingDirectory=/opt/tappix
 EnvironmentFile=/opt/tappix/.env.production
 Environment=BACKUP_METRICS_DIR=/var/lib/tappix/backup-metrics
+Environment=BACKUP_SCOPE=full
+Environment=BACKUP_REQUIRE_OFFSITE=true
 StateDirectory=tappix/backup-metrics
 StateDirectoryMode=0755
-# Offsite is opt-in via a drop-in setting BACKUP_OFFSITE_ENV_FILE.
+# Do not enable before setting the image, upload volume, network and offsite file.
 # Credentials are parsed by the helper, never sourced as shell commands.
 ExecStart=/bin/sh /opt/tappix/infrastructure/scripts/backup-production.sh
 UMask=0077

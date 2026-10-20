@@ -82,7 +82,7 @@ try {
   writeFileSync(join(work, 'rules.json'), JSON.stringify({ rule_files: ['/etc/prometheus/probe-alerts.yml'], evaluation_interval: '1m', tests }));
   for (const file of ['prometheus.yml', 'prometheus-external.yml']) {
     console.log(docker('run', '--rm', '--entrypoint', '/bin/promtool',
-      ...['prometheus.yml', 'prometheus-external.yml', 'alerts.yml', 'probe-alerts.yml', 'backup-alerts.yml'].flatMap(name => ['-v', `${config}/${name}:/etc/prometheus/${name}:ro`]), '-v', `${work}/metrics:/run/secrets/metrics_token:ro`,
+      ...['prometheus.yml', 'prometheus-external.yml', 'alerts.yml', 'probe-alerts.yml', 'backup-alerts.yml', 'disk-alerts.yml'].flatMap(name => ['-v', `${config}/${name}:/etc/prometheus/${name}:ro`]), '-v', `${work}/metrics:/run/secrets/metrics_token:ro`,
       '-v', `${work}/targets.json:/etc/prometheus/public-targets.json:ro`,
       'prom/prometheus:v3.5.0', 'check', 'config', `/etc/prometheus/${file}`));
   }

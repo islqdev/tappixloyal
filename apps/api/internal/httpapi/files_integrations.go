@@ -1,14 +1,19 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 var allowedContentTypes = map[string]string{"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "application/pdf": ".pdf"}
@@ -53,8 +58,39 @@ func (a *api) uploadFile(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "FILE_ERROR", "Не удалось прочитать файл")
 		return
 	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	tx, err := a.db.Begin(ctx)
+	if err != nil {
+		fail(w, 503, "STORAGE_UNAVAILABLE", "Хранилище временно недоступно")
+		return
+	}
+	defer tx.Rollback(context.Background())
+	// All API replicas share this lock: quota check and insert must be atomic.
+	var locked bool
+	if err = tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(73119020,1)`).Scan(&locked); err != nil || !locked {
+		fail(w, 429, "STORAGE_BUSY", "Хранилище занято. Повторите загрузку")
+		return
+	}
+	var totalBytes, tenantBytes, totalFiles, tenantFiles int64
+	// Tombstones still consume disk capacity until physical cleanup is confirmed.
+	err = tx.QueryRow(ctx, `SELECT coalesce(sum(size_bytes),0),coalesce(sum(size_bytes) FILTER(WHERE company_id=$1),0),count(*),count(*) FILTER(WHERE company_id=$1) FROM files WHERE physically_deleted_at IS NULL`, companyID(r)).Scan(&totalBytes, &tenantBytes, &totalFiles, &tenantFiles)
+	if err != nil {
+		fail(w, 503, "STORAGE_UNAVAILABLE", "Не удалось проверить объём хранилища")
+		return
+	}
+	if header.Size > int64(configuredPositiveInt("UPLOAD_COMPANY_MAX_BYTES", 250<<20))-tenantBytes ||
+		header.Size > int64(configuredPositiveInt("UPLOAD_TOTAL_MAX_BYTES", 2<<30))-totalBytes ||
+		tenantFiles >= int64(configuredPositiveInt("UPLOAD_COMPANY_MAX_FILES", 1000)) ||
+		totalFiles >= int64(configuredPositiveInt("UPLOAD_TOTAL_MAX_FILES", 8000)) {
+		fail(w, 413, "STORAGE_QUOTA_EXCEEDED", "Лимит хранилища исчерпан. Удалите ненужные файлы или обратитесь в поддержку")
+		return
+	}
 	random := make([]byte, 20)
-	_, _ = rand.Read(random)
+	if _, err = rand.Read(random); err != nil {
+		fail(w, 500, "STORAGE_ERROR", "Не удалось сохранить файл")
+		return
+	}
 	storageName := hex.EncodeToString(random) + extension
 	directory := envValue("UPLOAD_DIR", "/data/uploads")
 	if err = os.MkdirAll(directory, 0750); err != nil {
@@ -76,7 +112,10 @@ func (a *api) uploadFile(w http.ResponseWriter, r *http.Request) {
 	}
 	claims, _ := r.Context().Value(identityKey).(tokenClaims)
 	var id string
-	err = a.db.QueryRow(r.Context(), `INSERT INTO files(company_id,uploaded_by,kind,original_name,storage_name,content_type,size_bytes) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id`, claims.CompanyID, claims.Subject, kind, filepath.Base(header.Filename), storageName, contentType, size).Scan(&id)
+	err = tx.QueryRow(ctx, `INSERT INTO files(company_id,uploaded_by,kind,original_name,storage_name,content_type,size_bytes) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id`, claims.CompanyID, claims.Subject, kind, filepath.Base(header.Filename), storageName, contentType, size).Scan(&id)
+	if err == nil {
+		err = tx.Commit(ctx)
+	}
 	if err != nil {
 		_ = os.Remove(destination)
 		fail(w, 500, "DATABASE_ERROR", "Не удалось зарегистрировать файл")
@@ -151,13 +190,53 @@ func (a *api) listFiles(w http.ResponseWriter, r *http.Request) {
 	write(w, 200, envelope{Success: true, Data: items})
 }
 func (a *api) deleteFile(w http.ResponseWriter, r *http.Request) {
-	var storage string
-	err := a.db.QueryRow(r.Context(), `UPDATE files SET deleted_at=now() WHERE company_id=$1 AND id=$2 AND deleted_at IS NULL RETURNING storage_name`, companyID(r), r.PathValue("id")).Scan(&storage)
+	tx, err := a.db.Begin(r.Context())
 	if err != nil {
+		fail(w, 503, "STORAGE_UNAVAILABLE", "Хранилище временно недоступно")
+		return
+	}
+	deleteFileInTransaction(w, r, tx, a.db.Exec)
+}
+
+func deleteFileInTransaction(w http.ResponseWriter, r *http.Request, tx pgx.Tx, recordCleanup func(context.Context, string, ...any) (pgconn.CommandTag, error)) {
+	defer tx.Rollback(context.Background())
+	var locked bool
+	if err := tx.QueryRow(r.Context(), `SELECT pg_try_advisory_xact_lock(73119020,1)`).Scan(&locked); err != nil || !locked {
+		fail(w, 429, "STORAGE_BUSY", "Хранилище занято. Повторите удаление")
+		return
+	}
+	var storage string
+	// Keep tombstones addressable so a failed physical cleanup can be retried.
+	err := tx.QueryRow(r.Context(), `SELECT storage_name FROM files WHERE company_id=$1 AND id=$2 FOR UPDATE`, companyID(r), r.PathValue("id")).Scan(&storage)
+	if errors.Is(err, pgx.ErrNoRows) {
 		fail(w, 404, "FILE_NOT_FOUND", "Файл не найден")
 		return
 	}
-	_ = os.Remove(filepath.Join(envValue("UPLOAD_DIR", "/data/uploads"), filepath.Base(storage)))
+	if err != nil {
+		fail(w, 500, "DATABASE_ERROR", "Не удалось завершить удаление")
+		return
+	}
+	_, err = tx.Exec(r.Context(), `UPDATE files SET deleted_at=coalesce(deleted_at,now()) WHERE company_id=$1 AND id=$2`, companyID(r), r.PathValue("id"))
+	if err == nil {
+		err = tx.Commit(r.Context())
+	}
+	if err != nil {
+		fail(w, 500, "DATABASE_ERROR", "Не удалось завершить удаление")
+		return
+	}
+	// Commit under the backup lock before unlinking. A backup starting after
+	// commit excludes this tombstone; a failed/uncertain commit retains the bytes.
+	if err = os.Remove(filepath.Join(envValue("UPLOAD_DIR", "/data/uploads"), filepath.Base(storage))); err != nil && !os.IsNotExist(err) {
+		fail(w, 500, "STORAGE_ERROR", "Файл скрыт, но очистка хранилища не завершена. Повторите удаление")
+		return
+	}
+	// Release quota only after unlink, using a separate committed statement.
+	// Failure leaves capacity reserved; retrying DELETE repairs the marker.
+	tag, err := recordCleanup(r.Context(), `UPDATE files SET physically_deleted_at=coalesce(physically_deleted_at,now()) WHERE company_id=$1 AND id=$2 AND storage_name=$3 AND deleted_at IS NOT NULL`, companyID(r), r.PathValue("id"), storage)
+	if err != nil || tag.RowsAffected() != 1 {
+		fail(w, 500, "DATABASE_ERROR", "Не удалось завершить удаление. Повторите удаление")
+		return
+	}
 	write(w, 200, envelope{Success: true, Data: map[string]bool{"deleted": true}})
 }
 func (a *api) getIntegrations(w http.ResponseWriter, r *http.Request) {

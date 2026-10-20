@@ -173,7 +173,15 @@ func (a *api) sendCampaign(w http.ResponseWriter, r *http.Request) {
 		fail(w, 409, "AUDIENCE_EMPTY", "В выбранном сегменте нет клиентов с подключённым каналом")
 		return
 	}
-	_, _ = a.db.Exec(r.Context(), `UPDATE marketing_campaigns SET status='sending',audience_count=$3 WHERE company_id=$1 AND id=$2`, companyID(r), id, len(audience))
+	claimed, err := a.db.Exec(r.Context(), `UPDATE marketing_campaigns SET status='sending',audience_count=$3 WHERE company_id=$1 AND id=$2 AND status='draft'`, companyID(r), id, len(audience))
+	if err != nil {
+		fail(w, 503, "CAMPAIGN_UNAVAILABLE", "Не удалось начать отправку")
+		return
+	}
+	if claimed.RowsAffected() != 1 {
+		fail(w, 409, "CAMPAIGN_ALREADY_SENT", "Кампания уже отправлялась")
+		return
+	}
 	sent, failed := 0, 0
 	holdout := 0
 	for _, x := range audience {

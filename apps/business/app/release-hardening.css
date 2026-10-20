@@ -1,15 +1,53 @@
 .login-public-nav {
-  position: absolute;
-  top: 16px;
-  left: 20px;
-  right: 20px;
+  width: min(1040px, 100%);
+  min-height: 48px;
   display: flex;
+  align-items: center;
   justify-content: space-between;
   gap: 16px;
-  flex-wrap: wrap;
 }
-.login-public-nav a { color: var(--ink); min-height: 44px; display: inline-flex; align-items: center; }
-.business-login { position: relative; padding-top: 76px; }
+.login-public-nav a {
+  color: var(--ink); min-height: 44px; display: inline-flex; align-items: center;
+  justify-content: center; gap: 8px; text-decoration: none; font-size: 14px;
+  font-weight: 600; line-height: 1.4; border-radius: 8px;
+  transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease;
+}
+.login-public-nav .login-nav-brand { gap: 10px; font-size: 23px; font-weight: 750; }
+.login-nav-brand img, .login-public-nav svg { flex-shrink: 0; }
+.login-nav-actions { display: flex; align-items: center; gap: 12px; }
+.login-public-nav .login-nav-back { padding: 0 12px; color: var(--ink-soft); }
+.login-public-nav .login-nav-connect { padding: 10px 16px; border: 1px solid var(--stroke); background: var(--paper); }
+.login-public-nav .login-nav-back:hover,
+.login-public-nav .login-nav-connect:hover { background: var(--brand-wash); color: var(--brand); }
+.login-public-nav a:focus-visible { outline: 2px solid var(--brand); outline-offset: 4px; }
+.business-login {
+  position: relative; display: flex; flex-direction: column; align-items: center;
+  justify-content: center; gap: 20px; padding: 32px 24px !important;
+}
+.business-login > section { min-height: 560px !important; border-radius: 16px !important; }
+.business-login h2, .login-art h1, .login-kicker { letter-spacing: 0 !important; }
+.login-art h1 { font-size: 40px !important; line-height: 1.15 !important; }
+.login-context { margin: auto 0; padding: 36px 0; }
+.login-art ul { padding-left: 18px; font-size: 14px; line-height: 1.6; }
+.login-art li + li { margin-top: 8px; }
+.business-login form { min-width: 0; padding: 40px !important; }
+.business-login .password-field input { padding-right: 48px; }
+@media (max-width: 760px) {
+  .business-login { justify-content: flex-start; padding: 20px 16px !important; gap: 24px; }
+  .business-login > section { min-height: 0 !important; max-width: 480px; }
+  .business-login form { min-height: 0; padding: 28px 24px !important; }
+  .login-public-nav { max-width: 480px; gap: 12px; }
+  .login-public-nav .login-nav-back { display: none; }
+  .login-public-nav .login-nav-connect { padding: 10px 12px; font-size: 13px; }
+  .login-public-nav .login-nav-brand { gap: 7px; font-size: 21px; }
+  .login-nav-actions { gap: 0; }
+}
+@media (max-width: 360px) {
+  .login-public-nav .login-nav-connect { padding: 10px 8px; gap: 4px; }
+  .login-public-nav .login-nav-brand { font-size: 19px; }
+  .business-login form { padding: 24px 20px !important; }
+}
+@media (prefers-reduced-motion: reduce) { .login-public-nav a { transition: none; } }
 .guest-recovery {
   max-width: 480px;
   margin: 48px auto;

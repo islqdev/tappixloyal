@@ -256,17 +256,8 @@ func validateOutboundURL(ctx context.Context, rawURL string) error {
 	if err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" || parsed.User != nil {
 		return errors.New("outbound webhook must use a public HTTPS URL")
 	}
-	addresses, err := net.DefaultResolver.LookupIPAddr(ctx, parsed.Hostname())
-	if err != nil || len(addresses) == 0 {
-		return errors.New("outbound webhook host cannot be resolved")
-	}
-	for _, address := range addresses {
-		ip := address.IP
-		if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() {
-			return errors.New("outbound webhook cannot target a private address")
-		}
-	}
-	return nil
+	_, err = (outboundDialer{lookup: net.DefaultResolver.LookupIPAddr}).addresses(ctx, parsed.Hostname())
+	return err
 }
 
 func (a *api) createOutboundWebhook(w http.ResponseWriter, r *http.Request) {

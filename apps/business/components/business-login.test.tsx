@@ -4,7 +4,15 @@ import { BusinessLogin } from "./business-login";
 
 const replace = vi.hoisted(() => vi.fn());
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace }) }));
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
+
+it("keeps branded public navigation and connection available on the login screen", () => {
+  render(<BusinessLogin />);
+  expect(screen.getByRole("link", { name: "Tappix — на главную" })).toHaveAttribute("href", "/welcome");
+  expect(screen.getByRole("link", { name: "На главную" })).toHaveAttribute("href", "/welcome");
+  expect(screen.getByRole("link", { name: "Подключить Tappix" })).toHaveAttribute("href", "/welcome/pricing");
+  expect(screen.getByRole("navigation", { name: "Навигация" })).toBeVisible();
+});
 
 it("requests the authenticator code without advertising a development bypass", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
@@ -16,5 +24,24 @@ it("requests the authenticator code without advertising a development bypass", a
   fireEvent.click(screen.getByRole("button", { name: "Продолжить" }));
   expect(await screen.findByLabelText("Код подтверждения")).toBeVisible();
   expect(screen.getByRole("alert")).not.toHaveTextContent(/000000|локальной версии/);
+  expect(replace).not.toHaveBeenCalled();
+});
+
+it("requires a fresh login after enabling MFA instead of reusing enrollment cookies", async () => {
+  const fetch = vi.fn()
+    .mockResolvedValueOnce({ json: async () => ({ success: true, data: { mfaSetupRequired: true } }) })
+    .mockResolvedValueOnce({ json: async () => ({ success: true, data: { secret: "TESTONLY", otpauthUri: "otpauth://totp/Test?secret=TESTONLY" } }) })
+    .mockResolvedValueOnce({ json: async () => ({ success: true, data: { enabled: true, reauthenticationRequired: true } }) });
+  vi.stubGlobal("fetch", fetch);
+  render(<BusinessLogin />);
+  fireEvent.change(screen.getByLabelText("Email"), { target: { value: "admin@example.test" } });
+  fireEvent.change(screen.getByLabelText("Пароль"), { target: { value: "test-password" } });
+  fireEvent.click(screen.getByRole("button", { name: "Продолжить" }));
+  fireEvent.change(await screen.findByLabelText("Код из приложения"), { target: { value: "123456" } });
+  fireEvent.click(screen.getByRole("button", { name: "Включить MFA и продолжить" }));
+  expect(await screen.findByRole("status")).toHaveTextContent("Войдите снова");
+  expect(screen.getByLabelText("Email")).toHaveValue("");
+  expect(screen.getByLabelText("Пароль")).toHaveValue("");
+  expect(screen.queryByLabelText("Код из приложения")).not.toBeInTheDocument();
   expect(replace).not.toHaveBeenCalled();
 });

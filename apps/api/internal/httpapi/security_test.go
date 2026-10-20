@@ -46,6 +46,30 @@ func TestSessionCookiePrefixSeparatesAudiences(t *testing.T) {
 	}
 }
 
+func TestCSRFHeaderCannotBypassCookieProtection(t *testing.T) {
+	for _, path := range []string{"/api/v1/customer/me", "/api/v1/admin/companies", "/api/v1/auth/refresh"} {
+		for _, header := range []string{"Basic ignored", "Bearer arbitrary", "anything"} {
+			r := httptest.NewRequest("POST", path, nil)
+			r.Header.Set("Authorization", header)
+			for _, cookie := range []string{"tappix_guest_access", "tappix_platform_access", "tappix_refresh"} {
+				r.AddCookie(&http.Cookie{Name: cookie, Value: "cookie-session"})
+			}
+			w := httptest.NewRecorder()
+			csrfProtection(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })).ServeHTTP(w, r)
+			if w.Code != 403 {
+				t.Errorf("%s with %s bypassed CSRF: %d", path, header, w.Code)
+			}
+		}
+	}
+	r := httptest.NewRequest("POST", "/api/v1/customers", nil)
+	r.Header.Set("Authorization", "Bearer api-client")
+	w := httptest.NewRecorder()
+	csrfProtection(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })).ServeHTTP(w, r)
+	if w.Code != 204 {
+		t.Fatal("cookie-free API client must remain supported")
+	}
+}
+
 func TestStaffCannotReachOwnerRoutes(t *testing.T) {
 	for _, role := range []string{"employee", "customer", "super_admin"} {
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/owner-only", nil)

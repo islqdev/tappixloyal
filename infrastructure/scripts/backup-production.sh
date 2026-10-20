@@ -6,6 +6,9 @@ set -eu
 : "${DATABASE_URL:?DATABASE_URL is required}"
 backup_dir="${BACKUP_DIR:-/var/backups/tappix}"
 retention_days="${BACKUP_RETENTION_DAYS:-14}"
+scope="${BACKUP_SCOPE:-database}"
+case "$scope" in database|full) ;; *) echo 'Invalid BACKUP_SCOPE' >&2; exit 2;; esac
+case "${BACKUP_REQUIRE_OFFSITE:-false}" in true|false) ;; *) echo 'Invalid BACKUP_REQUIRE_OFFSITE' >&2; exit 2;; esac
 timestamp=$(date -u +%Y%m%dT%H%M%SZ)
 case "$retention_days" in ''|*[!0-9]*) echo 'Invalid backup retention days' >&2; exit 2;; esac
 umask 077
@@ -65,11 +68,20 @@ if [ -n "${BACKUP_OFFSITE_ENV_FILE:-}" ]; then
   offsite_state=$(node "$offsite_script" check "$BACKUP_OFFSITE_ENV_FILE")
   case "$offsite_state" in enabled|disabled) ;; *) echo 'Invalid offsite preflight result' >&2; exit 1;; esac
 fi
+if [ "${BACKUP_REQUIRE_OFFSITE:-false}" = true ] && [ "$offsite_state" != enabled ]; then
+  echo 'External storage is required; local-only success is not allowed' >&2
+  exit 1
+fi
 work=$(mktemp -d "$backup_dir/.tappix-work-XXXXXXXX")
-target="$backup_dir/tappix-$timestamp-${work##*-}.dump"
+extension=dump
+[ "$scope" != full ] || extension=tar
+target="$backup_dir/tappix-$timestamp-${work##*-}.$extension"
 # Parse the URI into libpq environment variables; never put credentials in argv.
-if ! node "$offsite_script" dump > "$work/archive" 2>/dev/null; then
-  echo 'PostgreSQL dump failed; no backup success recorded' >&2
+dump() {
+  if [ "$scope" = full ]; then node "$offsite_script" bundle "$work"; else node "$offsite_script" dump; fi
+}
+if ! dump > "$work/archive" 2>/dev/null; then
+  echo 'PostgreSQL dump or full bundle failed; no backup success recorded' >&2
   exit 1
 fi
 test -s "$work/archive" || { echo 'PostgreSQL dump was empty' >&2; exit 1; }
@@ -81,7 +93,10 @@ chmod 0600 "$target.sha256"
 if [ "$offsite_state" = enabled ]; then
   node "$offsite_script" upload "$BACKUP_OFFSITE_ENV_FILE" "$target"
 fi
-# Prune every immediate entry so retention cannot descend into another job's files.
+# Successful backups replace only their own scope; database-only runs must not
+# age out full recovery points. Always retain the newly completed archive.
+# Prune immediate entries so retention cannot descend into another job's files.
 find "$backup_dir" ! -path "$backup_dir" -prune -type f \
-  \( -name 'tappix-*.dump' -o -name 'tappix-*.dump.sha256' \) -mtime "+$retention_days" -exec rm {} +
+  ! -path "$target" ! -path "$target.sha256" \
+  \( -name "tappix-*.$extension" -o -name "tappix-*.$extension.sha256" \) -mtime "+$retention_days" -exec rm {} +
 printf '%s\n' "$target"

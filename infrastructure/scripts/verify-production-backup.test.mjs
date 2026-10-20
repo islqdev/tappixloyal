@@ -1,11 +1,126 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, readFileSync, rmSync, realpathSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, realpathSync, existsSync, readdirSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
+import { gzipSync } from 'node:zlib';
 import { verifyArchive, restoreContainerArgs, assertSnapshot } from './verify-production-backup.mjs';
+
+function restoreFixture(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'tappix-restore-regression-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const work = join(dir, 'tmp');
+  mkdirSync(work);
+  symlinkSync(process.execPath, join(dir, 'node'));
+  const archive = join(dir, 'fixture.sql.gz');
+  const content = gzipSync('CREATE TABLE synthetic_fixture(id integer);');
+  writeFileSync(archive, content);
+  writeFileSync(`${archive}.sha256`, createHash('sha256').update(content).digest('hex'));
+  const log = join(dir, 'docker.jsonl');
+  writeFileSync(join(dir, 'docker'), `#!${process.execPath}
+    const fs = require('node:fs');
+    const args = process.argv.slice(2);
+    fs.appendFileSync(process.env.FAKE_DOCKER_LOG, JSON.stringify(args) + '\\n');
+    const interrupt = phase => {
+      if (process.env.CANCEL_PHASE === phase) process.kill(process.ppid, process.env.CANCEL_SIGNAL);
+    };
+    if (args[0] === 'compose') {
+      if (args.includes('psql') && args.includes('-Atc')) console.log('1');
+      else process.stdin.resume();
+    } else if (args[0] === 'run') {
+      const mount = args[args.indexOf('--mount') + 1];
+      const root = mount.split('source=')[1].split(',target=')[0] + '/new';
+      fs.mkdirSync(root + '/uploads', { recursive: true });
+      fs.writeFileSync(root + '/manifest.json', JSON.stringify({migration: 54, files: []}));
+      fs.writeFileSync(root + '/database.dump', 'synthetic dump');
+      fs.writeFileSync(root + '/uploads/plaintext', 'synthetic upload');
+      interrupt('extract');
+    } else if (args[0] === 'ps') {
+      console.log(args[args.indexOf('--filter') + 1].slice('name=^/'.length, -1));
+    } else if (args[0] === 'inspect') {
+      console.log(args.at(-1));
+    } else if (args[0] === 'rm') {
+      if (process.env.FAIL_DATABASE_CLEANUP && args.includes('--volumes')) process.exit(1);
+    } else if (['create', 'start', 'cp'].includes(args[0])) {
+    } else if (args[0] === 'exec') {
+      if (args.includes('pg_isready')) {
+        interrupt('ready');
+        if (process.env.CANCEL_PHASE === 'ready') process.exit(1);
+        console.log('accepting connections');
+      } else if (args.includes('pg_restore') || args.includes('sh')) {
+        if (process.env.FAIL_RESTORE) process.exit(1);
+      } else {
+        const sql = args.at(-1);
+        if (sql.startsWith('COPY')) { interrupt('fingerprint'); console.log('{}'); }
+        else if (sql.includes('schema_migrations')) console.log('54');
+        else if (sql.includes('json_agg')) console.log('[]');
+        else if (sql.includes('JOIN public.')) console.log('0');
+        else console.log('1');
+      }
+    } else process.exit(2);
+  `, { mode: 0o755 });
+  const env = { PATH: `${dir}:/usr/bin:/bin`, TMPDIR: work, FAKE_DOCKER_LOG: log,
+    TAPPIX_BACKUP_IMAGE: 'sha256:' + 'a'.repeat(64) };
+  const run = (script, overrides = {}) => spawnSync(script.endsWith('.sh') ? '/bin/sh' : process.execPath,
+    [`infrastructure/scripts/${script}`, archive], {
+      env: { ...env, ...overrides }, encoding: 'utf8', timeout: 15000, killSignal: 'SIGKILL',
+    });
+  const calls = () => readFileSync(log, 'utf8').trim().split('\n').map(JSON.parse);
+  return { dir, work, archive, run, calls };
+}
+
+test('legacy SQL verifier executes only inside a disposable network-none container', t => {
+  const f = restoreFixture(t);
+  const result = f.run('verify-backup.sh');
+  assert.equal(result.status, 0, result.stderr);
+  const calls = f.calls();
+  assert.ok(!calls.some(args => args.includes('compose')), 'must never access the source Compose cluster');
+  const create = calls.find(args => args[0] === 'create');
+  assert.ok(create, 'must create a disposable restore container');
+  assert.equal(create[create.indexOf('--network') + 1], 'none');
+  assert.ok(!create.some(arg => /publish|type=bind/.test(arg)));
+  const name = create[create.indexOf('--name') + 1];
+  assert.ok(calls.filter(args => args[0] === 'exec').every(args => args[1] === name));
+  assert.ok(calls.some(args => args[0] === 'exec' && args.some(arg => arg.includes('gzip -dc') && arg.includes('ON_ERROR_STOP=1'))));
+  assert.deepEqual(calls.at(-1), ['rm', '--force', '--volumes', name]);
+});
+
+test('legacy SQL restore failure removes the disposable container', t => {
+  const f = restoreFixture(t);
+  const result = f.run('verify-backup.sh', { FAIL_RESTORE: '1' });
+  assert.equal(result.status, 1, result.stderr);
+  assert.equal(f.calls().at(-1)[0], 'rm');
+});
+
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  for (const phase of ['extract', 'ready', 'fingerprint']) {
+    test(`full restore ${signal} during ${phase} removes plaintext and owned containers`, t => {
+      const f = restoreFixture(t);
+      const result = f.run('verify-full-backup.mjs', { CANCEL_SIGNAL: signal, CANCEL_PHASE: phase });
+      assert.ifError(result.error);
+      assert.equal(result.signal, null);
+      assert.equal(result.status, signal === 'SIGINT' ? 130 : 143, result.stderr);
+      assert.deepEqual(readdirSync(f.work), [], 'extracted database and uploads must be removed');
+      const calls = f.calls();
+      for (const args of calls.filter(args => ['run', 'create'].includes(args[0]))) {
+        const name = args[args.indexOf('--name') + 1];
+        assert.ok(calls.some(call => call[0] === 'rm' && call.includes(name)), `cleanup missing for ${name}`);
+      }
+    });
+  }
+}
+
+test('full restore removes plaintext even when database container cleanup fails', t => {
+  const f = restoreFixture(t);
+  const result = f.run('verify-full-backup.mjs', {
+    CANCEL_SIGNAL: 'SIGTERM', CANCEL_PHASE: 'ready', FAIL_DATABASE_CLEANUP: '1',
+  });
+  assert.ifError(result.error);
+  assert.notEqual(result.status, 0);
+  assert.deepEqual(readdirSync(f.work), []);
+});
 
 test('backup checksum is required and verified before Docker starts', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'tappix-backup-test-'));
@@ -32,6 +147,35 @@ test('matching counts with changed card contents fails verification', () => {
   const expected = { migrations: '000052', tables: { customers: { count: 2, sha256: 'abc' } } };
   assert.doesNotThrow(() => assertSnapshot(expected, structuredClone(expected)));
   assert.throws(() => assertSnapshot(expected, { ...expected, tables: { customers: { count: 2, sha256: 'def' } } }), /differ/i);
+});
+
+test('restore fingerprints include bonus ledger, wheel history and file metadata', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tappix-backup-coverage-'));
+  try {
+    writeFileSync(join(dir, 'docker'), `#!${process.execPath}
+      const sql = process.argv.at(-1);
+      if (sql.includes('schema_migrations')) console.log('000053');
+      else if (sql.includes('JOIN public.')) console.log('0');
+      else if (sql.startsWith('SELECT count')) console.log('1');
+      else if (sql.startsWith('COPY')) console.log(JSON.stringify({fixture: sql}));
+      else process.exit(2);
+    `, { mode: 0o755 });
+    const runner = `import { databaseSnapshot } from ${JSON.stringify(new URL('./verify-production-backup.mjs', import.meta.url).href)};
+      console.log(JSON.stringify(await databaseSnapshot('fixture','fixture','fixture')));`;
+    const result = spawnSync(process.execPath, ['--input-type=module', '--eval', runner], {
+      encoding: 'utf8', timeout: 15000, env: { ...process.env, PATH: dir },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const snapshot = JSON.parse(result.stdout);
+    for (const table of ['bonus_ledger', 'customer_wheel_spins', 'files']) {
+      assert.ok(snapshot.tables[table], `${table} missing from restore verification`);
+      assert.equal(snapshot.tables[table].count, 1);
+      assert.match(snapshot.tables[table].sha256, /^[a-f0-9]{64}$/);
+      const altered = structuredClone(snapshot);
+      altered.tables[table].sha256 = '0'.repeat(64);
+      assert.throws(() => assertSnapshot(snapshot, altered), /differ/i);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('legacy external restore target is refused before touching Docker', () => {

@@ -5,6 +5,7 @@ rule_files:
   - /etc/prometheus/alerts.yml
   - /etc/prometheus/probe-alerts.yml
   - /etc/prometheus/backup-alerts.yml
+  - /etc/prometheus/disk-alerts.yml
 alerting:
   alertmanagers:
     - static_configs:

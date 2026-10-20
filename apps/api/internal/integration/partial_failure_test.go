@@ -2,9 +2,9 @@ package integration
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 )
@@ -56,7 +56,7 @@ func TestPosterAdapterFailureModesReturnBeforeLocalImport(t *testing.T) {
 		defer server.Close()
 		adapter := NewPosterAdapter(&http.Client{Timeout: 1 * time.Millisecond}, server.URL)
 		connection := Connection{ID: "test-connection", CompanyID: "test-company", Credentials: map[string]string{"accessToken": "test-token"}}
-		if _, err := adapter.ImportTransactions(context.Background(), connection, "20260801"); err == nil || !strings.Contains(err.Error(), "Client.Timeout") {
+		if _, err := adapter.ImportTransactions(context.Background(), connection, "20260801"); !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("timeout was not propagated: %v", err)
 		}
 	})

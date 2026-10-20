@@ -63,8 +63,16 @@ func (a *api) customerRegister(w http.ResponseWriter, r *http.Request) {
 		fail(w, 422, "VALIDATION_ERROR", "Укажите имя, телефон и подтвердите согласие")
 		return
 	}
+	tx, err := a.db.Begin(r.Context())
+	if err != nil {
+		fail(w, 500, "DATABASE_ERROR", "Не удалось начать регистрацию")
+		return
+	}
+	defer tx.Rollback(r.Context())
 	var company, device, branch string
-	err := a.db.QueryRow(r.Context(), `UPDATE devices SET scans_count=scans_count+1,last_scanned_at=now() WHERE token=$1 AND is_active RETURNING company_id,id,coalesce(branch_id::text,'')`, in.Token).Scan(&company, &device, &branch)
+	// Coordinate registration with company blocking and device deactivation.
+	// SHARE (not KEY SHARE) also conflicts with status-only company updates.
+	err = tx.QueryRow(r.Context(), `SELECT d.company_id,d.id,coalesce(d.branch_id::text,'') FROM devices d JOIN companies c ON c.id=d.company_id WHERE d.token=$1 AND d.is_active AND c.status='active' AND c.deleted_at IS NULL FOR SHARE OF c FOR UPDATE OF d`, in.Token).Scan(&company, &device, &branch)
 	if errors.Is(err, pgx.ErrNoRows) {
 		fail(w, 404, "DEVICE_NOT_FOUND", "Ссылка регистрации недействительна")
 		return
@@ -73,17 +81,19 @@ func (a *api) customerRegister(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "DATABASE_ERROR", "Не удалось проверить ссылку регистрации")
 		return
 	}
+	if _, err = tx.Exec(r.Context(), `UPDATE devices SET scans_count=scans_count+1,last_scanned_at=now() WHERE id=$1 AND company_id=$2`, device, company); err != nil {
+		fail(w, 500, "DATABASE_ERROR", "Не удалось проверить ссылку регистрации")
+		return
+	}
 	pin := strings.TrimSpace(in.PIN)
 	if len(pin) < 4 {
 		pin = tokenHash(fmt.Sprintf("%s:%s:%d", company, in.Phone, time.Now().UnixNano()))[:12]
 	}
-	hash, _ := bcrypt.GenerateFromPassword([]byte(pin), bcrypt.DefaultCost)
-	tx, err := a.db.Begin(r.Context())
+	hash, err := bcrypt.GenerateFromPassword([]byte(pin), bcrypt.DefaultCost)
 	if err != nil {
-		fail(w, 500, "DATABASE_ERROR", "Не удалось начать регистрацию")
+		fail(w, 422, "VALIDATION_ERROR", "Не удалось обработать PIN")
 		return
 	}
-	defer tx.Rollback(r.Context())
 	var id string
 	var points int
 	var birthday any

@@ -1,0 +1,14 @@
+[Unit]
+Description=Tappix filesystem capacity metrics
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/opt/tappix
+ExecStart=/usr/bin/node /opt/tappix/infrastructure/scripts/disk-status.mjs /var/lib/tappix/backup-metrics /etc/tappix/disk-targets.json
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/tappix/backup-metrics
+TimeoutStartSec=30

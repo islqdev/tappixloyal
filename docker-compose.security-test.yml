@@ -32,4 +32,4 @@ services:
     depends_on:
       postgres: {condition: service_healthy}
       redis: {condition: service_healthy}
-    command: ["go", "test", "-count=1", "-v", "./internal/httpapi", "-run", "TestAuth(Logout|Uses|Reset|RateLimit|Revocation|DeleteSession|Support|Legacy|Employee|Redis)|TestCSRF|TestSessionCookie|TestStaffCannot|TestGuestSession|TestProductionCookies|TestCustomerOTPAtomic"]
+    command: ["go", "test", "-count=1", "-v", "./internal/httpapi", "./internal/integration", "-run", "TestAuth|TestMFA|TestReportWebhook|TestOutbound|TestWebhookTransport|TestPosterErrors|TestCSRF|TestSessionCookie|TestStaffCannot|TestGuestSession|TestProductionCookies|TestCustomerOTPAtomic"]

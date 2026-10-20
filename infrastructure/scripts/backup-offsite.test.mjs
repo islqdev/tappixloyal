@@ -12,6 +12,30 @@ const helper = resolve('infrastructure/scripts/backup-offsite.mjs');
 const remote = 's3:https://8.8.8.8/disposable-fixture';
 const lookup = async () => [{ address: '8.8.8.8', family: 4 }];
 
+test('scheduled backup refuses missing external storage instead of reporting local success', t => {
+ const f=fixture(t);f.env.BACKUP_REQUIRE_OFFSITE='true';delete f.env.BACKUP_OFFSITE_ENV_FILE;
+ const result=f.run();assert.notEqual(result.status,0);assert.equal(f.calls().length,0);
+});
+
+test('full backup requires a configured image and existing owned upload volume', t => {
+ const f=fixture(t);delete f.env.BACKUP_OFFSITE_ENV_FILE;f.env.BACKUP_SCOPE='full';
+ const result=f.run();assert.notEqual(result.status,0);assert.equal(readdirSync(f.backup).length,0);
+});
+
+test('full backup uploads a bundle, passes secrets only in environment, and mounts uploads read-only', t => {
+ const f=fixture(t);f.env.BACKUP_SCOPE='full';f.env.TAPPIX_BACKUP_IMAGE='sha256:'+'a'.repeat(64);
+ f.env.BACKUP_UPLOADS_VOLUME='fixture_uploads';f.env.BACKUP_COMPOSE_PROJECT='fixture';f.env.BACKUP_DOCKER_NETWORK='fixture_default';
+ f.fake('docker',`const fs=require('node:fs');const args=process.argv.slice(2);
+ fs.appendFileSync(${JSON.stringify(join(f.dir,'calls.jsonl'))},JSON.stringify({tool:'docker',args})+'\\n');
+ if(args[0]==='volume')console.log(JSON.stringify([{Labels:{'com.docker.compose.project':'fixture','com.docker.compose.volume':'tappix_uploads'}}]));
+ else if(args[0]==='run')process.stdout.write('synthetic-bundle');`);
+ const result=f.run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/\.tar\n$/);
+ const args=f.calls().find(c=>c.tool==='docker'&&c.args[0]==='run').args;
+ assert(args.includes('type=volume,source=fixture_uploads,target=/uploads,readonly'));
+ assert(args.includes('DATABASE_URL'));assert(!args.some(a=>a.includes('db-secret')));
+ assert(f.calls().some(c=>c.tool==='restic'&&c.args.includes('backup')));
+});
+
 test('database URI becomes libpq environment fields with decoded credentials and preserved TLS', () => {
   assert.deepEqual(databaseEnvironment('postgresql://user:p%40ss%3Aword@[2001:4860::1]:5433/my%20db?sslmode=verify-full&connect_timeout=10'), {
     PGHOST: '2001:4860::1', PGPORT: '5433', PGDATABASE: 'my db', PGUSER: 'user', PGPASSWORD: 'p@ss:word',
@@ -147,6 +171,62 @@ test('retention removes only expired immediate files and preserves nested or sym
   assert.equal(existsSync(sidecar), false);
   for (const path of [nestedDump, unrelated, outside, join(f.backup, 'tappix-link.dump')]) {
     assert.equal(existsSync(path), true, path);
+  }
+});
+
+for (const scope of ['database', 'full']) {
+  test(`${scope} success prunes only its own expired archive scope`, t => {
+    const f = fixture(t);
+    delete f.env.BACKUP_OFFSITE_ENV_FILE;
+    f.env.BACKUP_SCOPE = scope;
+    f.env.TAPPIX_BACKUP_IMAGE = 'sha256:' + 'a'.repeat(64);
+    f.env.BACKUP_UPLOADS_VOLUME = 'fixture_uploads';
+    f.env.BACKUP_COMPOSE_PROJECT = 'fixture';
+    f.env.BACKUP_DOCKER_NETWORK = 'fixture_default';
+    f.fake('docker', `const args=process.argv.slice(2);
+      if(args[0]==='volume')console.log(JSON.stringify([{Labels:{'com.docker.compose.project':'fixture','com.docker.compose.volume':'tappix_uploads'}}]));
+      else process.stdout.write('synthetic-archive');`);
+    for (const extension of ['dump', 'tar']) {
+      for (const suffix of ['', '.sha256']) {
+        const path = join(f.backup, `tappix-old.${extension}${suffix}`);
+        writeFileSync(path, 'synthetic-archive');
+        utimesSync(path, new Date(0), new Date(0));
+      }
+    }
+    const result = f.run();
+    assert.equal(result.status, 0, result.stderr);
+    for (const extension of ['dump', 'tar']) {
+      for (const suffix of ['', '.sha256']) {
+        assert.equal(existsSync(join(f.backup, `tappix-old.${extension}${suffix}`)),
+          extension !== (scope === 'full' ? 'tar' : 'dump'), `${extension}${suffix}`);
+      }
+    }
+    assert.ok(existsSync(result.stdout.trim()));
+    assert.ok(existsSync(`${result.stdout.trim()}.sha256`));
+  });
+}
+
+test('failed full upload preserves the last full archive and its checksum', t => {
+  const f = fixture(t);
+  f.env.BACKUP_SCOPE = 'full';
+  f.env.TAPPIX_BACKUP_IMAGE = 'sha256:' + 'a'.repeat(64);
+  f.env.BACKUP_UPLOADS_VOLUME = 'fixture_uploads';
+  f.env.BACKUP_COMPOSE_PROJECT = 'fixture';
+  f.env.BACKUP_DOCKER_NETWORK = 'fixture_default';
+  f.fake('docker', `const args=process.argv.slice(2);
+    if(args[0]==='volume')console.log(JSON.stringify([{Labels:{'com.docker.compose.project':'fixture','com.docker.compose.volume':'tappix_uploads'}}]));
+    else process.stdout.write('synthetic-bundle');`);
+  f.restic('partial');
+  for (const suffix of ['', '.sha256']) {
+    const path = join(f.backup, `tappix-last-full.tar${suffix}`);
+    writeFileSync(path, 'last usable fixture');
+    utimesSync(path, new Date(0), new Date(0));
+  }
+  const result = f.run();
+  assert.notEqual(result.status, 0);
+  assert.equal(result.stdout, '');
+  for (const suffix of ['', '.sha256']) {
+    assert.equal(readFileSync(join(f.backup, `tappix-last-full.tar${suffix}`), 'utf8'), 'last usable fixture');
   }
 });
 

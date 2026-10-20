@@ -27,7 +27,7 @@ func TestCustomerEmailIntegration(t *testing.T) {
 	}
 	defer db.Close()
 	// This fixture runs only in a disposable database, never in the application DB.
-	_, err = db.Exec(ctx, `CREATE TABLE companies(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),slug text,status text,deleted_at timestamptz); CREATE TABLE customers(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),company_id uuid REFERENCES companies(id),deleted_at timestamptz,email text);`)
+	_, err = db.Exec(ctx, `CREATE TABLE companies(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),slug text,status text,deleted_at timestamptz,auth_epoch bigint NOT NULL DEFAULT 0); CREATE TABLE customers(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),company_id uuid REFERENCES companies(id),deleted_at timestamptz,email text);`)
 	if err != nil {
 		t.Fatal(err)
 	}

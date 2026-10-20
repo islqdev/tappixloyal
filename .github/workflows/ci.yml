@@ -33,6 +33,25 @@ jobs:
           git /repo --config /repo/.gitleaks.toml --log-opts=--all --redact=100 --no-banner
       - name: Verify build context and production database guards
         run: npm run test:deployment-security
+      - name: Verify local service network bindings
+        run: node --test infrastructure/scripts/local-network.test.mjs
+
+  full-backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build coordinated backup tool
+        run: docker build -f infrastructure/backup/Dockerfile -t tappix-backup:ci .
+      - name: Check recovery readiness safeguards
+        run: node --test infrastructure/scripts/recovery-readiness.test.mjs
+      - name: Restore database and uploads on disposable resources
+        run: |
+          export TAPPIX_FULL_BACKUP_TEST_IMAGE="$(docker image inspect --format '{{.Id}}' tappix-backup:ci)"
+          node --test infrastructure/scripts/full-backup.test.mjs
 
   monitoring:
     runs-on: ubuntu-latest
@@ -109,6 +128,14 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+
+      - name: Generate isolated session and encryption keys
+        run: |
+          for name in JWT_SECRET INTEGRATION_ENCRYPTION_KEY; do
+            value="$(openssl rand -hex 48)"
+            echo "::add-mask::$value"
+            printf '%s=%s\n' "$name" "$value" >> "$GITHUB_ENV"
+          done
 
       - uses: actions/setup-go@v5
         with:
@@ -195,6 +222,14 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+
+      - name: Generate isolated session and encryption keys
+        run: |
+          for name in JWT_SECRET INTEGRATION_ENCRYPTION_KEY; do
+            value="$(openssl rand -hex 48)"
+            echo "::add-mask::$value"
+            printf '%s=%s\n' "$name" "$value" >> "$GITHUB_ENV"
+          done
 
       - uses: actions/setup-node@v4
         with:
