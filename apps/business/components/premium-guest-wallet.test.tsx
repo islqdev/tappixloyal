@@ -420,13 +420,18 @@ describe("PremiumGuestWallet loading failures", () => {
   );
 
   test("a confirmed 401 shows sign-in even when another wallet request fails", async () => {
+    const unauthorized: Response[] = [];
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       if (String(input).endsWith("/history")) throw new TypeError("Failed to fetch");
-      return new Response("{}", { status: 401 });
+      const response = new Response("{}", { status: 401 });
+      unauthorized.push(response);
+      return response;
     }));
     render(<PremiumGuestWallet />);
     expect(await screen.findByRole("button", { name: "Получить код в Telegram" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Повторить" })).not.toBeInTheDocument();
+    expect(unauthorized).toHaveLength(4);
+    expect(unauthorized.every(response => response.bodyUsed)).toBe(true);
   });
 });
 

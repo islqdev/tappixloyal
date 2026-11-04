@@ -81,3 +81,15 @@ test("failed rotation is cleared so a later request can retry", async () => {
   await expect(sessionFetch("/api/v1", "/customers")).rejects.toThrow(/временно недоступ/);
   expect((await sessionFetch("/api/v1", "/customers")).ok).toBe(true);
 });
+
+test("drains a rejected refresh response so the browser can release the request", async () => {
+  const original = response(401);
+  const refresh = response(401);
+  vi.stubGlobal("fetch", vi.fn()
+    .mockResolvedValueOnce(original)
+    .mockResolvedValueOnce(refresh));
+
+  await expect(sessionFetch("/api/v1", "/customer/me", {}, "guest"))
+    .resolves.toBe(original);
+  expect(refresh.bodyUsed).toBe(true);
+});

@@ -26,7 +26,7 @@ import {
 import { QRCodeSVG } from "qrcode.react";
 import Image from "next/image";
 import { csrfHeaders } from "@/lib/csrf";
-import { sessionFetch } from "@/lib/session-fetch";
+import { drainResponse, sessionFetch } from "@/lib/session-fetch";
 import { useDialogFocusTrap } from "./use-dialog-focus-trap";
 import { TelegramConnect } from "./telegram-connect";
 import { CustomerEmailAccess } from "./customer-email-access";
@@ -183,6 +183,10 @@ export function PremiumGuestWallet() {
       if (controller.signal.aborted) return;
       // A transport failure must not hide a confirmed authentication failure.
       if (results.some(result => result.status === "fulfilled" && result.value.status === 401)) {
+        await Promise.all(results.map(result => result.status === "fulfilled"
+          ? drainResponse(result.value)
+          : Promise.resolve()));
+        if (controller.signal.aborted) return;
         refreshQueued.current = false;
         setAuthenticated(false);
         setProfile(null);
