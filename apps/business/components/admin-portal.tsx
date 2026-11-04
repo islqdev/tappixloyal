@@ -205,7 +205,7 @@ export function AdminPortal() {
   const modalRef = useDialogFocusTrap<HTMLElement>(selected !== null && !dialog, () => { if (!mutating) setSelected(null); });
   const activityViews = ["insights", "guests", "users", "visits"];
   const mode: PlatformMode = view === "users" ? "staff" : view === "guests" ? "guests" : view === "visits" ? "visits" : "activity";
-  const changeMode = (next: PlatformMode) => setView(next === "activity" ? "overview" : next === "staff" ? "users" : next);
+  const changeMode = (next: PlatformMode) => setView(next === "activity" ? "insights" : next === "staff" ? "users" : next);
   const ok = (text: string) => setNotice({ text, ok: true });
   const fail = (cause: unknown, fallback: string) =>
     setNotice({ text: cause instanceof Error ? cause.message : fallback, ok: false });

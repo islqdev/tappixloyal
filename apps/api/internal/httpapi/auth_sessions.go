@@ -114,20 +114,25 @@ func (a *api) currentSessionIdentity(ctx context.Context, session sessionData) (
 		}
 	}
 	if session.Role == "customer" {
-		var id, pinHash string
-		err := a.db.QueryRow(ctx, `SELECT cu.id,coalesce(cu.pin_hash,'') FROM customers cu JOIN companies c ON c.id=cu.company_id WHERE cu.id=$1 AND cu.company_id=$2 AND cu.deleted_at IS NULL AND c.status='active' AND c.deleted_at IS NULL`, session.UserID, session.CompanyID).Scan(&id, &pinHash)
-		if err != nil {
-			return "", "", err
-		}
+		var id string
 		if session.WalletProof == nil {
+			var pinHash string
+			err := a.db.QueryRow(ctx, `SELECT cu.id,coalesce(cu.pin_hash,'') FROM customers cu JOIN companies c ON c.id=cu.company_id WHERE cu.id=$1 AND cu.company_id=$2 AND cu.deleted_at IS NULL AND c.status='active' AND c.deleted_at IS NULL`, session.UserID, session.CompanyID).Scan(&id, &pinHash)
+			if err != nil {
+				return "", "", err
+			}
 			version := customerPINCredentialVersion(pinHash)
 			if pinHash == "" || session.CredentialVersion == "" || session.CredentialVersion != version {
 				return "", "", errInvalidSession
 			}
 			return "customer", version, nil
 		}
+		if err := a.db.QueryRow(ctx, `SELECT cu.id FROM customers cu JOIN companies c ON c.id=cu.company_id WHERE cu.id=$1 AND cu.company_id=$2 AND cu.deleted_at IS NULL AND c.status='active' AND c.deleted_at IS NULL`, session.UserID, session.CompanyID).Scan(&id); err != nil {
+			return "", "", err
+		}
 		proof := session.WalletProof
 		var linkedAt time.Time
+		var err error
 		switch proof.Provider {
 		case "email":
 			err = a.db.QueryRow(ctx, `SELECT verified_at FROM customer_verified_emails WHERE company_id=$1 AND customer_id=$2 AND email=$3`, session.CompanyID, session.UserID, proof.Value).Scan(&linkedAt)

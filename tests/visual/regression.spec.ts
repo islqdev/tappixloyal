@@ -65,7 +65,7 @@ async function ready(page: Page, theme: string) {
 }
 
 const screens = [
-  { name: "overview", path: "/", selector: ".apple-overview", requests: ["/dashboard", "/branches"] },
+  { name: "overview", path: "/", selector: ".apple-overview", requests: ["/dashboard", "/branches", "/subscription"] },
   { name: "customers", path: "/customers", selector: ".crm-pagination", requests: ["/customers", "/branches"] },
   { name: "scanner", path: "/scanner", selector: ".staff-lookup-screen", requests: ["/branches"] },
   { name: "loyalty", path: "/loyalty", selector: ".apple-metrics-grid", requests: ["/settings/company", "/settings/guest-portal", "/loyalty/rules", "/loyalty/inactive", "/reward-definitions", "/reward-rules", "/analytics/loyalty-performance"] },

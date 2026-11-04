@@ -102,7 +102,7 @@ test("overview graph follows the selected period and branch", async ({ page }, t
   await testInfo.attach("compact-overview", { path: compactScreenshot, contentType: "image/png" });
   await page.getByText("Подробнее о бизнесе", { exact: true }).click();
   const kpi = page.locator("article.is-kpi").filter({ has: page.getByText("Посещения", { exact: true }) });
-  for (const [label, days] of [["30 дней", 30], ["7 дней", 7], ["Сегодня", 1], ["Месяц", 30]] as const) {
+  for (const [label, days] of [["30 дней", 30], ["7 дней", 7], ["Сегодня", 1], ["Этот месяц", 30]] as const) {
     await page.getByRole("radio", { name: label, exact: true }).click();
     await expect(kpi.locator("strong")).toHaveText(String(days * 2));
     await expect(page.getByRole("img", { name: new RegExp(`Посещения по дням.*всего ${days * 2},`) })).toBeVisible();

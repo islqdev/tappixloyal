@@ -50,7 +50,7 @@ func authFixture(t *testing.T) (*api, string, string) {
 	_, err = db.Exec(ctx, `CREATE TABLE companies(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),status text DEFAULT 'active',deleted_at timestamptz,auth_epoch bigint NOT NULL DEFAULT 0);
 CREATE TABLE users(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),company_id uuid,role text DEFAULT 'company_owner',status text DEFAULT 'active',deleted_at timestamptz,password_hash text DEFAULT 'test-hash',updated_at timestamptz,email text,first_name text DEFAULT '',last_name text DEFAULT '',mfa_enabled bool DEFAULT false,mfa_secret text,mfa_enabled_at timestamptz,auth_epoch bigint NOT NULL DEFAULT 0,last_login_at timestamptz);
 CREATE TABLE company_memberships(company_id uuid,user_id uuid,role text DEFAULT 'owner',status text DEFAULT 'active');
-CREATE TABLE customers(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),company_id uuid,deleted_at timestamptz);
+CREATE TABLE customers(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),company_id uuid,deleted_at timestamptz,pin_hash text DEFAULT 'fixture-pin-hash');
 CREATE TABLE support_sessions(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),actor_id uuid,company_id uuid,expires_at timestamptz,revoked_at timestamptz,company_auth_epoch bigint NOT NULL DEFAULT 0);`)
 	if err != nil {
 		t.Fatal(err)
@@ -412,7 +412,11 @@ func TestAuthLegacyRejectionAndGuestIsolation(t *testing.T) {
 		if w.Code != 401 {
 			t.Fatalf("legacy refresh accepted: %d", w.Code)
 		}
-		access, _, err := a.issueTokens(httptest.NewRequest("POST", "/", nil), subject, company, role)
+		issueRequest := httptest.NewRequest("POST", "/", nil)
+		if role == "customer" {
+			issueRequest = issueRequest.WithContext(context.WithValue(issueRequest.Context(), authKey("credentialVersion"), customerPINCredentialVersion("fixture-pin-hash")))
+		}
+		access, _, err := a.issueTokens(issueRequest, subject, company, role)
 		if err != nil {
 			t.Fatal(err)
 		}

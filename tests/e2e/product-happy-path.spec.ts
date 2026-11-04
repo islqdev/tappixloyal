@@ -214,7 +214,7 @@ test("new business sees guided setup instead of empty metrics", async ({ page })
   await page.getByRole("button", { name: /^(Войти|Продолжить|Войти в кабинет)$/ }).click();
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByRole("heading", { name: "Подготовьте программу к первому гостю" })).toBeVisible();
-  await expect(page.getByText(/из 5 шагов выполнено/)).toBeVisible();
+  await expect(page.getByText(/из 4 шагов выполнено/)).toBeVisible();
   await expect(page.locator(".v2-metrics")).toBeHidden();
   await expectNoSeriousAccessibilityViolations(page);
 });
