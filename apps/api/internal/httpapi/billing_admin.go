@@ -33,10 +33,14 @@ func (a *api) adminCompanyDetail(w http.ResponseWriter, r *http.Request) {
 	}
 	var subscription adminSubscriptionInput
 	var periodEnd *time.Time
-	err = a.db.QueryRow(r.Context(), `SELECT plan_code,status,amount,billing_period,current_period_ends_at FROM subscriptions WHERE company_id=$1 AND status IN('trial','active','past_due') ORDER BY created_at DESC LIMIT 1`, id).Scan(&subscription.Plan, &subscription.Status, &subscription.Amount, &subscription.BillingPeriod, &periodEnd)
-	if err != nil {
-		subscription = adminSubscriptionInput{Plan: "Starter", Status: "trial", BillingPeriod: "monthly"}
+	err = a.db.QueryRow(r.Context(), `SELECT plan_code,status,amount,billing_period,current_period_ends_at FROM subscriptions WHERE company_id=$1 ORDER BY created_at DESC LIMIT 1`, id).Scan(&subscription.Plan, &subscription.Status, &subscription.Amount, &subscription.BillingPeriod, &periodEnd)
+	if errors.Is(err, pgx.ErrNoRows) {
+		subscription = adminSubscriptionInput{Plan: "Starter", Status: "expired", BillingPeriod: "monthly"}
+	} else if err != nil {
+		fail(w, 500, "DATABASE_ERROR", "Не удалось загрузить подписку")
+		return
 	}
+	subscription.Status = effectiveSubscriptionReadStatus(subscription.Status, periodEnd, time.Now())
 	if periodEnd != nil {
 		subscription.PeriodEndsAt = periodEnd.Format("2006-01-02")
 	}
@@ -64,6 +68,14 @@ func (a *api) adminCompanyDetail(w http.ResponseWriter, r *http.Request) {
 	}
 	write(w, 200, envelope{Success: true, Data: map[string]any{"id": id, "name": name, "slug": slug, "status": status, "subscription": subscription}})
 }
+
+func effectiveSubscriptionReadStatus(status string, ends *time.Time, now time.Time) string {
+	if (status == "trial" || status == "active") && ends != nil && !ends.After(now) {
+		return "expired"
+	}
+	return status
+}
+
 func (a *api) adminUpdateSubscription(w http.ResponseWriter, r *http.Request) {
 	var in adminSubscriptionInput
 	if !decode(w, r, &in) {
@@ -103,7 +115,8 @@ func (a *api) adminUpdateSubscription(w http.ResponseWriter, r *http.Request) {
 	if in.BillingPeriod == "yearly" {
 		priceColumn = "annual_price"
 	}
-	if err := a.db.QueryRow(r.Context(), `SELECT CASE WHEN $2='annual_price' THEN annual_price ELSE monthly_price END FROM plans_v2 WHERE code=$1 AND status='active'`, planCode, priceColumn).Scan(&in.Amount); err != nil {
+	var currency string
+	if err := a.db.QueryRow(r.Context(), `SELECT CASE WHEN $2='annual_price' THEN annual_price ELSE monthly_price END,currency FROM plans_v2 WHERE code=$1 AND status='active'`, planCode, priceColumn).Scan(&in.Amount, &currency); err != nil {
 		fail(w, 422, "PLAN_NOT_AVAILABLE", "Выбранный тариф недоступен")
 		return
 	}
@@ -111,8 +124,33 @@ func (a *api) adminUpdateSubscription(w http.ResponseWriter, r *http.Request) {
 		in.Amount = 0
 	}
 	var period any
-	if in.PeriodEndsAt != "" {
-		period = in.PeriodEndsAt
+	if in.PeriodEndsAt != "" || in.Status == "active" || in.Status == "trial" {
+		now := time.Now().UTC()
+		var ends time.Time
+		if in.PeriodEndsAt != "" {
+			var err error
+			ends, err = time.Parse(time.RFC3339Nano, in.PeriodEndsAt)
+			if err != nil {
+				ends, err = time.Parse("2006-01-02", in.PeriodEndsAt)
+			}
+			if err != nil || ends.Year() < 1 {
+				fail(w, 422, "VALIDATION_ERROR", "Укажите корректную конечную дату подписки")
+				return
+			}
+		} else if in.Status == "trial" {
+			ends = now.AddDate(0, 0, 7)
+		} else if in.BillingPeriod == "yearly" {
+			ends = now.AddDate(1, 0, 0)
+		} else {
+			ends = now.AddDate(0, 1, 0)
+		}
+		ends = ends.UTC().Truncate(time.Microsecond)
+		if (in.Status == "active" || in.Status == "trial") && !ends.After(now) {
+			fail(w, 422, "VALIDATION_ERROR", "Дата окончания активной или пробной подписки должна быть в будущем")
+			return
+		}
+		period = ends
+		in.PeriodEndsAt = ends.Format(time.RFC3339Nano)
 	}
 	tx, err := a.db.Begin(r.Context())
 	if err != nil {
@@ -142,7 +180,7 @@ func (a *api) adminUpdateSubscription(w http.ResponseWriter, r *http.Request) {
 	}
 	_, err = tx.Exec(r.Context(), `UPDATE subscriptions SET status='cancelled',cancelled_at=now(),updated_at=now() WHERE company_id=$1 AND status IN('trial','active','past_due')`, r.PathValue("id"))
 	if err == nil {
-		_, err = tx.Exec(r.Context(), `INSERT INTO subscriptions(company_id,plan_code,status,amount,currency,billing_period,current_period_ends_at) VALUES($1,$2,$3,$4,'KZT',$5,$6)`, r.PathValue("id"), planCode, in.Status, in.Amount, in.BillingPeriod, period)
+		_, err = tx.Exec(r.Context(), `INSERT INTO subscriptions(company_id,plan_code,status,amount,currency,billing_period,current_period_ends_at) VALUES($1,$2,$3,$4,$5,$6,$7)`, r.PathValue("id"), planCode, in.Status, in.Amount, currency, in.BillingPeriod, period)
 	}
 	if err == nil {
 		_, err = tx.Exec(r.Context(), `UPDATE company_modules SET enabled=false,updated_at=now() WHERE company_id=$1 AND module_code NOT IN('core')`, r.PathValue("id"))

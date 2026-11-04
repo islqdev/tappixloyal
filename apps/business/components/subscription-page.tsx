@@ -9,6 +9,7 @@ import Link from "next/link";
 import { Notice } from "./management-shared";
 import { API_URL } from "@/lib/api";
 import { fallbackPlans, isCommerciallyVisibleModule, planPresentation, type PlanDefinition } from "@/lib/plans";
+import { SubscriptionCapacity } from "./subscription-capacity";
 
 type Subscription = {
   plan: string;
@@ -23,6 +24,18 @@ type Subscription = {
   entitlements?: Record<string, { enabled: boolean; limit?: number | null }>;
 };
 type SubscriptionModule = { code:string; name:string; enabled:boolean; available:boolean; requiredPlan:string };
+const lifecycleCopy: Record<string, { date: string; action: string; request: string }> = {
+  trial: { date: "Пробный период до", action: "Активировать тариф", request: "активация тарифа" },
+  active: { date: "Период действует до", action: "Продлить тариф", request: "продление тарифа" },
+  expired: { date: "Период завершён", action: "Продлить тариф", request: "продление тарифа" },
+  cancelled: { date: "Конец расчётного периода", action: "Возобновить тариф", request: "возобновление тарифа" },
+  past_due: { date: "Конец расчётного периода", action: "Уточнить оплату", request: "оплата тарифа" },
+};
+
+function contactHref(request: string, plan: string, annual: boolean) {
+  return `mailto:hello@tappix.kz?subject=${encodeURIComponent(`Tappix: ${request} ${plan} (${annual ? "годовая оплата" : "ежемесячная оплата"})`)}`;
+}
+
 export function SubscriptionPage() {
   const [value, setValue] = useState<Subscription | null>(null);
   const [modules, setModules] = useState<SubscriptionModule[]>([]);
@@ -37,6 +50,9 @@ export function SubscriptionPage() {
   useEffect(() => {
     fetch(`${API_URL}/public/plans`).then(response => response.json()).then(result => result.success && setPlans(result.data)).catch(() => {});
   }, []);
+  const copy = lifecycleCopy[value?.status === "canceled" ? "cancelled" : value?.status ?? ""]
+    ?? { date: "Конец расчётного периода", action: "Обсудить подписку", request: "вопрос о тарифе" };
+  const endDate = value?.currentPeriodEndsAt ? new Date(value.currentPeriodEndsAt) : null;
   return (
     <SectionShell
       active="/subscription"
@@ -52,9 +68,9 @@ export function SubscriptionPage() {
             </span>
             <p>Текущий тариф</p>
             <h2>{value.plan}</h2>
-            <strong>
+            {value.status === "trial" ? <strong>Пробный доступ</strong> : <strong>
               {value.amount.toLocaleString("ru-RU")} {value.currency} / {value.billingPeriod==="yearly"?"год":"месяц"}
-            </strong>
+            </strong>}
             <div className="subscription-meta">
               <span>
                 Статус <b>{subscriptionStatusLabel(value.status)}</b>
@@ -63,16 +79,14 @@ export function SubscriptionPage() {
                 Период <b>{value.billingPeriod==="yearly"?"Годовой":"Ежемесячный"}</b>
               </span>
               <span>
-                Следующее продление{" "}
+                {copy.date}{" "}
                 <b>
-                  {value.currentPeriodEndsAt
-                    ? new Date(value.currentPeriodEndsAt).toLocaleDateString(
-                        "ru-RU",
-                      )
-                    : "Пробный период"}
+                  {endDate && Number.isFinite(endDate.getTime())
+                    ? endDate.toLocaleDateString("ru-RU")
+                    : "Дата не указана"}
                 </b>
               </span>
-              {value.status === "trial" && <span>Пробный период <b>{value.remainingDays || 0} дней осталось</b></span>}
+              {value.status === "trial" && typeof value.remainingDays === "number" && Number.isFinite(value.remainingDays) && value.remainingDays >= 0 && <span>До окончания <b>{value.remainingDays} дней осталось</b></span>}
             </div>
             <div className="subscription-live-state">
               <div><Check/><span><b>Доступные модули: {modules.filter(module=>module.enabled&&isCommerciallyVisibleModule(module.code, POS_INTEGRATIONS_ENABLED)).length}</b><small>Для внешних сервисов может потребоваться настройка</small></span></div>
@@ -82,6 +96,7 @@ export function SubscriptionPage() {
               Сравнить тарифы
             </a>
           </div>
+          <SubscriptionCapacity />
           <section className="subscription-capabilities">
             <header><div><span>ВОЗМОЖНОСТИ ТАРИФА</span><h2>Что доступно по подписке</h2><p>Включённые модули могут требовать отдельной настройки.</p></div>{POS_INTEGRATIONS_ENABLED && <Link href="/integrations">Открыть интеграции</Link>}</header>
             <div>{modules.filter(module=>isCommerciallyVisibleModule(module.code, POS_INTEGRATIONS_ENABLED)).map(module=><article className={module.enabled?"enabled":module.available?"available":"locked"} key={module.code}><span>{module.enabled?<Check/>:<LockKeyhole/>}</span><div><strong>{module.name}</strong><small>{module.enabled?(module.code==="email"?"Нужна настроенная доставка":"Включено в тариф"):module.available?"Доступно — требуется настройка":`Доступно с тарифа ${module.requiredPlan}`}</small></div><b>{module.enabled?(module.code==="email"?"Настроить":"Доступно"):module.available?"Настроить":module.requiredPlan}</b></article>)}</div>
@@ -91,8 +106,9 @@ export function SubscriptionPage() {
               <span>ТАРИФЫ TAPPIX</span>
               <h2>Тариф под задачи заведения</h2>
               <p>
-                Начните с одной точки. Несколько филиалов и нагрузку согласуем до подключения.
+                Стандартные условия тарифов. Индивидуальные лимиты вашей компании указаны выше.
               </p>
+              {value.status === "trial" && <p>Стоимость после активации</p>}
               <div className="billing-switch" role="group" aria-label="Период оплаты"><button aria-pressed={!annual} className={!annual ? "active" : ""} onClick={() => setAnnual(false)}>Ежемесячно</button><button aria-pressed={annual} className={annual ? "active" : ""} onClick={() => setAnnual(true)}>За год</button></div>
             </div>
             <div className="pricing-grid">
@@ -123,7 +139,9 @@ export function SubscriptionPage() {
                         </li>
                       ))}
                     </ul>
-                    {current ? <button disabled>Подключён</button> : <a className="pricing-contact" href={`mailto:hello@tappix.kz?subject=${encodeURIComponent(`Tappix: смена тарифа на ${plan.name}`)}`}>Написать о смене тарифа</a>}
+                    <a className="pricing-contact" href={contactHref(current ? copy.request : "смена тарифа на", plan.name, annual)}>
+                      {current ? copy.action : "Написать о смене тарифа"}
+                    </a>
                   </article>
                 );
               })}

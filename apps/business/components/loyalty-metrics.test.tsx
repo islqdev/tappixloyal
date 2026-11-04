@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
 const api = vi.fn();
@@ -14,7 +14,7 @@ import { LoyaltyMetrics } from "./loyalty-metrics";
 const performance = {
   days: 30,
   revenue: { value: 1_240_000, previous: 1_050_000, change: 18.1 },
-  retentionRate: { value: 42.5, previous: 39, change: 3.5 },
+  retentionRate: { value: 42.5, previous: 39, change: 9 },
   activeMembers: { value: 318, previous: 290, change: 9.7 },
   memberCheck: 8600,
   guestCheck: 5200,
@@ -63,6 +63,19 @@ describe("LoyaltyMetrics", () => {
     const [member, guest] = [...container.querySelectorAll<HTMLElement>(".apple-compare i")];
     expect(member.style.getPropertyValue("--al-fill")).toBe("1.000");
     expect(guest.style.getPropertyValue("--al-fill")).toBe("0.605");
+  });
+
+  test.each([
+    [{ value: 90.9, previous: 33.3, change: 173 }, "+173% к прошлому периоду"],
+    [{ value: 25, previous: 50, change: -50 }, "−50% к прошлому периоду"],
+    [{ value: 50, previous: 50, change: 0 }, "Без изменений"],
+    [{ value: 50, previous: 0, change: null }, "Нет базы для сравнения"],
+  ])("uses the backend's relative retention change without claiming percentage points: %s", async (retentionRate, label) => {
+    api.mockResolvedValue({ ...performance, retentionRate });
+    render(<LoyaltyMetrics />);
+    const metric = (await screen.findByText("Удержание клиентов")).closest("article")!;
+    expect(within(metric).getByText(label)).toBeInTheDocument();
+    expect(within(metric).queryByText(/п\.п\./)).not.toBeInTheDocument();
   });
 
   test("says there is no baseline instead of inventing a percentage", async () => {

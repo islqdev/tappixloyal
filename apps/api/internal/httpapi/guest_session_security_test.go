@@ -1,10 +1,35 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"testing"
 )
+
+func TestPINSessionIsRevokedWhenPINHashChanges(t *testing.T) {
+	f := newTenantGuestFixture(t)
+	const firstHash = "fixture-pin-hash-v1"
+	f.exec(t, `UPDATE customers SET pin_hash=$3 WHERE company_id=$1 AND id=$2`, f.companies[0], f.customers[0], firstHash)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/customer/login", nil)
+	req = req.WithContext(context.WithValue(req.Context(), authKey("credentialVersion"), tokenHash("customer-pin:"+firstHash)))
+	access, refresh, err := f.a.issueTokens(req, f.customers[0], f.companies[0], "customer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code := authAccess(f.a, access, "/api/v1/customer/me"); code != http.StatusNoContent {
+		t.Fatalf("fresh PIN session rejected: %d", code)
+	}
+
+	f.exec(t, `UPDATE customers SET pin_hash='fixture-pin-hash-v2' WHERE company_id=$1 AND id=$2`, f.companies[0], f.customers[0])
+	if code := authAccess(f.a, access, "/api/v1/customer/me"); code != http.StatusUnauthorized {
+		t.Fatalf("old access survived PIN change: %d", code)
+	}
+	if code := authCall(f.a.refresh, refreshInput{RefreshToken: refresh}).Code; code != http.StatusUnauthorized {
+		t.Fatalf("old refresh survived PIN change: %d", code)
+	}
+}
 
 func TestGuestSessionChannelRevocation(t *testing.T) {
 	for _, provider := range []string{"email", "telegram"} {

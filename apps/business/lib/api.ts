@@ -66,6 +66,36 @@ export async function api<T>(path:string, init:RequestInit={}) {
 	return result.data as T;
 }
 
-export async function logout(){await fetch(`${API_URL}/auth/logout`,{method:"POST",credentials:"include",headers:csrfHeaders()}).catch(()=>{});window.location.replace("/login")}
+export async function revokeSession(audience: "business" | "platform" | "guest" = "business") {
+  const suffix = audience === "business" ? "" : `?aud=${audience}`;
+  const controller = new AbortController();
+  // Keep the deadline active through the body read, not only response headers.
+  const timeout = setTimeout(() => controller.abort(), 15_000);
+  try {
+    const response = await send(`${API_URL}/auth/logout${suffix}`, {
+      method: "POST",
+      credentials: "include",
+      headers: csrfHeaders(audience),
+      signal: controller.signal,
+    });
+    const result = await response.json().catch(() => null);
+    controller.signal.throwIfAborted();
+    if (!response.ok || result?.success !== true || result.data?.loggedOut !== true) {
+      throw new Error("Не удалось выйти из аккаунта. Повторите попытку.");
+    }
+  } catch (error) {
+    if (controller.signal.aborted) {
+      throw new Error("Сервер не подтвердил выход вовремя. Повторите попытку.");
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+export async function logout(audience: "business" | "platform" = "business") {
+  await revokeSession(audience);
+  window.location.replace("/login");
+}
 
 export async function download(path:string, filename:string){const response=await fetch(`${API_URL}${path}`,{credentials:"include"});if(!response.ok)throw new Error("Не удалось скачать файл");const blob=await response.blob();const url=URL.createObjectURL(blob);const link=document.createElement("a");link.href=url;link.download=filename;link.click();URL.revokeObjectURL(url)}

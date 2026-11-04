@@ -43,6 +43,22 @@ func StartAutomation(ctx context.Context, db *pgxpool.Pool) {
 			}
 		}
 	}()
+	for range 2 {
+		go func() {
+			ticker := time.NewTicker(time.Second)
+			defer ticker.Stop()
+			for {
+				if err := processNextCampaignAutomationDelivery(ctx, db); err != nil && !errors.Is(err, context.Canceled) {
+					slog.Error("campaign automation delivery failed", "error", err)
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+				}
+			}
+		}()
+	}
 }
 
 func processReferralRewards(ctx context.Context, db *pgxpool.Pool, onlyCompany string) (int, error) {
@@ -72,6 +88,10 @@ func processReferralRewards(ctx context.Context, db *pgxpool.Pool, onlyCompany s
 	for _, x := range items {
 		tx, beginErr := db.Begin(ctx)
 		if beginErr != nil {
+			continue
+		}
+		if !subscriptionAllowsMutations(ctx, tx, x.company) {
+			_ = tx.Rollback(ctx)
 			continue
 		}
 		var balance int
@@ -112,7 +132,7 @@ func processReferralRewards(ctx context.Context, db *pgxpool.Pool, onlyCompany s
 }
 
 func processBirthdayBonuses(ctx context.Context, db *pgxpool.Pool, onlyCompany string) (int, error) {
-	query := `SELECT c.id,c.company_id,coalesce((lr.actions->>'amount')::integer,(ca.settings->>'bonusAmount')::integer,0) FROM customers c JOIN companies co ON co.id=c.company_id AND co.status='active' JOIN campaign_automations ca ON ca.company_id=c.company_id AND ca.trigger_type='birthday_bonus' AND ca.is_active LEFT JOIN loyalty_rules lr ON lr.company_id=c.company_id AND lr.event_type='customer_birthday' AND lr.is_active WHERE c.deleted_at IS NULL AND c.birthday IS NOT NULL AND extract(month from c.birthday)=extract(month from current_date) AND extract(day from c.birthday)=extract(day from current_date) AND ($1='' OR c.company_id::text=$1)`
+	query := `SELECT c.id,c.company_id,coalesce((lr.actions->>'amount')::integer,(ca.settings->>'bonusAmount')::integer,0) FROM customers c JOIN companies co ON co.id=c.company_id AND co.status='active' JOIN campaign_automations ca ON ca.company_id=c.company_id AND ca.trigger_type='birthday_bonus' AND ca.is_active LEFT JOIN loyalty_rules lr ON lr.company_id=c.company_id AND lr.event_type='customer_birthday' AND lr.is_active WHERE c.deleted_at IS NULL AND c.birthday IS NOT NULL AND extract(month from c.birthday)=extract(month from current_date) AND extract(day from c.birthday)=extract(day from current_date) AND ($1='' OR c.company_id::text=$1) ORDER BY c.company_id,c.id LIMIT 200`
 	rows, err := db.Query(ctx, query, onlyCompany)
 	if err != nil {
 		return 0, err
@@ -143,6 +163,10 @@ func processBirthdayBonuses(ctx context.Context, db *pgxpool.Pool, onlyCompany s
 		tx, e := db.Begin(ctx)
 		if e != nil {
 			slog.Warn("birthday automation transaction failed", "error", e)
+			continue
+		}
+		if !subscriptionAllowsMutations(ctx, tx, x.company) {
+			_ = tx.Rollback(ctx)
 			continue
 		}
 		key := fmt.Sprintf("birthday:%s:%d", x.id, year)
@@ -187,6 +211,9 @@ type automationCandidate struct {
 	amount                                                       int
 }
 
+// processCampaignAutomations discovers a bounded batch and only enqueues it.
+// Network delivery is intentionally performed by the background workers below,
+// so a slow provider cannot consume all HTTP request slots.
 func processCampaignAutomations(ctx context.Context, db *pgxpool.Pool, onlyCompany string) (int, error) {
 	rows, err := db.Query(ctx, `WITH last_activity AS (
 		SELECT c.id customer_id,c.company_id,greatest(coalesce(max(t.occurred_at),c.created_at),coalesce(max(v.created_at),c.created_at)) last_at
@@ -212,7 +239,7 @@ func processCampaignAutomations(ctx context.Context, db *pgxpool.Pool, onlyCompa
 		WHERE a.is_active AND ((a.trigger_type='near_reward' AND e.event_type='reward.almost_unlocked')
 			OR (a.trigger_type='reward_unlocked' AND e.event_type='reward.unlocked')
 			OR (a.trigger_type='nfc_registration' AND e.event_type='customer.registered'))
-	) SELECT automation_id,company_id,customer_id,trigger_type,trigger_key,first_name,coalesce(email,''),coalesce(phone,''),channel,subject,message,amount FROM candidates WHERE ($1='' OR company_id::text=$1)`, onlyCompany)
+	) SELECT automation_id,company_id,customer_id,trigger_type,trigger_key,first_name,coalesce(email,''),coalesce(phone,''),channel,subject,message,amount FROM candidates WHERE ($1='' OR company_id::text=$1) ORDER BY company_id,trigger_key LIMIT 200`, onlyCompany)
 	if err != nil {
 		return 0, err
 	}
@@ -229,68 +256,108 @@ func processCampaignAutomations(ctx context.Context, db *pgxpool.Pool, onlyCompa
 	if err := rows.Err(); err != nil {
 		return 0, err
 	}
-	processed := 0
+	queued := 0
 	for _, item := range items {
-		status, errorText := "sent", ""
-		message := strings.ReplaceAll(strings.ReplaceAll(item.message, "{{name}}", item.name), "{{amount}}", fmt.Sprintf("%d", item.amount))
-		var runID string
-		var attempt int
+		if !subscriptionAllowsMutations(ctx, db, item.companyID) {
+			continue
+		}
 		recipient := item.email
 		if item.channel == "whatsapp" {
 			recipient = item.phone
 		}
-		err = db.QueryRow(ctx, `INSERT INTO campaign_automation_runs(company_id,automation_id,customer_id,trigger_key,status,channel,recipient,payload,attempt_count)
-			VALUES($1,$2,$3,$4,'pending',$5,nullif($6,''),jsonb_build_object('amount',$7::integer),1)
-			ON CONFLICT(company_id,trigger_key) DO UPDATE SET
-				status='pending',attempt_count=campaign_automation_runs.attempt_count+1,
-				next_attempt_at=null,error=null,updated_at=now()
-			WHERE (campaign_automation_runs.status='pending' AND campaign_automation_runs.updated_at<now()-interval '5 minutes')
-				OR (campaign_automation_runs.status='failed' AND campaign_automation_runs.attempt_count<3 AND campaign_automation_runs.next_attempt_at<=now())
-			RETURNING id,attempt_count`, item.companyID, item.automationID, item.customerID, item.triggerKey, item.channel, recipient, item.amount).Scan(&runID, &attempt)
+		var runID string
+		err = db.QueryRow(ctx, `INSERT INTO campaign_automation_runs(company_id,automation_id,customer_id,trigger_key,status,channel,recipient,payload,attempt_count,next_attempt_at)
+			VALUES($1,$2,$3,$4,'pending',$5,nullif($6,''),jsonb_build_object('amount',$7::integer),0,now())
+			ON CONFLICT(company_id,trigger_key) DO NOTHING RETURNING id`, item.companyID, item.automationID, item.customerID, item.triggerKey, item.channel, recipient, item.amount).Scan(&runID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			continue
 		}
 		if err != nil {
-			return processed, err
+			return queued, err
 		}
-		providerMessageID := ""
-		if item.channel == "email" {
-			if item.email == "" {
-				status, errorText = "skipped", "У клиента нет email"
-			} else if sendErr := sendEmailWithTimeout(ctx, item.email, item.subject, message); sendErr != nil {
-				status, errorText = "failed", sendErr.Error()
-			}
-		} else if item.channel == "whatsapp" {
-			providerMessageID, err = sendWhatsAppText(ctx, item.phone, message)
-			if err != nil {
-				status, errorText = "failed", err.Error()
-			}
-		} else {
-			status, errorText = "skipped", "Канал не поддерживается"
-		}
-		var nextAttempt *time.Time
-		if status == "failed" && attempt < 3 {
-			retryAt := time.Now().Add(time.Duration(attempt*attempt) * time.Minute)
-			nextAttempt = &retryAt
-		}
-		_, err = db.Exec(ctx, `UPDATE campaign_automation_runs SET status=$2::varchar,error=nullif($3::text,''),sent_at=CASE WHEN $2::varchar='sent' THEN now() ELSE NULL END,next_attempt_at=$4::timestamptz,provider_message_id=nullif($5,''),provider_status=CASE WHEN $5<>'' THEN 'accepted' ELSE provider_status END,updated_at=now() WHERE id=$1`, runID, status, errorText, nextAttempt, providerMessageID)
-		if err != nil {
-			return processed, err
-		}
-		if status == "sent" {
-			_, err = db.Exec(ctx, `INSERT INTO customer_events(company_id,customer_id,event_type,source,properties,idempotency_key)
-				VALUES($1,$2,'campaign.sent','automation',jsonb_build_object('automationId',$3::text,'triggerType',$4::text),'campaign-sent:'||$5::text)
-				ON CONFLICT(company_id,idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING`, item.companyID, item.customerID, item.automationID, item.triggerType, runID)
-			if err != nil {
-				return processed, err
-			}
-			processed++
-		}
+		queued++
 	}
-	return processed, nil
+	return queued, nil
+}
+
+func processNextCampaignAutomationDelivery(ctx context.Context, db *pgxpool.Pool) error {
+	_, err := db.Exec(ctx, `UPDATE campaign_automation_runs SET status='pending',started_at=NULL,next_attempt_at=now(),updated_at=now(),error='Предыдущая попытка доставки прервана'
+		WHERE status='processing' AND started_at<now()-interval '2 minutes' AND attempt_count<3`)
+	if err != nil {
+		return err
+	}
+	_, err = db.Exec(ctx, `UPDATE campaign_automation_runs SET status='failed',started_at=NULL,updated_at=now(),error='Доставка не завершилась после трёх попыток'
+		WHERE status='processing' AND started_at<now()-interval '2 minutes' AND attempt_count>=3`)
+	if err != nil {
+		return err
+	}
+
+	var runID, companyID, automationID, customerID, channel, recipient string
+	var attempt int
+	err = db.QueryRow(ctx, `WITH candidate AS (
+		SELECT id FROM campaign_automation_runs
+		WHERE status IN('pending','failed') AND coalesce(next_attempt_at,created_at)<=now() AND attempt_count<3
+		ORDER BY created_at,id FOR UPDATE SKIP LOCKED LIMIT 1
+	) UPDATE campaign_automation_runs r SET status='processing',attempt_count=attempt_count+1,started_at=now(),error=NULL,updated_at=now()
+		FROM candidate WHERE r.id=candidate.id
+		RETURNING r.id,r.company_id,r.automation_id,r.customer_id,r.channel,coalesce(r.recipient,''),r.attempt_count`).Scan(&runID, &companyID, &automationID, &customerID, &channel, &recipient, &attempt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !subscriptionAllowsMutations(ctx, db, companyID) {
+		_, err = db.Exec(ctx, `UPDATE campaign_automation_runs SET status='skipped',error='subscription inactive',started_at=NULL,updated_at=now() WHERE id=$1 AND status='processing'`, runID)
+		return err
+	}
+
+	var triggerType, name, subject, message string
+	var amount int
+	err = db.QueryRow(ctx, `SELECT a.trigger_type,c.first_name,a.subject,a.message,coalesce((r.payload->>'amount')::integer,0)
+		FROM campaign_automation_runs r
+		JOIN campaign_automations a ON a.company_id=r.company_id AND a.id=r.automation_id
+		JOIN customers c ON c.company_id=r.company_id AND c.id=r.customer_id AND c.deleted_at IS NULL
+		WHERE r.id=$1 AND r.company_id=$2 AND r.status='processing'`, runID, companyID).Scan(&triggerType, &name, &subject, &message, &amount)
+	if err != nil {
+		_, _ = db.Exec(ctx, `UPDATE campaign_automation_runs SET status='failed',error='Automation data is unavailable',started_at=NULL,updated_at=now() WHERE id=$1 AND status='processing'`, runID)
+		return err
+	}
+	message = strings.ReplaceAll(strings.ReplaceAll(message, "{{name}}", name), "{{amount}}", fmt.Sprintf("%d", amount))
+	status, errorText, providerMessageID := "sent", "", ""
+	if recipient == "" {
+		status, errorText = "skipped", "У клиента нет контакта для выбранного канала"
+	} else if channel == "email" {
+		if sendErr := sendEmailWithTimeout(ctx, recipient, subject, message); sendErr != nil {
+			status, errorText = "failed", sendErr.Error()
+		}
+	} else if channel == "whatsapp" {
+		providerMessageID, err = sendWhatsAppText(ctx, recipient, message)
+		if err != nil {
+			status, errorText = "failed", err.Error()
+		}
+	} else {
+		status, errorText = "skipped", "Канал не поддерживается"
+	}
+	var nextAttempt *time.Time
+	if status == "failed" && attempt < 3 {
+		retryAt := time.Now().Add(time.Duration(attempt*attempt) * time.Minute)
+		nextAttempt = &retryAt
+	}
+	_, err = db.Exec(ctx, `UPDATE campaign_automation_runs SET status=$2::varchar,error=nullif($3::text,''),sent_at=CASE WHEN $2::varchar='sent' THEN now() ELSE NULL END,next_attempt_at=$4::timestamptz,provider_message_id=nullif($5,''),provider_status=CASE WHEN $5<>'' THEN 'accepted' ELSE provider_status END,started_at=NULL,updated_at=now() WHERE id=$1 AND status='processing'`, runID, status, errorText, nextAttempt, providerMessageID)
+	if err != nil || status != "sent" {
+		return err
+	}
+	_, err = db.Exec(ctx, `INSERT INTO customer_events(company_id,customer_id,event_type,source,properties,idempotency_key)
+		VALUES($1,$2,'campaign.sent','automation',jsonb_build_object('automationId',$3::text,'triggerType',$4::text),'campaign-sent:'||$5::text)
+		ON CONFLICT(company_id,idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING`, companyID, customerID, automationID, triggerType, runID)
+	return err
 }
 
 func sendEmailWithTimeout(ctx context.Context, recipient, subject, message string) error {
+	if !validMailHeaderValue(subject) || !validMailHeaderValue(recipient) || !validMailHeaderValue(envValue("SMTP_FROM", "Tappix <noreply@tappix.kz>")) {
+		return fmt.Errorf("smtp header rejected")
+	}
 	if err := requirePaidEgress(); err != nil {
 		return err
 	}

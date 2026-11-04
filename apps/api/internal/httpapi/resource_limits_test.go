@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"mime/multipart"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -326,7 +327,7 @@ func TestCampaignConcurrentClaim(t *testing.T) {
 	if waiters != 2 {
 		t.Fatalf("failed to synchronize: %d; statuses %d/%d", waiters, a.Code, b.Code)
 	}
-	if !((a.Code == 200 && b.Code == 409) || (a.Code == 409 && b.Code == 200)) {
+	if !((a.Code == http.StatusAccepted && b.Code == 409) || (a.Code == 409 && b.Code == http.StatusAccepted)) {
 		t.Fatalf("concurrent statuses %d/%d: %s %s", a.Code, b.Code, a.Body.String(), b.Body.String())
 	}
 }

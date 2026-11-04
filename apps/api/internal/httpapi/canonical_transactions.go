@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -47,6 +48,10 @@ func (a *api) authenticateAPIKey(scope string, next http.Handler) http.Handler {
 		var active bool
 		if a.db.QueryRow(r.Context(), `SELECT status='active' FROM companies WHERE id=$1 AND deleted_at IS NULL`, tenant).Scan(&active) != nil || !active {
 			fail(w, 403, "COMPANY_BLOCKED", "Доступ компании приостановлен")
+			return
+		}
+		if !subscriptionAllowsMutations(r.Context(), a.db, tenant) {
+			fail(w, http.StatusPaymentRequired, "SUBSCRIPTION_EXPIRED", "Подписка завершена. Интеграции доступны только после продления")
 			return
 		}
 		claims := tokenClaims{Subject: keyID, CompanyID: tenant, Role: "api_key", ExpiresAt: time.Now().Add(time.Minute).Unix()}
@@ -134,7 +139,8 @@ func (a *api) canonicalTransactionCreate(w http.ResponseWriter, r *http.Request)
 	}
 	result, err := a.integrationService.Ingest(r.Context(), in)
 	if err != nil {
-		fail(w, 422, "TRANSACTION_REJECTED", err.Error())
+		slog.Warn("integration transaction rejected", "company", tenant, "connection", in.ConnectionID, "error", err)
+		fail(w, 422, "TRANSACTION_REJECTED", "Транзакция отклонена. Проверьте обязательные поля и принадлежность данных компании")
 		return
 	}
 	status := 201
@@ -179,7 +185,8 @@ func (a *api) canonicalTransactionRefund(w http.ResponseWriter, r *http.Request)
 	in.Sandbox, _ = r.Context().Value(apiKeySandboxKey).(bool)
 	result, err := a.integrationService.Refund(r.Context(), in)
 	if err != nil {
-		fail(w, 422, "REFUND_REJECTED", err.Error())
+		slog.Warn("integration refund rejected", "company", in.CompanyID, "transaction", in.OriginalID, "error", err)
+		fail(w, 422, "REFUND_REJECTED", "Возврат отклонён. Проверьте сумму, причину и исходную транзакцию")
 		return
 	}
 	write(w, 201, envelope{Success: true, Data: result})
@@ -220,6 +227,13 @@ func (a *api) validateCanonicalOwnership(r *http.Request, tenant string, in posi
 		_ = a.db.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM customers WHERE company_id=$1 AND id=$2 AND deleted_at IS NULL)`, tenant, in.CustomerID).Scan(&exists)
 		if !exists {
 			return errors.New("клиент не принадлежит компании")
+		}
+	}
+	if in.CampaignID != "" {
+		var exists bool
+		_ = a.db.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM marketing_campaigns WHERE company_id=$1 AND id=$2)`, tenant, in.CampaignID).Scan(&exists)
+		if !exists {
+			return errors.New("кампания не принадлежит компании")
 		}
 	}
 	return nil

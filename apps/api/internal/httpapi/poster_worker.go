@@ -99,7 +99,10 @@ func processPosterWebhookTransaction(ctx context.Context, db *pgxpool.Pool, adap
 		return nil, err
 	}
 	service := posintegration.NewService(db)
-	isRefund := transaction.Status == "cancelled" || strings.Contains(eventType, "return") || strings.Contains(eventType, "refund") || strings.Contains(eventType, "delete") || strings.Contains(eventType, "cancel")
+	// The event type is supplied by the webhook caller and therefore cannot
+	// authorize a refund. The transaction status below came from a fresh,
+	// authenticated Poster API request and is the only trusted signal here.
+	isRefund := posterTransactionIsRefund(transaction.Status)
 	result := map[string]any{"externalId": externalID, "eventType": eventType}
 	if isRefund {
 		var originalID string
@@ -138,6 +141,15 @@ func processPosterWebhookTransaction(ctx context.Context, db *pgxpool.Pool, adap
 	}
 	_, err = db.Exec(ctx, `UPDATE webhook_deliveries SET status='succeeded',attempts=attempts+1,processed_at=now(),last_error=NULL WHERE endpoint_id=$1 AND event_id=$2 AND direction='inbound'`, endpointID, eventID)
 	return result, err
+}
+
+func posterTransactionIsRefund(status string) bool {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "cancelled", "refunded", "partially_refunded":
+		return true
+	default:
+		return false
+	}
 }
 
 func finishPosterJob(ctx context.Context, db *pgxpool.Pool, jobID string, cause error) error {

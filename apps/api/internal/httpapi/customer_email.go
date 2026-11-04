@@ -89,11 +89,17 @@ func (a *api) requestCustomerEmail(w http.ResponseWriter, r *http.Request, login
 		return
 	}
 	customerID, companyID := claims.Subject, claims.CompanyID
+	var loginVersion *guestLoginVersion
 	if login {
-		err = a.db.QueryRow(r.Context(), `SELECT c.id,c.company_id FROM customer_verified_emails e JOIN customers c ON c.id=e.customer_id AND c.company_id=e.company_id AND c.deleted_at IS NULL JOIN companies co ON co.id=c.company_id AND co.status='active' AND co.deleted_at IS NULL WHERE co.slug=$1 AND e.email=$2`, company, email).Scan(&customerID, &companyID)
+		var linkedAt time.Time
+		var epoch int64
+		err = a.db.QueryRow(r.Context(), `SELECT c.id,c.company_id,e.verified_at,co.auth_epoch FROM customer_verified_emails e JOIN customers c ON c.id=e.customer_id AND c.company_id=e.company_id AND c.deleted_at IS NULL JOIN companies co ON co.id=c.company_id AND co.status='active' AND co.deleted_at IS NULL WHERE co.slug=$1 AND e.email=$2`, company, email).Scan(&customerID, &companyID, &linkedAt, &epoch)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			fail(w, 503, "EMAIL_UNAVAILABLE", "Email временно недоступен")
 			return
+		}
+		if err == nil {
+			loginVersion = &guestLoginVersion{BindingVersion: guestBindingVersion(&guestWalletProof{"email", email}, linkedAt), CompanyEpoch: epoch}
 		}
 	}
 	if err == nil {
@@ -103,7 +109,7 @@ func (a *api) requestCustomerEmail(w http.ResponseWriter, r *http.Request, login
 			return
 		}
 		code := fmt.Sprintf("%06d", number.Int64())
-		raw, _ := json.Marshal(customerEmailCode{otpRecord: otpRecord{CustomerID: customerID, CompanyID: companyID, CodeHash: otpHash(code)}, Email: email})
+		raw, _ := json.Marshal(customerEmailCode{otpRecord: otpRecord{CustomerID: customerID, CompanyID: companyID, CodeHash: otpHash(code), LoginVersion: loginVersion}, Email: email})
 		if e = a.redis.Set(r.Context(), key, raw, 5*time.Minute).Err(); e != nil {
 			fail(w, 503, "EMAIL_UNAVAILABLE", "Не удалось сохранить код")
 			return
@@ -175,7 +181,11 @@ func (a *api) confirmCustomerEmail(w http.ResponseWriter, r *http.Request, login
 			fail(w, 401, "CODE_INVALID", "Email больше не привязан к этой карте")
 			return
 		}
-		access, refresh, e := a.issueTokens(withGuestWalletProof(r, "email", record.Email), record.CustomerID, record.CompanyID, "customer")
+		access, refresh, e := a.issueGuestLoginTokens(r, record.CustomerID, record.CompanyID, &guestWalletProof{"email", record.Email}, record.LoginVersion)
+		if invalidAuthIdentity(e) {
+			fail(w, 401, "CODE_INVALID", "Привязка email изменилась. Запросите новый код")
+			return
+		}
 		if e != nil {
 			fail(w, 503, "LOGIN_UNAVAILABLE", "Не удалось создать сессию")
 			return

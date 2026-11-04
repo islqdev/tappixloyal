@@ -2,10 +2,10 @@ package httpapi
 
 import (
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -60,24 +60,18 @@ func (a *api) posterWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var endpointID, tenant, connectionID string
-	var encrypted []byte
-	err = a.db.QueryRow(r.Context(), `SELECT w.id,w.company_id,w.connection_id,w.encrypted_secret FROM webhook_endpoints w JOIN integration_connections c ON c.id=w.connection_id
-		WHERE w.inbound_key=$1 AND w.direction='inbound' AND w.status='active' AND w.deleted_at IS NULL AND c.provider='poster' AND c.deleted_at IS NULL`, r.PathValue("key")).Scan(&endpointID, &tenant, &connectionID, &encrypted)
+	// Poster does not provide a request-signature contract for this callback.
+	// Treat the URL component as a public routing identifier, never as a bearer
+	// secret. The worker subsequently fetches the referenced transaction through
+	// the tenant's authenticated Poster connection before applying any mutation.
+	err = a.db.QueryRow(r.Context(), `SELECT w.id,w.company_id,w.connection_id FROM webhook_endpoints w JOIN integration_connections c ON c.id=w.connection_id
+		WHERE w.id=$1 AND w.direction='inbound' AND w.status='active' AND w.deleted_at IS NULL AND c.provider='poster' AND c.deleted_at IS NULL`, r.PathValue("key")).Scan(&endpointID, &tenant, &connectionID)
 	if err != nil {
 		fail(w, 404, "WEBHOOK_NOT_FOUND", "Poster webhook не найден")
 		return
 	}
-	secret, err := decryptIntegrationSecret(a.integrationKey, encrypted)
-	if err != nil {
-		fail(w, 500, "WEBHOOK_SECRET_ERROR", "Poster webhook недоступен")
-		return
-	}
-	provided := r.URL.Query().Get("secret")
-	if provided == "" {
-		provided = r.Header.Get("X-Poster-Secret")
-	}
-	if len(provided) != len(secret) || subtle.ConstantTimeCompare([]byte(provided), secret) != 1 {
-		fail(w, 401, "WEBHOOK_SECRET_INVALID", "Некорректный секрет Poster webhook")
+	if !subscriptionAllowsMutations(r.Context(), a.db, tenant) {
+		fail(w, http.StatusPaymentRequired, "SUBSCRIPTION_EXPIRED", "Подписка завершена. Poster webhook временно не принимает операции")
 		return
 	}
 	decoder := json.NewDecoder(strings.NewReader(string(body)))
@@ -100,10 +94,11 @@ func (a *api) posterWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := a.db.Exec(r.Context(), `WITH delivery AS (
 		INSERT INTO webhook_deliveries(company_id,endpoint_id,event_type,event_id,direction,status,request_headers,payload,received_at)
-		VALUES($1,$2,$3,$4,'inbound','pending',jsonb_build_object('userAgent',$5),$6,now()) ON CONFLICT(endpoint_id,event_id,direction) DO NOTHING RETURNING id
+		VALUES($1,$2,$3,$4,'inbound','pending',jsonb_build_object('userAgent',$5::text),$6,now()) ON CONFLICT(endpoint_id,event_id,direction) DO NOTHING RETURNING id
 	) INSERT INTO integration_jobs(company_id,connection_id,job_type,resource,idempotency_key,payload)
-		SELECT $1,$7,'poster_webhook_transaction','transactions','poster-webhook:'||$2||':'||$4,jsonb_build_object('endpointId',$2::text,'eventId',$4::text,'eventType',$3::text,'externalId',$8::text) FROM delivery`, tenant, endpointID, eventType, eventID, r.UserAgent(), body, connectionID, externalID)
+		SELECT $1,$7,'poster_webhook_transaction','transactions','poster-webhook:'||$2||':'||$4,jsonb_build_object('endpointId',$2::text,'eventId',$4::text,'eventType',$3::text,'externalId',$8::text) FROM delivery`, tenant, endpointID, eventType, eventID, r.UserAgent(), json.RawMessage(body), connectionID, externalID)
 	if err != nil {
+		slog.Error("poster webhook queue failed", "endpoint_id", endpointID, "company_id", tenant, "error", err)
 		fail(w, 500, "POSTER_WEBHOOK_QUEUE_FAILED", "Не удалось поставить Poster webhook в очередь")
 		return
 	}

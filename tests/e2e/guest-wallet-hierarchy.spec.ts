@@ -76,10 +76,10 @@ for (const mode of ["points", "stamps", "tier", "discount"]) {
       await expect(summary).toBeVisible();
       await expect(summary).toContainText(state === "available"
         ? "Персональный подарок за регулярные посещения"
-        : mode === "stamps" && state !== "no-reward" ? state === "zero" ? "Подарок за визиты после 5-го визита" : "Условия выполнены" : "Наград пока нет");
+        : mode === "stamps" && state !== "no-reward" ? state === "zero" ? "Подарок за визиты после 5-го визита" : "Награда доступна" : "Наград пока нет");
       await expect(page.getByText("Необоснованный подарок")).toHaveCount(0);
-      if (state === "available") await expect(summary).toContainText("Уже доступна");
-      else await expect(page.getByText("Уже доступна", { exact: true })).toHaveCount(0);
+      if (state === "available") await expect(summary).toContainText("Награда доступна");
+      else if (state !== "complete") await expect(page.getByText("Награда доступна", { exact: true })).toHaveCount(0);
       await expect(qr).toBeInViewport();
       const headingBox = (await page.locator(".customer-hero h1").boundingBox())!;
       const rewardBox = (await summary.boundingBox())!;
@@ -117,7 +117,7 @@ for (const mode of ["points", "stamps", "tier", "discount"]) {
       await expect(page.getByText("Необоснованный подарок")).toHaveCount(0);
       if (state === "available") await expect(page.getByText("Персональный подарок за регулярные посещения")).toBeVisible();
       else if (mode !== "stamps" || state === "no-reward") await expect(page.getByText("Подарков пока нет")).toBeVisible();
-      else if (state === "complete") await expect(page.getByText("Условия выполнены. Покажите карту сотруднику")).toBeVisible();
+      else if (state === "complete") await expect(page.getByText("Награда доступна. Покажите карту сотруднику")).toBeVisible();
     }
     expect(errors).toEqual([]);
     expect(unexpectedRequests).toEqual([]);

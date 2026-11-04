@@ -98,7 +98,7 @@ func (a *api) login(w http.ResponseWriter, r *http.Request) {
 	role = issued.Role
 	_, _ = a.db.Exec(r.Context(), `UPDATE users SET last_login_at=now() WHERE id=$1`, userID)
 	a.setSessionCookies(w, access, refresh, role)
-	write(w, 200, envelope{Success: true, Data: map[string]any{"accessToken": access, "refreshToken": refresh, "mfaRequired": false, "mfaSetupRequired": role == "super_admin" && !mfaEnabled, "user": map[string]string{"id": userID, "companyId": companyID, "firstName": firstName, "lastName": lastName, "role": role}}})
+	write(w, 200, envelope{Success: true, Data: map[string]any{"mfaRequired": false, "mfaSetupRequired": role == "super_admin" && !mfaEnabled, "user": map[string]string{"id": userID, "companyId": companyID, "firstName": firstName, "lastName": lastName, "role": role}}})
 }
 
 func (a *api) refresh(w http.ResponseWriter, r *http.Request) {
@@ -125,7 +125,7 @@ func (a *api) refresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var session sessionData
-	if json.Unmarshal(raw, &session) != nil || session.Version != 1 || session.SessionID == "" || ((session.Role != "customer" || session.WalletProof != nil) && session.CredentialVersion == "") {
+	if json.Unmarshal(raw, &session) != nil || session.Version != 1 || session.SessionID == "" || session.CredentialVersion == "" {
 		fail(w, 401, "INVALID_REFRESH_TOKEN", "Сессия повреждена")
 		return
 	}
@@ -153,11 +153,7 @@ func (a *api) refresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.setSessionCookies(w, access, refresh, session.Role)
-	if session.Role == "customer" {
-		write(w, 200, envelope{Success: true, Data: map[string]bool{"authenticated": true}})
-		return
-	}
-	write(w, 200, envelope{Success: true, Data: map[string]string{"accessToken": access, "refreshToken": refresh}})
+	write(w, 200, envelope{Success: true, Data: map[string]bool{"authenticated": true}})
 }
 
 func (a *api) logout(w http.ResponseWriter, r *http.Request) {

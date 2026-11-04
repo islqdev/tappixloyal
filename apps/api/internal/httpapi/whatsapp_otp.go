@@ -31,11 +31,12 @@ type otpVerifyInput struct {
 	Code    string `json:"code"`
 }
 type otpRecord struct {
-	TelegramUserID int64  `json:"telegramUserId,omitempty"`
-	CustomerID     string `json:"customerId"`
-	CompanyID      string `json:"companyId"`
-	CodeHash       string `json:"codeHash"`
-	Attempts       int    `json:"attempts"`
+	TelegramUserID int64              `json:"telegramUserId,omitempty"`
+	CustomerID     string             `json:"customerId"`
+	CompanyID      string             `json:"companyId"`
+	CodeHash       string             `json:"codeHash"`
+	Attempts       int                `json:"attempts"`
+	LoginVersion   *guestLoginVersion `json:"loginVersion,omitempty"`
 }
 
 var nonDigits = regexp.MustCompile(`\D`)
@@ -63,7 +64,9 @@ func (a *api) customerOTPRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var chatID, telegramUserID int64
-	err := a.db.QueryRow(r.Context(), `SELECT c.id,c.company_id,l.chat_id,l.telegram_user_id FROM customers c JOIN companies co ON co.id=c.company_id AND co.status='active' JOIN telegram_customer_links l ON l.company_id=c.company_id AND l.customer_id=c.id WHERE co.slug=$1 AND regexp_replace(c.phone,'\D','','g')=$2 AND c.deleted_at IS NULL`, strings.ToLower(strings.TrimSpace(in.Company)), nonDigits.ReplaceAllString(in.Phone, "")).Scan(&customerID, &companyID, &chatID, &telegramUserID)
+	var linkedAt time.Time
+	var epoch int64
+	err := a.db.QueryRow(r.Context(), `SELECT c.id,c.company_id,l.chat_id,l.telegram_user_id,l.linked_at,co.auth_epoch FROM customers c JOIN companies co ON co.id=c.company_id AND co.status='active' AND co.deleted_at IS NULL JOIN telegram_customer_links l ON l.company_id=c.company_id AND l.customer_id=c.id WHERE co.slug=$1 AND regexp_replace(c.phone,'\D','','g')=$2 AND c.deleted_at IS NULL`, strings.ToLower(strings.TrimSpace(in.Company)), nonDigits.ReplaceAllString(in.Phone, "")).Scan(&customerID, &companyID, &chatID, &telegramUserID, &linkedAt, &epoch)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		fail(w, 503, "LOGIN_UNAVAILABLE", "Вход временно недоступен")
 		return
@@ -77,7 +80,8 @@ func (a *api) customerOTPRequest(w http.ResponseWriter, r *http.Request) {
 		}
 		code := fmt.Sprintf("%06d", int(buf[0])<<16|int(buf[1])<<8|int(buf[2]))
 		code = code[len(code)-6:]
-		record, _ := json.Marshal(otpRecord{CustomerID: customerID, CompanyID: companyID, CodeHash: otpHash(code), TelegramUserID: telegramUserID})
+		version := &guestLoginVersion{BindingVersion: guestBindingVersion(&guestWalletProof{"telegram", strconv.FormatInt(telegramUserID, 10)}, linkedAt), CompanyEpoch: epoch}
+		record, _ := json.Marshal(otpRecord{CustomerID: customerID, CompanyID: companyID, CodeHash: otpHash(code), TelegramUserID: telegramUserID, LoginVersion: version})
 		if e := a.redis.Set(r.Context(), otpKey(in.Company, in.Phone), record, 5*time.Minute).Err(); e != nil {
 			fail(w, 500, "OTP_ERROR", "Не удалось сохранить код")
 			return
@@ -111,16 +115,16 @@ func (a *api) customerOTPVerify(w http.ResponseWriter, r *http.Request) {
 		fail(w, 401, "OTP_INVALID", "Неверный код")
 		return
 	}
-	if record.TelegramUserID > 0 {
-		proof := &guestWalletProof{"telegram", strconv.FormatInt(record.TelegramUserID, 10)}
-		valid, e := a.guestProofValid(r.Context(), record.CompanyID, record.CustomerID, proof)
-		if e != nil || !valid {
-			fail(w, 401, "OTP_INVALID", "Привязка Telegram изменилась. Запросите новый код")
-			return
-		}
-		r = withGuestWalletProof(r, proof.Provider, proof.Value)
+	if record.TelegramUserID <= 0 {
+		fail(w, 401, "OTP_INVALID", "Запросите новый код входа")
+		return
 	}
-	access, refresh, err := a.issueTokens(r, record.CustomerID, record.CompanyID, "customer")
+	proof := &guestWalletProof{"telegram", strconv.FormatInt(record.TelegramUserID, 10)}
+	access, refresh, err := a.issueGuestLoginTokens(r, record.CustomerID, record.CompanyID, proof, record.LoginVersion)
+	if invalidAuthIdentity(err) {
+		fail(w, 401, "OTP_INVALID", "Привязка Telegram изменилась. Запросите новый код")
+		return
+	}
 	if err != nil {
 		fail(w, 500, "TOKEN_ERROR", "Не удалось создать сессию")
 		return

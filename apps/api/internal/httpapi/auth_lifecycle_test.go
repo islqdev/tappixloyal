@@ -90,6 +90,15 @@ func authAccess(a *api, token, path string, roles ...string) int {
 	return w.Code
 }
 
+func authCookie(w *httptest.ResponseRecorder, name string) string {
+	for _, cookie := range w.Result().Cookies() {
+		if cookie.Name == name {
+			return cookie.Value
+		}
+	}
+	return ""
+}
+
 func TestAuthLogoutRevokesAccessImmediately(t *testing.T) {
 	a, user, company := authFixture(t)
 	access, refresh, err := a.issueTokens(httptest.NewRequest("POST", "/", nil), user, company, "company_owner")
@@ -123,9 +132,7 @@ func TestAuthUsesCurrentMembershipAndUser(t *testing.T) {
 			}
 			w := authCall(a.refresh, refreshInput{refresh})
 			if strings.Contains(change, "staff") {
-				var response struct{ Data struct{ AccessToken string } }
-				json.Unmarshal(w.Body.Bytes(), &response)
-				claims, err := a.verifyJWT(response.Data.AccessToken)
+				claims, err := a.verifyJWT(authCookie(w, "tappix_access"))
 				if w.Code != 200 || err != nil || claims.Role != "employee" {
 					t.Fatal("refresh retained stale role")
 				}
@@ -144,7 +151,7 @@ func TestAuthResetIsSingleUseAndRevokesAccess(t *testing.T) {
 	}
 	token := "reset-" + user
 	key := "password-reset:" + tokenHash(token)
-	if err := a.redis.Set(t.Context(), key, user, time.Minute).Err(); err != nil {
+	if err := a.redis.Set(t.Context(), key, resetCredentialJSONForTest(t, a, user), time.Minute).Err(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { a.redis.Del(context.Background(), key) })
@@ -208,11 +215,13 @@ func TestAuthLogoutAfterRotationRevokesSuccessor(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := authCall(a.refresh, refreshInput{refresh})
-	var response struct {
-		Data struct{ AccessToken, RefreshToken string }
-	}
-	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil || w.Code != 200 {
+	if w.Code != 200 {
 		t.Fatal("refresh failed")
+	}
+	nextAccess := authCookie(w, "tappix_access")
+	nextRefresh := authCookie(w, "tappix_refresh")
+	if nextAccess == "" || nextRefresh == "" {
+		t.Fatal("refresh did not rotate HttpOnly cookies")
 	}
 	if ttl := a.redis.TTL(t.Context(), "authlogout:"+tokenHash(refresh)).Val(); ttl <= 0 || ttl > 15*time.Minute {
 		t.Fatal("logout race alias has unbounded retention")
@@ -220,12 +229,12 @@ func TestAuthLogoutAfterRotationRevokesSuccessor(t *testing.T) {
 	if authCall(a.logout, refreshInput{refresh}).Code != 200 {
 		t.Fatal("logout failed")
 	}
-	for _, token := range []string{access, response.Data.AccessToken} {
+	for _, token := range []string{access, nextAccess} {
 		if code := authAccess(a, token, "/api/v1/auth/me"); code != 401 {
 			t.Errorf("revoked access: %d", code)
 		}
 	}
-	if authCall(a.refresh, refreshInput{response.Data.RefreshToken}).Code != 401 {
+	if authCall(a.refresh, refreshInput{nextRefresh}).Code != 401 {
 		t.Fatal("successor survived logout")
 	}
 }
@@ -254,7 +263,7 @@ func TestAuthRevocationPreventsInFlightPublication(t *testing.T) {
 				}
 			} else {
 				key := "password-reset:" + tokenHash(user)
-				if err := a.redis.Set(t.Context(), key, user, time.Minute).Err(); err != nil {
+				if err := a.redis.Set(t.Context(), key, resetCredentialJSONForTest(t, a, user), time.Minute).Err(); err != nil {
 					t.Fatal(err)
 				}
 				if authCall(a.resetPassword, resetPasswordInput{user, "replacement-password"}).Code != 200 {
@@ -443,7 +452,7 @@ func (h authRedisHook) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
 func TestAuthResetRedisFailureRollsBackSQLUpdate(t *testing.T) {
 	a, user, _ := authFixture(t)
 	key := "password-reset:" + tokenHash(user)
-	if err := a.redis.Set(t.Context(), key, user, time.Minute).Err(); err != nil {
+	if err := a.redis.Set(t.Context(), key, resetCredentialJSONForTest(t, a, user), time.Minute).Err(); err != nil {
 		t.Fatal(err)
 	}
 	working := a.redis
@@ -478,7 +487,7 @@ func TestAuthResetDBFailureBurnsTokenWithoutChangingPassword(t *testing.T) {
 		t.Fatal(err)
 	}
 	key := "password-reset:" + tokenHash(user)
-	if err := a.redis.Set(t.Context(), key, user, time.Minute).Err(); err != nil {
+	if err := a.redis.Set(t.Context(), key, resetCredentialJSONForTest(t, a, user), time.Minute).Err(); err != nil {
 		t.Fatal(err)
 	}
 	if w := authCall(a.resetPassword, resetPasswordInput{user, "valid-new-password"}); w.Code != 500 {

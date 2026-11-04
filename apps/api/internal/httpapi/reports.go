@@ -15,9 +15,11 @@ import (
 	"html"
 	"io"
 	"log/slog"
+	"mime"
 	"mime/multipart"
 	"net"
 	"net/http"
+	"net/mail"
 	"net/smtp"
 	"net/textproto"
 	"os"
@@ -25,6 +27,8 @@ import (
 	"strings"
 	"time"
 	_ "time/tzdata"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -90,6 +94,9 @@ func (a *api) listReportSchedules(w http.ResponseWriter, r *http.Request) {
 }
 
 func validateReportInput(in *reportScheduleInput) string {
+	if !validReportHeaderValue(in.Name) {
+		return "Название отчёта не должно содержать управляющие символы"
+	}
 	in.Name = strings.TrimSpace(in.Name)
 	in.ReportType = strings.TrimSpace(in.ReportType)
 	in.Channel = strings.ToLower(strings.TrimSpace(in.Channel))
@@ -130,6 +137,11 @@ func validateReportInput(in *reportScheduleInput) string {
 		return "Укажите день месяца от 1 до 28"
 	}
 	for i := range in.Recipients {
+		if in.Channel == "email" {
+			if _, err := parseReportEmailAddress(in.Recipients[i]); err != nil {
+				return "Некорректный email"
+			}
+		}
 		in.Recipients[i] = strings.TrimSpace(in.Recipients[i])
 		if in.Recipients[i] == "" {
 			return "Получатель не может быть пустым"
@@ -680,9 +692,44 @@ func sendReport(ctx context.Context, db *pgxpool.Pool, company, runID, secret, c
 	return "failed", "Неизвестный канал"
 }
 
-func sendEmailAttachment(ctx context.Context, recipient, subject, body string, artifact []byte, filename, mime string) error {
+func validReportHeaderValue(value string) bool {
+	return utf8.ValidString(value) && strings.IndexFunc(value, unicode.IsControl) == -1
+}
+
+func parseReportEmailAddress(value string) (*mail.Address, error) {
+	if !validReportHeaderValue(value) {
+		return nil, errors.New("invalid report email address")
+	}
+	address, err := mail.ParseAddress(value)
+	if err != nil || !validReportHeaderValue(address.Name) || !validReportHeaderValue(address.Address) {
+		return nil, errors.New("invalid report email address")
+	}
+	return address, nil
+}
+
+func sendEmailAttachment(ctx context.Context, recipient, subject, body string, artifact []byte, filename, contentType string) error {
 	if err := requirePaidEgress(); err != nil {
 		return err
+	}
+	// Persisted schedules and SMTP configuration must be safe even without API validation.
+	if !validReportHeaderValue(subject) || !validReportHeaderValue(filename) || !validReportHeaderValue(contentType) {
+		return errors.New("invalid report email header")
+	}
+	from, err := parseReportEmailAddress(envValue("SMTP_FROM", "Tappix <noreply@tappix.kz>"))
+	if err != nil {
+		return err
+	}
+	to, err := parseReportEmailAddress(recipient)
+	if err != nil {
+		return err
+	}
+	mediaType, params, err := mime.ParseMediaType(contentType)
+	if err != nil || !strings.Contains(mediaType, "/") {
+		return errors.New("invalid report attachment content type")
+	}
+	contentType = mime.FormatMediaType(mediaType, params)
+	if contentType == "" {
+		return errors.New("invalid report attachment content type")
 	}
 	host := envValue("SMTP_HOST", "mailpit")
 	deliveryCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -703,11 +750,10 @@ func sendEmailAttachment(ctx context.Context, recipient, subject, body string, a
 	if err = configureSMTPClient(client, host); err != nil {
 		return err
 	}
-	from := fromAddress(envValue("SMTP_FROM", "Tappix <noreply@tappix.kz>"))
-	if err = client.Mail(from); err != nil {
+	if err = client.Mail(from.Address); err != nil {
 		return err
 	}
-	if err = client.Rcpt(recipient); err != nil {
+	if err = client.Rcpt(to.Address); err != nil {
 		return err
 	}
 	dataWriter, err := client.Data()
@@ -715,17 +761,15 @@ func sendEmailAttachment(ctx context.Context, recipient, subject, body string, a
 		return err
 	}
 	var message bytes.Buffer
-	boundary := "tappix-report-boundary"
-	fmt.Fprintf(&message, "From: %s\r\nTo: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=%q\r\n\r\n", envValue("SMTP_FROM", "Tappix <noreply@tappix.kz>"), recipient, subject, boundary)
 	multi := multipart.NewWriter(&message)
-	_ = multi.SetBoundary(boundary)
+	fmt.Fprintf(&message, "From: %s\r\nTo: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=%q\r\n\r\n", from.String(), to.String(), mime.QEncoding.Encode("UTF-8", subject), multi.Boundary())
 	textHeader := textproto.MIMEHeader{}
 	textHeader.Set("Content-Type", "text/plain; charset=UTF-8")
 	part, _ := multi.CreatePart(textHeader)
 	_, _ = part.Write([]byte(body))
 	fileHeader := textproto.MIMEHeader{}
-	fileHeader.Set("Content-Type", mime)
-	fileHeader.Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
+	fileHeader.Set("Content-Type", contentType)
+	fileHeader.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filename}))
 	fileHeader.Set("Content-Transfer-Encoding", "base64")
 	part, _ = multi.CreatePart(fileHeader)
 	encoded := base64.StdEncoding.EncodeToString(artifact)

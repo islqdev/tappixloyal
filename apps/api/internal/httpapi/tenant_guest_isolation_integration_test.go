@@ -54,7 +54,9 @@ func newTenantGuestFixture(t *testing.T) *tenantGuestFixture {
 		admin.Close()
 	})
 	cfg = cfg.Copy()
-	cfg.ConnConfig.RuntimeParams["search_path"] = schema
+	// Extension functions (for example pgcrypto.gen_random_bytes) live in
+	// public, while every application table stays isolated in this schema.
+	cfg.ConnConfig.RuntimeParams["search_path"] = schema + ",public"
 	db, err := pgxpool.NewWithConfig(t.Context(), cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -125,6 +127,14 @@ func (f *tenantGuestFixture) token(t *testing.T, user, company, role string, pro
 	r := httptest.NewRequest("POST", "/", nil)
 	if proof != nil {
 		r = withGuestWalletProof(r, proof.Provider, proof.Value)
+	} else if role == "customer" {
+		const fixtureHash = "fixture-pin-credential"
+		f.exec(t, `UPDATE customers SET pin_hash=$3 WHERE company_id=$1 AND id=$2 AND coalesce(pin_hash,'')=''`, company, user, fixtureHash)
+		var hash string
+		if err := f.a.db.QueryRow(t.Context(), `SELECT pin_hash FROM customers WHERE company_id=$1 AND id=$2`, company, user).Scan(&hash); err != nil {
+			t.Fatal(err)
+		}
+		r = r.WithContext(context.WithValue(r.Context(), authKey("credentialVersion"), customerPINCredentialVersion(hash)))
 	}
 	access, _, err := f.a.issueTokens(r, user, company, role)
 	if err != nil {

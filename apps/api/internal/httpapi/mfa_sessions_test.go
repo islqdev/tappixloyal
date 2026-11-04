@@ -93,10 +93,8 @@ func TestMFAEnrollmentRevokesOldSessions(t *testing.T) {
 	credentials.MFAChallenge = challenge.Data.MFAChallenge
 	credentials.MFACode = totpCode(secret, time.Now().Unix()/30)
 	loginResponse := authCall(a.login, credentials)
-	if err = json.Unmarshal(loginResponse.Body.Bytes(), &challenge); err != nil {
-		t.Fatal(err)
-	}
-	if loginResponse.Code != 200 || authAccess(a, challenge.Data.AccessToken, "/api/v1/admin/dashboard", "super_admin") != 204 {
+	access := authCookie(loginResponse, "tappix_platform_access")
+	if loginResponse.Code != 200 || access == "" || strings.Contains(loginResponse.Body.String(), "accessToken") || authAccess(a, access, "/api/v1/admin/dashboard", "super_admin") != 204 {
 		t.Fatal("fresh MFA login rejected")
 	}
 }

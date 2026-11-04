@@ -111,6 +111,14 @@ test("provides definitions, explicit company scope and a chart data table", asyn
   expect(within(visits()).getByText("Ранее: 0")).toBeInTheDocument();
 });
 
+test("defines returning guests by a valid visit before the selected period", async () => {
+  render(<AnalyticsPage />);
+  await screen.findByRole("article", { name: "Вернувшиеся гости" });
+  fireEvent.click(screen.getByRole("button", { name: "Определение: Вернувшиеся гости" }));
+  expect(screen.getByText(/действительным визитом до начала выбранного периода/)).toBeInTheDocument();
+  expect(screen.queryByText(/или в том же периоде/)).not.toBeInTheDocument();
+});
+
 test("Back navigation restores the request filters", async () => {
   render(<AnalyticsPage />);
   await within(await screen.findByRole("article", { name: "Посещения" })).findByText("17");

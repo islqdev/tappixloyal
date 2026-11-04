@@ -202,15 +202,22 @@ func (w *passwordResetMailer) deliver(ctx context.Context, claim *resetMailClaim
 	if normalized, ok := normalizedResetEmail(payload.Email); !ok || normalized != payload.Email {
 		return "discard", errors.New("invalid reset mail address")
 	}
-	var userID string
-	err = w.api.db.QueryRow(ctx, `SELECT id FROM users WHERE lower(email)=$1 AND status='active' AND deleted_at IS NULL`, payload.Email).Scan(&userID)
+	var userID, passwordHash string
+	var epoch int64
+	err = w.api.db.QueryRow(ctx, `SELECT id,password_hash,auth_epoch FROM users WHERE lower(email)=$1 AND status='active' AND deleted_at IS NULL`, payload.Email).Scan(&userID, &passwordHash, &epoch)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "discard", nil
 	}
 	if err != nil {
 		return "retry", errors.New("reset mail account lookup failed")
 	}
-	ready, err := prepareResetMailToken.Run(ctx, w.api.redis, resetMailKeys, claim.id, claim.lease, userID).Int()
+	credential, err := json.Marshal(passwordResetCredential{UserID: userID, CredentialVersion: authCredentialVersion(passwordHash, epoch)})
+	if err != nil {
+		return "discard", errors.New("invalid reset credential")
+	}
+	// The prepared marker keeps retries bound to the original version. A
+	// password change must never turn an already delivered link into a new one.
+	ready, err := prepareResetMailToken.Run(ctx, w.api.redis, resetMailKeys, claim.id, claim.lease, string(credential)).Int()
 	if err != nil {
 		return "retry", errors.New("reset mail token storage failed")
 	}

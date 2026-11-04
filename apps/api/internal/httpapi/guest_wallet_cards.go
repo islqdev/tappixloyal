@@ -20,6 +20,22 @@ type guestWalletProof struct {
 	Value    string `json:"value"`
 }
 
+// Pending login credentials pin the binding and company state at issuance.
+// Email confirmation establishes a binding; it is not a login credential.
+type guestLoginVersion struct {
+	BindingVersion string `json:"bindingVersion"`
+	CompanyEpoch   int64  `json:"companyEpoch"`
+}
+
+func (a *api) issueGuestLoginTokens(r *http.Request, customer, company string, proof *guestWalletProof, version *guestLoginVersion) (string, string, error) {
+	if proof == nil || version == nil || version.BindingVersion == "" {
+		return "", "", errInvalidSession
+	}
+	r = withGuestWalletProof(r, proof.Provider, proof.Value)
+	r = r.WithContext(context.WithValue(r.Context(), authKey("guestLoginVersion"), version))
+	return a.issueTokens(r, customer, company, "customer")
+}
+
 var guestCardID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
 func withGuestWalletProof(r *http.Request, provider, value string) *http.Request {

@@ -96,7 +96,7 @@ for (const file of sources) {
 const GLASS_DEBT = new Set([
   "app-shell-v4.css", "dashboard-v2.css", "design-system-v3.css", "experience-v4.css",
   "globals.css", "guest-isolation.css", "guest-portal.css", "loyalty-workbench-v5.css",
-  "marketing.css", "modal.css", "modules-v4.css", "nfc-manager.css", "platform-v2.css",
+  "modal.css", "modules-v4.css", "nfc-manager.css", "platform-v2.css",
   "premium-v12.css", "premium-wallet.css", "product-redesign-v11.css", "product-shell.css",
   "provisioning-wizard.css", "reward-builder.css", "scanner.css", "staff-mode-v8.css",
 ]);

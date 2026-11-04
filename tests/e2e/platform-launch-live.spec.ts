@@ -9,7 +9,7 @@ test.skip(process.env.TAPPIX_LAUNCH_LIVE !== "isolated", "Explicit private-stack
 
 test("isolated live guest, staff, owner and MFA admin reconcile visits and rewards", async ({ browser }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "This test creates its own mobile guest and desktop staff, owner and admin contexts.");
-  test.setTimeout(process.env.TAPPIX_LAUNCH_AUDIT === "1" ? 240_000 : 120_000);
+  test.setTimeout(process.env.TAPPIX_LAUNCH_AUDIT === "1" ? 480_000 : 240_000);
   const origin = process.env.E2E_BASE_URL;
   const run = process.env.TAPPIX_LAUNCH_RUN ?? "";
   const postgres = process.env.TAPPIX_LAUNCH_PG ?? "";
@@ -58,10 +58,10 @@ test("isolated live guest, staff, owner and MFA admin reconcile visits and rewar
     INSERT INTO subscriptions(company_id,plan_code,status,current_period_ends_at) VALUES('${company}','start','active',now()+interval '30 days');
     INSERT INTO company_modules(company_id,module_code,enabled) SELECT '${company}',code,true FROM modules WHERE code IN ('core','crm','loyalty','analytics');
     INSERT INTO devices(company_id,branch_id,kind,name,token) VALUES('${company}','${branch}','qr','TEST Join','${token}');
-    INSERT INTO company_settings(company_id,branding) VALUES('${company}','{"guestPortal":{"loyaltyMode":"points","welcomeTitle":"TEST Launch","primaryColor":"#2563EB"}}');
+    INSERT INTO company_settings(company_id,branding) VALUES('${company}','{"guestPortal":{"loyaltyMode":"stamps","stampsTarget":6,"stampReward":"TEST Coffee","welcomeTitle":"TEST Launch","primaryColor":"#2563EB"}}');
     INSERT INTO loyalty_rules(company_id,name,event_type,actions) VALUES('${company}','TEST Visit Points','visit_created','{"amount":20}');
-    INSERT INTO reward_definitions(id,company_id,name,reward_type,repeatable) VALUES('${definition}','${company}','TEST First Visit','gift',false);
-    INSERT INTO reward_rules(id,company_id,definition_id,event_type,threshold,progress_mode) VALUES('${rewardRule}','${company}','${definition}','visit_created',1,'lifetime');
+    INSERT INTO reward_definitions(id,company_id,name,reward_type,repeatable) VALUES('${definition}','${company}','TEST Coffee','gift',true);
+    INSERT INTO reward_rules(id,company_id,definition_id,event_type,threshold,progress_mode) VALUES('${rewardRule}','${company}','${definition}','visit_created',6,'repeat');
     UPDATE company_settings SET loyalty_reward_definition_id='${definition}',loyalty_reward_rule_id='${rewardRule}' WHERE company_id='${company}';
     COMMIT;`);
 
@@ -142,18 +142,26 @@ test("isolated live guest, staff, owner and MFA admin reconcile visits and rewar
       return found;
     }
     expect((await lookup()).totalVisits).toBe(0);
-    const visitResponse = response(staff, "/visits", "POST");
-    await staff.getByRole("button", { name: /Добавить посещение/ }).click();
-    const visit = await data(await visitResponse);
-    expect(visit.totalVisits).toBe(1);
-    expect(visit.pointsAdded).toBe(20);
-    await expect(staff.locator(".staff-success-state")).toBeVisible();
+    let visit: any;
+    for (let number = 1; number <= 6; number += 1) {
+      const visitResponse = response(staff, "/visits", "POST");
+      await staff.getByRole("button", { name: /Добавить посещение/ }).click();
+      visit = await data(await visitResponse);
+      expect(visit.totalVisits).toBe(number);
+      expect(visit.pointsAdded).toBe(20);
+      await expect(staff.locator(".staff-success-state")).toBeVisible();
+      if (number < 6) {
+        sql(`UPDATE visits SET created_at=created_at-interval '1 day' WHERE id='${visit.id}';`);
+        await staff.getByRole("button", { name: "Следующий клиент", exact: true }).click();
+        expect((await lookup()).totalVisits).toBe(number);
+      }
+    }
     await staff.screenshot({ path: testInfo.outputPath("employee-visit.png"), fullPage: true });
-    stages.push("employee scanner code lookup and valid visit");
+    stages.push("employee scanner records six valid visits across a cycle");
     await staff.getByRole("button", { name: "Следующий клиент", exact: true }).click();
     const afterVisit = await lookup();
-    expect(afterVisit.totalVisits).toBe(1);
-    expect(afterVisit.totalPoints).toBe(20);
+    expect(afterVisit.totalVisits).toBe(6);
+    expect(afterVisit.totalPoints).toBe(120);
     expect(afterVisit.rewards).toHaveLength(1);
     expect(afterVisit.rewards[0].status).toBe("available");
     const rewardId = afterVisit.rewards[0].id as string;
@@ -169,23 +177,25 @@ test("isolated live guest, staff, owner and MFA admin reconcile visits and rewar
     await guest.reload();
     const me = await data(await meResponse);
     expect(me.id).toBe(customer);
-    expect(me.visits).toBe(1);
-    expect(me.points).toBe(20);
+    expect(me.visits).toBe(6);
+    expect(me.points).toBe(120);
+    await expect(guest.getByText("Награда получена", { exact: true })).toBeVisible();
+    await expect(guest.getByText("Новый цикл начат автоматически", { exact: true })).toBeVisible();
 
     async function ownerDashboard(pending: Promise<Response>) {
       const dashboard = await data(await pending);
-      expect(dashboard.metrics).toEqual({ visits: 1, customers: 1, returning: 0, rewards: 1 });
-      expect(dashboard.loyalty).toMatchObject({ repeatRate: 0, redemptionRate: 100, averageVisits: 1 });
+      expect(dashboard.metrics).toEqual({ visits: 6, customers: 1, returning: 0, rewards: 1 });
+      expect(dashboard.loyalty).toMatchObject({ repeatRate: 100, redemptionRate: 100, averageVisits: 6 });
       expect(dashboard.onboarding.launched).toBe(true);
       expect(dashboard.latestCustomers).toHaveLength(1);
-      expect(dashboard.latestCustomers[0]).toMatchObject({ id: customer, points: 20 });
-      expect(dashboard.latestVisits).toHaveLength(1);
+      expect(dashboard.latestCustomers[0]).toMatchObject({ id: customer, points: 120 });
+      expect(dashboard.latestVisits).toHaveLength(5);
       expect(dashboard.latestVisits[0]).toMatchObject({ id: visit.id, points: 20, branch: "TEST Counter" });
-      expect(dashboard.trend.reduce((sum: number, day: { visits: number }) => sum + day.visits, 0)).toBe(1);
+      expect(dashboard.trend.reduce((sum: number, day: { visits: number }) => sum + day.visits, 0)).toBe(6);
       await expect(owner.getByRole("heading", { name: "Обзор", exact: true })).toBeVisible();
       const metrics = owner.getByRole("region", { name: "Основные показатели", exact: true });
       await expect(metrics.getByRole("article")).toHaveCount(4);
-      for (const [label, value] of [["Посещения", "1"], ["Новые гости", "1"], ["Награды", "1"], ["Вернувшиеся гости", "0"]]) {
+      for (const [label, value] of [["Посещения", "6"], ["Новые гости", "1"], ["Награды", "1"], ["Вернувшиеся гости", "0"]]) {
         await expect(metrics.getByRole("article").filter({ has: owner.getByText(label, { exact: true }) }).locator("strong")).toHaveText(value);
       }
       return dashboard;
@@ -212,18 +222,18 @@ test("isolated live guest, staff, owner and MFA admin reconcile visits and rewar
     expect(summary.period.timezone).toBe("Asia/Almaty");
     expect(summary.capabilities).toMatchObject({ bonusRewards: true, bonusBalance: true });
     for (const [key, value] of Object.entries({
-      visits: 1, activeGuests: 1, returningGuests: 0, newRegistrations: 1,
-      bonusCredited: 20, bonusDebited: 0, rewardsRedeemed: 1, bonusBalance: 20,
+      visits: 6, activeGuests: 1, returningGuests: 0, newRegistrations: 1,
+      bonusCredited: 120, bonusDebited: 0, rewardsRedeemed: 1, bonusBalance: 120,
     })) {
       expect(summary.metrics[key]).toMatchObject({ value, scope: "company", state: value === 0 ? "no_data" : "ready" });
     }
-    expect(summary.series.reduce((sum: number, day: { visits: number }) => sum + day.visits, 0)).toBe(1);
+    expect(summary.series.reduce((sum: number, day: { visits: number }) => sum + day.visits, 0)).toBe(6);
     expect(summary.series.reduce((sum: number, day: { firstVisits: number }) => sum + day.firstVisits, 0)).toBe(1);
-    expect(summary.series.reduce((sum: number, day: { repeatVisits: number }) => sum + day.repeatVisits, 0)).toBe(0);
+    expect(summary.series.reduce((sum: number, day: { repeatVisits: number }) => sum + day.repeatVisits, 0)).toBe(5);
     await expect(owner.getByRole("heading", { name: "Аналитика", exact: true })).toBeVisible();
     const summaryPanel = owner.getByRole("tabpanel", { name: "Сводка", exact: true });
     await expect(summaryPanel.getByRole("article")).toHaveCount(4);
-    for (const [label, value] of [["Посещения", "1"], ["Активные гости", "1"], ["Вернувшиеся гости", "0"], ["Новые регистрации", "1"]]) {
+    for (const [label, value] of [["Посещения", "6"], ["Активные гости", "1"], ["Вернувшиеся гости", "0"], ["Новые регистрации", "1"]]) {
       await expect(summaryPanel.getByRole("article", { name: label, exact: true }).locator("strong")).toHaveText(value);
     }
     await noOverflow(owner);
@@ -231,7 +241,7 @@ test("isolated live guest, staff, owner and MFA admin reconcile visits and rewar
     await owner.getByRole("tab", { name: "Бонусы и награды", exact: true }).click();
     const bonusPanel = owner.getByRole("tabpanel", { name: "Бонусы и награды", exact: true });
     await expect(bonusPanel.getByRole("article")).toHaveCount(4);
-    for (const [label, value] of [["Начислено бонусов", "20"], ["Списано бонусов", "0"], ["Использовано наград", "1"], ["Баланс бонусов", "20"]]) {
+    for (const [label, value] of [["Начислено бонусов", "120"], ["Списано бонусов", "0"], ["Использовано наград", "1"], ["Баланс бонусов", "120"]]) {
       await expect(bonusPanel.getByRole("article", { name: label, exact: true }).locator("strong")).toHaveText(value);
     }
     await expect(owner.getByTestId("analytics-workspace").getByRole("alert")).toHaveCount(0);
@@ -242,38 +252,32 @@ test("isolated live guest, staff, owner and MFA admin reconcile visits and rewar
 
     await login(admin, platformEmail, "platform");
     await expect(admin.getByRole("heading", { name: "Обзор", exact: true })).toBeVisible();
-    const activityResponse = admin.waitForResponse(r => {
-      const url = new URL(r.url());
-      return url.pathname === "/api/v1/admin/activity" && url.searchParams.get("companyId") === company;
-    });
-    await admin.getByRole("combobox", { name: "Компания", exact: true }).selectOption(company);
-    const activity = await data(await activityResponse);
-    const expected = { companies: 1, guests: 1, staff: 2, visits: 1, visitors: 1, registrations: 1, returning: 0, rewards: 1 };
-    expect(activity.metrics).toEqual(expected);
-    expect(activity.companies).toHaveLength(1);
-    expect(activity.companies[0]).toMatchObject({ id: company, guests: 1, staff: 2, visits: 1, visitors: 1, registrations: 1, returning: 0, rewards: 1 });
-    expect(activity.series.reduce((sum: number, day: { visits: number }) => sum + day.visits, 0)).toBe(1);
-    expect(activity.timezone).toBe("Asia/Almaty");
-    for (const label of ["Посещения", "Гостей пришло", "Новые гости", "Награды выданы"]) {
-      await expect(admin.getByRole("article").filter({ has: admin.getByText(label, { exact: true }) }).locator("strong")).toHaveText("1");
-    }
+    await admin.getByRole("navigation", { name: "Данные платформы" }).getByRole("button", { name: "Компании", exact: true }).click();
+    const overviewResponse = admin.waitForResponse(r => new URL(r.url()).pathname === `/api/v1/admin/companies/${company}/overview`);
+    await admin.getByRole("button", { name: companyName, exact: true }).click();
+    const companyOverview = await data(await overviewResponse);
+    expect(companyOverview.metrics).toEqual({ guests: 1, staff: 2, branches: 1, visitsToday: 1 });
+    expect(companyOverview.capacity).toHaveLength(5);
+    expect(companyOverview.recentVisits).toHaveLength(6);
+    await expect(admin.getByRole("heading", { level: 2, name: companyName, exact: true })).toBeVisible();
+    await expect(admin.getByRole("region", { name: "Тариф и лимиты компании" })).toContainText("Гости");
     await noOverflow(admin);
-    await admin.screenshot({ path: testInfo.outputPath("platform-activity.png"), fullPage: true });
-    evidence.metrics = activity.metrics;
-    stages.push("platform MFA login and company-scoped activity UI/API counts");
+    await admin.screenshot({ path: testInfo.outputPath("platform-company.png"), fullPage: true });
+    evidence.platformCompany = companyOverview.metrics;
+    stages.push("platform MFA login and one-screen company overview");
 
     for (const [kind, name] of [["guests", "Гости"], ["staff", "Сотрудники"], ["visits", "Посещения"]]) {
       const pending = admin.waitForResponse(r => {
         const url = new URL(r.url());
         return url.pathname === "/api/v1/admin/directory" && url.searchParams.get("kind") === kind && url.searchParams.get("companyId") === company;
       });
-      await admin.getByRole("navigation", { name: "Данные платформы" }).getByRole("button", { name, exact: true }).click();
+      await admin.getByRole("navigation", { name: "Разделы компании" }).getByRole("button", { name, exact: true }).click();
       const directory = await data(await pending);
       const expectedRows = kind === "staff" ? 2 : 1;
       expect(directory.total).toBe(expectedRows);
       expect(directory.items).toHaveLength(expectedRows);
       for (const item of directory.items) expect(item.companyId).toBe(company);
-      if (kind === "guests") expect(directory.items[0]).toMatchObject({ id: customer, visits: 1, points: 20 });
+      if (kind === "guests") expect(directory.items[0]).toMatchObject({ id: customer, visits: 6, points: 120 });
       if (kind === "staff") {
         expect(directory.items).toEqual(expect.arrayContaining([
           expect.objectContaining({ id: `${company}:${employee}`, email: staffEmail, role: "staff", status: "active" }),
@@ -292,7 +296,7 @@ test("isolated live guest, staff, owner and MFA admin reconcile visits and rewar
       'employeeVisits',(SELECT count(*) FROM visits WHERE company_id='${company}' AND employee_id='${employee}'),
       'rewards',(SELECT count(*) FROM customer_rewards WHERE company_id='${company}' AND status='redeemed' AND redeemed_by='${employee}'),
       'points',(SELECT total_points FROM customers WHERE company_id='${company}' AND id='${customer}'));`));
-    expect(persisted).toEqual({ guests: 1, visits: 1, employeeVisits: 1, rewards: 1, points: 20 });
+    expect(persisted).toEqual({ guests: 1, visits: 6, employeeVisits: 6, rewards: 1, points: 120 });
     evidence.persisted = persisted;
     if (process.env.TAPPIX_LAUNCH_AUDIT === "1") {
       evidence.registrationEvent = JSON.parse(sql(`SELECT properties FROM customer_events WHERE company_id='${company}' AND customer_id='${customer}' AND event_type='customer.registered' LIMIT 1`));
@@ -308,7 +312,9 @@ test("isolated live guest, staff, owner and MFA admin reconcile visits and rewar
           if ((width === 360 || width === 430) && !["/devices", "/settings", "/files"].includes(path)) continue;
           failures.length = 0; serverErrors.length = 0;
           await owner.goto(path);
-          await owner.waitForLoadState("networkidle");
+          // Background polling is valid on authenticated pages, so networkidle
+          // is only a bounded settling hint rather than a completion contract.
+          await owner.waitForLoadState("networkidle", { timeout: 3_000 }).catch(() => undefined);
           const state = await owner.evaluate(() => ({ text: document.body.innerText.slice(0, 8000), overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
             overflowElements: [...document.querySelectorAll("main *")].filter(node => node.getBoundingClientRect().right > document.documentElement.clientWidth + 1).slice(0, 12).map(node => ({ tag: node.tagName, class: node.className })) }));
           pages.push({ width, path, finalPath: new URL(owner.url()).pathname, ...state, errors: [...failures], serverErrors: [...serverErrors] });
@@ -330,6 +336,7 @@ test("isolated live guest, staff, owner and MFA admin reconcile visits and rewar
     evidence.pageErrors = errors;
     evidence.blockedOutboundOrigins = outbound;
     writeFileSync(resolve(process.env.TAPPIX_LAUNCH_EVIDENCE!, "workflow.json"), JSON.stringify(evidence, null, 2));
-    for (const context of contexts) await context.close();
+    // The Playwright fixture owns these contexts and closes them after the
+    // test. Closing them sequentially can hang when a navigation was aborted.
   }
 });

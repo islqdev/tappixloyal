@@ -2,10 +2,13 @@ package httpapi
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -29,21 +32,72 @@ func (a *api) bonusLiability(w http.ResponseWriter, r *http.Request) {
 }
 
 func expireBonusLots(ctx context.Context, db *pgxpool.Pool, tenant string) (int64, error) {
-	query := `WITH expired AS (
-		SELECT company_id,customer_id,sum(remaining_amount)::integer amount FROM bonus_lots
-		WHERE status IN('pending','active') AND remaining_amount>0 AND expires_at<=now() AND ($1='' OR company_id=$1::uuid)
-		GROUP BY company_id,customer_id
-	), adjusted AS (
-		UPDATE customers c SET total_points=greatest(0,c.total_points-e.amount),updated_at=now() FROM expired e
-		WHERE c.company_id=e.company_id AND c.id=e.customer_id RETURNING c.company_id,c.id customer_id,least(e.amount,c.total_points+e.amount) amount,c.total_points balance_after
-	), ledger AS (
-		INSERT INTO bonus_ledger(company_id,customer_id,operation,amount,balance_after,description,idempotency_key)
-		SELECT company_id,customer_id,'expire',amount,balance_after,'Автоматическое сгорание бонусов','bonus-expiry:'||customer_id||':'||to_char(now(),'YYYY-MM-DD') FROM adjusted WHERE amount>0
-		ON CONFLICT(company_id,idempotency_key) DO NOTHING RETURNING 1
-	) UPDATE bonus_lots SET remaining_amount=0,status='expired',updated_at=now()
-	WHERE status IN('pending','active') AND remaining_amount>0 AND expires_at<=now() AND ($1='' OR company_id=$1::uuid)`
-	tag, err := db.Exec(ctx, query, tenant)
-	return tag.RowsAffected(), err
+	var expired int64
+	for {
+		tx, err := db.BeginTx(ctx, pgx.TxOptions{})
+		if err != nil {
+			return expired, err
+		}
+		var lotID, company, customer string
+		var amount int
+		err = tx.QueryRow(ctx, `SELECT id,company_id,customer_id,remaining_amount FROM bonus_lots
+			WHERE status IN('pending','active') AND remaining_amount>0 AND expires_at<=now()
+			AND ($1='' OR company_id=$1::uuid)
+			ORDER BY expires_at,issued_at,id FOR UPDATE SKIP LOCKED LIMIT 1`, tenant).Scan(&lotID, &company, &customer, &amount)
+		if errors.Is(err, pgx.ErrNoRows) {
+			_ = tx.Rollback(ctx)
+			return expired, nil
+		}
+		if err != nil {
+			_ = tx.Rollback(ctx)
+			return expired, err
+		}
+
+		var currentBalance int
+		err = tx.QueryRow(ctx, `SELECT total_points FROM customers
+			WHERE company_id=$1 AND id=$2 AND deleted_at IS NULL FOR UPDATE`, company, customer).Scan(&currentBalance)
+		if err != nil {
+			_ = tx.Rollback(ctx)
+			return expired, err
+		}
+		debited := min(amount, max(currentBalance, 0))
+		balance := currentBalance - debited
+		if debited > 0 {
+			_, err = tx.Exec(ctx, `UPDATE customers SET total_points=$3,updated_at=now()
+				WHERE company_id=$1 AND id=$2`, company, customer, balance)
+			if err != nil {
+				_ = tx.Rollback(ctx)
+				return expired, err
+			}
+		}
+		if debited > 0 {
+			var ledgerID string
+			err = tx.QueryRow(ctx, `INSERT INTO bonus_ledger(company_id,customer_id,operation,amount,balance_after,description,idempotency_key)
+				VALUES($1,$2,'expire',$3,$4,'Автоматическое сгорание бонусов',$5)
+				ON CONFLICT(company_id,idempotency_key) DO NOTHING RETURNING id`, company, customer, debited, balance, "bonus-expiry:"+lotID).Scan(&ledgerID)
+			if errors.Is(err, pgx.ErrNoRows) {
+				_ = tx.Rollback(ctx)
+				return expired, fmt.Errorf("bonus expiry ledger already exists for active lot %s", lotID)
+			}
+			if err != nil {
+				_ = tx.Rollback(ctx)
+				return expired, err
+			}
+		}
+		tag, err := tx.Exec(ctx, `UPDATE bonus_lots SET remaining_amount=0,status='expired',updated_at=now()
+			WHERE id=$1 AND company_id=$2 AND status IN('pending','active') AND remaining_amount=$3`, lotID, company, amount)
+		if err != nil || tag.RowsAffected() != 1 {
+			_ = tx.Rollback(ctx)
+			if err != nil {
+				return expired, err
+			}
+			return expired, fmt.Errorf("bonus lot %s changed during expiry", lotID)
+		}
+		if err = tx.Commit(ctx); err != nil {
+			return expired, err
+		}
+		expired++
+	}
 }
 
 // bonusExpiryInterval — как часто сгорание доводится до баланса. Тратить

@@ -31,6 +31,10 @@ func authCredentialVersion(hash string, epoch int64) string {
 	return tokenHash("auth-epoch:" + strconv.FormatInt(epoch, 10) + ":" + hash)
 }
 
+func customerPINCredentialVersion(hash string) string {
+	return tokenHash("customer-pin:" + hash)
+}
+
 // Rotation and publication share one Redis operation: neither a competing
 // refresh nor revocation can leave a second live refresh credential.
 var publishAuthSession = redis.NewScript(`
@@ -110,10 +114,17 @@ func (a *api) currentSessionIdentity(ctx context.Context, session sessionData) (
 		}
 	}
 	if session.Role == "customer" {
-		var id string
-		err := a.db.QueryRow(ctx, `SELECT cu.id FROM customers cu JOIN companies c ON c.id=cu.company_id WHERE cu.id=$1 AND cu.company_id=$2 AND cu.deleted_at IS NULL AND c.status='active' AND c.deleted_at IS NULL`, session.UserID, session.CompanyID).Scan(&id)
-		if err != nil || session.WalletProof == nil {
-			return "customer", "", err
+		var id, pinHash string
+		err := a.db.QueryRow(ctx, `SELECT cu.id,coalesce(cu.pin_hash,'') FROM customers cu JOIN companies c ON c.id=cu.company_id WHERE cu.id=$1 AND cu.company_id=$2 AND cu.deleted_at IS NULL AND c.status='active' AND c.deleted_at IS NULL`, session.UserID, session.CompanyID).Scan(&id, &pinHash)
+		if err != nil {
+			return "", "", err
+		}
+		if session.WalletProof == nil {
+			version := customerPINCredentialVersion(pinHash)
+			if pinHash == "" || session.CredentialVersion == "" || session.CredentialVersion != version {
+				return "", "", errInvalidSession
+			}
+			return "customer", version, nil
 		}
 		proof := session.WalletProof
 		var linkedAt time.Time
@@ -175,6 +186,9 @@ func (a *api) issueTokens(r *http.Request, userID, companyID, role string) (stri
 	session := sessionData{UserID: userID, CompanyID: companyID, Role: role}
 	if role == "customer" {
 		session.WalletProof, _ = r.Context().Value(authKey("guestWalletProof")).(*guestWalletProof)
+		if session.WalletProof == nil {
+			session.CredentialVersion, _ = r.Context().Value(authKey("credentialVersion")).(string)
+		}
 	}
 	parent := identity(r)
 	if parent.Subject != "" {
@@ -199,6 +213,16 @@ func (a *api) issueTokens(r *http.Request, userID, companyID, role string) (stri
 	session.CompanyEpochs, epochErr = a.captureCompanyEpochs(r.Context(), session)
 	if epochErr != nil {
 		return "", "", epochErr
+	}
+	if role == "customer" {
+		if expected, ok := r.Context().Value(authKey("guestLoginVersion")).(*guestLoginVersion); ok {
+			if expected == nil || expected.BindingVersion == "" || session.WalletProof == nil || session.CompanyEpochs[companyID] != expected.CompanyEpoch {
+				return "", "", errInvalidSession
+			}
+			// Identity validation and publication both recheck this original
+			// version instead of adopting a binding created after issuance.
+			session.CredentialVersion = expected.BindingVersion
+		}
 	}
 	if role != "customer" {
 		// Pin the password and MFA epoch checked at login, not a newer identity
@@ -298,7 +322,7 @@ func (a *api) validateAccessSession(ctx context.Context, claims *tokenClaims) er
 	if session.UserID != claims.Subject || session.SessionID != claims.SessionID {
 		return errInvalidSession
 	}
-	if (session.Role != "customer" || session.WalletProof != nil) && session.CredentialVersion == "" {
+	if session.CredentialVersion == "" {
 		return errInvalidSession
 	}
 	if claims.SupportSessionID != "" {

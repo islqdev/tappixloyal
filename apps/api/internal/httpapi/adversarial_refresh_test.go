@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -80,17 +81,18 @@ func TestAdversarialRefreshTokenConcurrentCallsRemainSingleUse(t *testing.T) {
 		}
 		var envelope struct {
 			Success bool `json:"success"`
-			Data    struct {
-				RefreshToken string `json:"refreshToken"`
-			} `json:"data"`
 		}
 		if err := json.Unmarshal(rec.Body.Bytes(), &envelope); err != nil {
 			t.Fatal(err)
 		}
-		if !envelope.Success || envelope.Data.RefreshToken == "" {
-			t.Fatal("successful refresh did not return a new token")
+		if !envelope.Success || strings.Contains(rec.Body.String(), "refreshToken") {
+			t.Fatal("successful refresh exposed a bearer token")
 		}
-		newTokens = append(newTokens, envelope.Data.RefreshToken)
+		newToken := authCookie(rec, "tappix_refresh")
+		if newToken == "" {
+			t.Fatal("successful refresh did not rotate the HttpOnly cookie")
+		}
+		newTokens = append(newTokens, newToken)
 	}
 	sort.Ints(codes)
 	oldExists, err := client.Exists(t.Context(), oldKey).Result()

@@ -13,9 +13,10 @@ import (
 )
 
 type telegramWalletSession struct {
-	CompanyID  string `json:"companyId"`
-	CustomerID string `json:"customerId"`
-	UserID     int64  `json:"userId"`
+	CompanyID    string             `json:"companyId"`
+	CustomerID   string             `json:"customerId"`
+	UserID       int64              `json:"userId"`
+	LoginVersion *guestLoginVersion `json:"loginVersion,omitempty"`
 }
 
 func telegramWalletPublicURL(raw string) bool {
@@ -37,11 +38,18 @@ func (a *api) telegramWalletURL(ctx context.Context, company, customer string, u
 	if a.redis == nil {
 		return "", errors.New("telegram wallet session storage unavailable")
 	}
+	var linkedAt time.Time
+	var epoch int64
+	err := a.db.QueryRow(ctx, `SELECT l.linked_at,co.auth_epoch FROM telegram_customer_links l JOIN customers c ON c.id=l.customer_id AND c.company_id=l.company_id JOIN companies co ON co.id=l.company_id WHERE l.company_id=$1 AND l.customer_id=$2 AND l.telegram_user_id=$3 AND c.deleted_at IS NULL AND co.status='active' AND co.deleted_at IS NULL`, company, customer, user).Scan(&linkedAt, &epoch)
+	if err != nil {
+		return "", err
+	}
+	version := &guestLoginVersion{BindingVersion: guestBindingVersion(&guestWalletProof{"telegram", strconv.FormatInt(user, 10)}, linkedAt), CompanyEpoch: epoch}
 	token, hash, err := newTelegramLinkToken()
 	if err != nil {
 		return "", err
 	}
-	record, err := json.Marshal(telegramWalletSession{company, customer, user})
+	record, err := json.Marshal(telegramWalletSession{CompanyID: company, CustomerID: customer, UserID: user, LoginVersion: version})
 	if err != nil {
 		return "", err
 	}
@@ -70,13 +78,12 @@ func (a *api) telegramWalletExchange(w http.ResponseWriter, r *http.Request) {
 		fail(w, 401, "INVALID_LINK", "Ссылка истекла или уже использована. Запросите карту в боте заново")
 		return
 	}
-	var valid bool
-	err = a.db.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM telegram_customer_links l JOIN customers c ON c.id=l.customer_id AND c.company_id=l.company_id JOIN companies co ON co.id=l.company_id WHERE l.company_id=$1 AND l.customer_id=$2 AND l.telegram_user_id=$3 AND c.deleted_at IS NULL AND co.status='active')`, record.CompanyID, record.CustomerID, record.UserID).Scan(&valid)
-	if err != nil || !valid {
+	proof := &guestWalletProof{"telegram", strconv.FormatInt(record.UserID, 10)}
+	access, refresh, err := a.issueGuestLoginTokens(r, record.CustomerID, record.CompanyID, proof, record.LoginVersion)
+	if invalidAuthIdentity(err) {
 		fail(w, 401, "INVALID_LINK", "Привязка карты больше не действует")
 		return
 	}
-	access, refresh, err := a.issueTokens(withGuestWalletProof(r, "telegram", strconv.FormatInt(record.UserID, 10)), record.CustomerID, record.CompanyID, "customer")
 	if err != nil {
 		fail(w, 503, "LOGIN_UNAVAILABLE", "Не удалось открыть карту. Запросите новую ссылку")
 		return

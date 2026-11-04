@@ -43,6 +43,32 @@ func TestEmployeeSecurityBranchOwnership(t *testing.T) {
 	}
 }
 
+func TestEmployeeSecurityCannotReadOtherBranchDetailsOrDevices(t *testing.T) {
+	f := newTenantGuestFixture(t)
+	f.exec(t, `UPDATE users SET branch_id=$2 WHERE id=$1`, f.staff[0], f.branches[0])
+	var otherBranch, ownDevice, otherDevice string
+	f.row(t, `INSERT INTO branches(company_id,name,address) VALUES($1,'Other branch','Fixture') RETURNING id`, &otherBranch, f.companies[0])
+	f.row(t, `INSERT INTO devices(company_id,branch_id,kind,name,destination) VALUES($1,$2,'qr','Own device','join') RETURNING id`, &ownDevice, f.companies[0], f.branches[0])
+	f.row(t, `INSERT INTO devices(company_id,branch_id,kind,name,destination) VALUES($1,$2,'qr','Other device','join') RETURNING id`, &otherDevice, f.companies[0], otherBranch)
+
+	token := f.token(t, f.staff[0], f.companies[0], "employee", nil)
+	tenantGuestStatus(t, f.call("GET", "/api/v1/branches/"+f.branches[0], token, "", ""), 200)
+	tenantGuestStatus(t, f.call("GET", "/api/v1/branches/"+otherBranch, token, "", ""), 404)
+
+	w := f.call("GET", "/api/v1/devices", token, "", "")
+	tenantGuestStatus(t, w, 200)
+	if !strings.Contains(w.Body.String(), ownDevice) || strings.Contains(w.Body.String(), otherDevice) || strings.Contains(w.Body.String(), "Other branch") {
+		t.Fatalf("employee device list crossed branch boundary: %s", w.Body.String())
+	}
+
+	owner := f.token(t, f.owners[0], f.companies[0], "company_owner", nil)
+	tenantGuestStatus(t, f.call("GET", "/api/v1/branches/"+otherBranch, owner, "", ""), 200)
+	w = f.call("GET", "/api/v1/devices", owner, "", "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), ownDevice) || !strings.Contains(w.Body.String(), otherDevice) {
+		t.Fatalf("owner lost company-wide device access: %d %s", w.Code, w.Body.String())
+	}
+}
+
 func TestEmployeeSecurityLegacyForeignBranchNotExposed(t *testing.T) {
 	f := newTenantGuestFixture(t)
 	f.exec(t, `UPDATE users SET branch_id=$2 WHERE id=$1`, f.staff[0], f.branches[1])

@@ -18,6 +18,11 @@ type resetPasswordInput struct {
 	NewPassword string `json:"newPassword"`
 }
 
+type passwordResetCredential struct {
+	UserID            string `json:"userId"`
+	CredentialVersion string `json:"credentialVersion"`
+}
+
 func (a *api) forgotPassword(w http.ResponseWriter, r *http.Request) {
 	var in forgotPasswordInput
 	if !decode(w, r, &in) {
@@ -50,13 +55,19 @@ func (a *api) resetPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key := "password-reset:" + tokenHash(in.Token)
-	userID, err := a.redis.GetDel(r.Context(), key).Result()
+	raw, err := a.redis.GetDel(r.Context(), key).Bytes()
 	if err != nil {
 		if invalidAuthIdentity(err) {
 			fail(w, 410, "RESET_TOKEN_EXPIRED", "Reset link expired")
 		} else {
 			authUnavailable(w)
 		}
+		return
+	}
+	var credential passwordResetCredential
+	if json.Unmarshal(raw, &credential) != nil || credential.UserID == "" || credential.CredentialVersion == "" {
+		// Unversioned links issued by older deployments require a fresh request.
+		fail(w, 410, "RESET_TOKEN_EXPIRED", "Reset link expired")
 		return
 	}
 	// Once consumed, a failed reset requires a new link. Never restore the token:
@@ -67,6 +78,24 @@ func (a *api) resetPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(r.Context())
+	// Serialize all links for this account with password/MFA changes. A second
+	// reset must observe the version committed by the first before it can write.
+	userID := credential.UserID
+	var currentHash string
+	var epoch int64
+	err = tx.QueryRow(r.Context(), `SELECT password_hash,auth_epoch FROM users WHERE id=$1 AND status='active' AND deleted_at IS NULL FOR UPDATE`, userID).Scan(&currentHash, &epoch)
+	if err != nil {
+		if invalidAuthIdentity(err) {
+			fail(w, 410, "RESET_TOKEN_EXPIRED", "Reset link expired")
+		} else {
+			authUnavailable(w)
+		}
+		return
+	}
+	if credential.CredentialVersion != authCredentialVersion(currentHash, epoch) {
+		fail(w, 410, "RESET_TOKEN_EXPIRED", "Reset link expired")
+		return
+	}
 	result, err := tx.Exec(r.Context(), `UPDATE users SET password_hash=$2,updated_at=now() WHERE id=$1 AND status='active' AND deleted_at IS NULL`, userID, string(hash))
 	if err != nil {
 		fail(w, 500, "DATABASE_ERROR", "Не удалось изменить пароль")

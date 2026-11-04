@@ -17,17 +17,23 @@ import (
 )
 
 func (a *api) setSessionCookies(w http.ResponseWriter, access, refresh, role string) {
-	secure := strings.EqualFold(strings.TrimSpace(os.Getenv("APP_ENV")), "production") || os.Getenv("COOKIE_SECURE") == "true"
-	prefix := sessionCookiePrefix(role)
 	refreshMaxAge := 30 * 24 * 60 * 60
 	if role == "customer" {
 		refreshMaxAge = 90 * 24 * 60 * 60
 	}
-	http.SetCookie(w, &http.Cookie{Name: prefix + "_access", Value: access, Path: "/", HttpOnly: true, Secure: secure, SameSite: http.SameSiteStrictMode, MaxAge: 15 * 60})
+	a.setAccessSessionCookies(w, access, role, 15*60, refreshMaxAge)
+	secure := strings.EqualFold(strings.TrimSpace(os.Getenv("APP_ENV")), "production") || os.Getenv("COOKIE_SECURE") == "true"
+	prefix := sessionCookiePrefix(role)
 	http.SetCookie(w, &http.Cookie{Name: prefix + "_refresh", Value: refresh, Path: "/api/v1/auth", HttpOnly: true, Secure: secure, SameSite: http.SameSiteStrictMode, MaxAge: refreshMaxAge})
+}
+
+func (a *api) setAccessSessionCookies(w http.ResponseWriter, access, role string, accessMaxAge, csrfMaxAge int) {
+	secure := strings.EqualFold(strings.TrimSpace(os.Getenv("APP_ENV")), "production") || os.Getenv("COOKIE_SECURE") == "true"
+	prefix := sessionCookiePrefix(role)
+	http.SetCookie(w, &http.Cookie{Name: prefix + "_access", Value: access, Path: "/", HttpOnly: true, Secure: secure, SameSite: http.SameSiteStrictMode, MaxAge: accessMaxAge})
 	csrf := make([]byte, 32)
 	_, _ = rand.Read(csrf)
-	http.SetCookie(w, &http.Cookie{Name: prefix + "_csrf", Value: base64.RawURLEncoding.EncodeToString(csrf), Path: "/", Secure: secure, SameSite: http.SameSiteStrictMode, MaxAge: refreshMaxAge})
+	http.SetCookie(w, &http.Cookie{Name: prefix + "_csrf", Value: base64.RawURLEncoding.EncodeToString(csrf), Path: "/", Secure: secure, SameSite: http.SameSiteStrictMode, MaxAge: csrfMaxAge})
 }
 
 func sessionCookiePrefix(role string) string {

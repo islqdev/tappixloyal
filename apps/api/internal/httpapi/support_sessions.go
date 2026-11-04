@@ -40,7 +40,9 @@ func (a *api) startSupportSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, _ = a.db.Exec(r.Context(), `INSERT INTO audit_logs(company_id,actor_id,action,entity_type,entity_id,after_data) VALUES($1,$2,'support.session.started','support_session',$3,jsonb_build_object('reason',$4,'expiresAt',$5))`, in.CompanyID, claims.Subject, id, in.Reason, expires)
-	write(w, 201, envelope{Success: true, Data: map[string]any{"id": id, "companyId": in.CompanyID, "expiresAt": expires, "accessToken": token, "banner": "Вы работаете в режиме поддержки. Все действия записываются."}})
+	maxAge := max(1, int(time.Until(expires).Seconds()))
+	a.setAccessSessionCookies(w, token, "company_owner", maxAge, maxAge)
+	write(w, 201, envelope{Success: true, Data: map[string]any{"id": id, "companyId": in.CompanyID, "expiresAt": expires, "banner": "Вы работаете в режиме поддержки. Все действия записываются."}})
 }
 
 func (a *api) listSupportSessions(w http.ResponseWriter, r *http.Request) {

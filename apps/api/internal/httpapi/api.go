@@ -171,6 +171,7 @@ func New(db *pgxpool.Pool, redisClient *redis.Client, jwtSecret string) http.Han
 	protected.Handle("PATCH /api/v1/employees/{id}", a.requireRoles(http.HandlerFunc(a.updateEmployee), "company_owner"))
 	protected.Handle("DELETE /api/v1/employees/{id}", a.requireRoles(http.HandlerFunc(a.deleteEmployee), "company_owner"))
 	protected.Handle("GET /api/v1/subscription", a.requireRoles(http.HandlerFunc(a.getSubscription), "company_owner"))
+	protected.Handle("GET /api/v1/subscription/capacity", a.requireRoles(http.HandlerFunc(a.getSubscriptionCapacity), "company_owner"))
 	protected.Handle("GET /api/v1/devices", a.requirePermission("devices.read", http.HandlerFunc(a.listDevices)))
 	protected.Handle("POST /api/v1/devices", a.requireRoles(http.HandlerFunc(a.createDevice), "company_owner"))
 	protected.Handle("PATCH /api/v1/devices/{id}", a.requireRoles(http.HandlerFunc(a.updateDevice), "company_owner"))
@@ -739,6 +740,9 @@ func decode(w http.ResponseWriter, r *http.Request, dst any) bool {
 func write(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("API-Version", "1")
+	if w.Header().Get("Cache-Control") == "" {
+		w.Header().Set("Cache-Control", "private, no-store")
+	}
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
 }

@@ -1,7 +1,7 @@
-.product-shell { min-height:100dvh; background:var(--product-bg); display:grid; grid-template-columns:248px minmax(0,1fr); color:var(--product-text); }
-.product-sidebar { position:sticky; top:0; height:100dvh; padding:16px 12px; background:#0d1117; color:#fff; display:flex; flex-direction:column; z-index:30; }
+.product-shell { background:var(--product-bg); grid-template-columns:248px minmax(0,1fr); color:var(--product-text); }
+.product-sidebar { background:#0d1117; z-index:30; }
 .workspace-control { position:relative; }
-.workspace-control>button { width:100%; min-height:56px; padding:8px; border:1px solid #2b313c; border-radius:12px; background:#151a22; color:#fff; display:flex; align-items:center; gap:10px; text-align:left; cursor:pointer; }
+.workspace-control>button { width:100%; min-height:56px; padding:8px; border:1px solid #2b313c; border-radius:12px; background:#151a22; display:flex; align-items:center; gap:10px; text-align:left; cursor:pointer; }
 .workspace-control>button>span:nth-child(2),.workspace-menu button>span:nth-child(2) { min-width:0; flex:1; display:grid; gap:2px; }
 .workspace-control strong,.workspace-menu strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:14px; }
 .workspace-control small,.workspace-menu small { color:#9aa4b2; font-size:11px; }
@@ -15,19 +15,18 @@
 .workspace-menu i { color:var(--product-accent); font-style:normal; }
 .workspace-menu-divider { height:1px; background:var(--product-border); margin:7px 0; }
 .workspace-menu .workspace-logout { color:#b42332; }
-.product-sidebar nav { display:grid; gap:4px; margin-top:24px; }
-.product-sidebar nav a { min-height:44px; padding:0 12px; border-radius:9px; color:#9da7b5; display:flex; align-items:center; gap:11px; text-decoration:none; font-size:14px; font-weight:600; transition:background .18s,color .18s; }
+.product-sidebar nav { gap:4px; }
+.product-sidebar nav a { padding:0 12px; color:#9da7b5; display:flex; align-items:center; gap:11px; text-decoration:none; transition:background .18s,color .18s; }
 .product-sidebar nav a:hover { color:#fff; background:#171d26; }
 .product-sidebar nav a.current { color:#fff; background:#202735; }
 .product-sidebar nav svg { width:18px; }
-.sidebar-meta { margin-top:auto; padding:12px; color:#8d97a5; font-size:12px; display:flex; align-items:center; gap:8px; }
+.sidebar-meta { padding:12px; color:#8d97a5; font-size:12px; display:flex; align-items:center; gap:8px; }
 .online-dot { width:7px; height:7px; border-radius:50%; background:#36b37e; box-shadow:0 0 0 3px rgba(54,179,126,.14); }
 .pending-dot { width:7px; height:7px; border-radius:50%; background:#9aa2ad; box-shadow:0 0 0 3px rgba(154,162,173,.16); }
 .offline-dot { width:7px; height:7px; border-radius:50%; background:#d4574f; box-shadow:0 0 0 3px rgba(212,87,79,.18); }
-.product-main { min-width:0; }
-.product-main>header { min-height:104px; padding:24px 36px; border-bottom:1px solid var(--product-border); background:rgba(255,255,255,.88); display:flex; align-items:center; justify-content:space-between; gap:20px; }
+.product-main>header { min-height:104px; padding:24px 36px; border-bottom:1px solid var(--product-border); background:rgba(255,255,255,.88); justify-content:space-between; gap:20px; }
 .product-eyebrow { color:var(--product-accent); font-size:11px; font-weight:750; text-transform:uppercase; letter-spacing:.08em; }
-.product-main h1 { margin:4px 0; font-size:26px; letter-spacing:-.025em; }
+.product-main h1 { margin:4px 0; font-size:26px; }
 .product-main header p { margin:0; color:var(--product-muted); font-size:14px; }
 .product-main>section { padding:28px 36px 48px; }
 .product-user { display:flex; align-items:center; gap:10px; }

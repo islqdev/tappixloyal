@@ -11,9 +11,11 @@ existing=$(docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U "${POSTGRE
 [ -z "$existing" ] || { echo "Refusing to overwrite existing analytics fixture" >&2; exit 2; }
 # Claim the fixture without ON CONFLICT, so a concurrent run cannot share it.
 docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-tappix}" -d "${POSTGRES_DB:-tappix}" -c "INSERT INTO companies(id,name,slug,status) VALUES('$company','Stage 3 Analytics','stage3-analytics','active')" >/dev/null
+cookie_file=$(mktemp)
 cleanup() {
   status=$?
   trap - EXIT HUP INT TERM
+  rm -f "$cookie_file"
   if ! docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-tappix}" -d "${POSTGRES_DB:-tappix}" <<SQL >/dev/null
 BEGIN;
 DELETE FROM audit_logs WHERE company_id='$company';
@@ -50,7 +52,10 @@ INSERT INTO visits(company_id,branch_id,customer_id,points_added,created_at) SEL
 COMMIT;
 SQL
 api_url="${API_URL:-http://localhost:8080/api/v1}"
-token=$(curl -fsS -X POST "$api_url/auth/login" -H 'Content-Type: application/json' -d '{"email":"stage3.analytics@example.test","password":"Stage3Analytics2026!"}' | jq -r '.data.accessToken')
+login=$(curl -fsS -c "$cookie_file" -X POST "$api_url/auth/login" -H 'Content-Type: application/json' -d '{"email":"stage3.analytics@example.test","password":"Stage3Analytics2026!"}')
+printf '%s' "$login" | jq -e '.success == true and (.data | has("accessToken") | not) and (.data | has("refreshToken") | not)' >/dev/null
+token=$(awk '$6 == "tappix_access" { print $7 }' "$cookie_file")
+test -n "$token"
 all=$(curl -fsS -H "Authorization: Bearer $token" "$api_url/dashboard?period=30d")
 a=$(curl -fsS -H "Authorization: Bearer $token" "$api_url/dashboard?period=30d&branch=$branch_a")
 b=$(curl -fsS -H "Authorization: Bearer $token" "$api_url/dashboard?period=30d&branch=$branch_b")

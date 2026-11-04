@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { SectionShell } from "./section-shell";
+import { OwnerAccessSummary } from "./owner-access-summary";
 import styles from "./overview-page.module.css";
 
 // Обзор владельца в системе Apple HIG: бенто-сетка из плиток разного веса.
@@ -37,13 +38,13 @@ import styles from "./overview-page.module.css";
 type MetricSet = { visits: number; customers: number; returning: number; rewards: number };
 type TrendPoint = { date: string } & Partial<MetricSet> & { value?: number };
 type DashboardData = {
-  period: { label: string; from: string; to: string };
+  period: { label: string; from: string; to: string; timezone?: string; fromDate?: string; toDate?: string };
   metrics: MetricSet;
   previous: MetricSet;
   loyalty: { repeatRate: number; redemptionRate: number; closeToReward: number; averageVisits: number };
   trend: TrendPoint[];
   customers: number;
-  onboarding: Record<string, boolean>;
+  onboarding: Partial<Record<"program" | "reward" | "device" | "testCustomer" | "launched" | "rewardRequired", boolean>> & { loyaltyMode?: string };
 };
 type Branch = { id: string; name: string };
 
@@ -61,8 +62,12 @@ const periods = [
   ["today", "Сегодня"],
   ["7d", "7 дней"],
   ["30d", "30 дней"],
-  ["month", "Месяц"],
+  ["month", "Этот месяц"],
 ] as const;
+type OverviewPeriod = typeof periods[number][0];
+const analyticsPeriods: Record<OverviewPeriod, string> = {
+  today: "today", "7d": "week", "30d": "month", month: "this_month",
+};
 
 const launchSteps = [
   ["program", "Бизнес и программа", "/onboarding"],
@@ -103,8 +108,25 @@ function isDashboard(value: unknown): value is DashboardData {
 
 const validNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0;
 const count = (value: number) => value.toLocaleString("ru-RU");
-// SQL calendar-day buckets arrive as UTC midnight, not visitor-local instants.
-const day = (iso: string) => new Date(iso).toLocaleDateString("ru-RU", { day: "numeric", month: "short", timeZone: "UTC" });
+// Date-only buckets retain their literal day; timestamp buckets use the company timezone.
+const day = (iso: string, timezone = "UTC") => new Date(iso).toLocaleDateString("ru-RU", {
+  day: "numeric", month: "short", timeZone: /^\d{4}-\d{2}-\d{2}$/.test(iso) ? "UTC" : timezone,
+});
+
+function dashboardCalendar(period: DashboardData["period"]) {
+  if (!period.timezone || !period.fromDate || !period.toDate) return null;
+  try {
+    new Intl.DateTimeFormat("ru-RU", { timeZone: period.timezone });
+    // fromDate/toDate are inclusive company calendar dates, not instants.
+    const format = new Intl.DateTimeFormat("ru-RU", { timeZone: "UTC", day: "2-digit", month: "2-digit", year: "numeric" });
+    const from = new Date(period.fromDate);
+    const to = new Date(period.toDate);
+    if (to < from) return null;
+    return { timezone: period.timezone, label: `${period.label} · ${format.format(from)} - ${format.format(to)} · ${period.timezone}` };
+  } catch {
+    return null;
+  }
+}
 
 // Изменение к прошлому периоду. Деление на ноль не превращается в «+100%»:
 // когда сравнивать не с чем, это сказано словами, а плитка не притворяется,
@@ -196,6 +218,7 @@ function KpiTile({
   previous,
   values,
   periodLabel,
+  definition,
 }: {
   label: string;
   noun: string;
@@ -203,11 +226,12 @@ function KpiTile({
   previous: number;
   values: number[] | null;
   periodLabel: string;
+  definition?: string;
 }) {
   const change = changeFrom(current, previous, noun);
   return (
     <article className="apple-tile is-kpi">
-      <small>{label}</small>
+      <small title={definition}>{label}</small>
       <div className="apple-kpi-value">
         <strong>{count(current)}</strong>
         <ChangePill change={change} />
@@ -223,7 +247,27 @@ function KpiTile({
   );
 }
 
-function ActivityTile({ trend, periodLabel, visits }: { trend: TrendPoint[]; periodLabel: string; visits: number }) {
+function AttentionStrip({ items }: { items: { title: string; detail: string; href: string }[] }) {
+  return (
+    <section className={styles.attention} aria-label="Требует внимания">
+      <div className={styles.attentionTitle}>
+        <span><CircleAlert aria-hidden="true" /></span>
+        <div>
+          <small>Сейчас</small>
+          <strong>{items.length ? `${items.length} ${items.length === 1 ? "действие" : "действия"}` : "Всё под контролем"}</strong>
+        </div>
+      </div>
+      {items.length ? <div className={styles.attentionItems}>{items.map(item => (
+        <Link href={item.href} key={item.title}>
+          <span><strong>{item.title}</strong><small>{item.detail}</small></span>
+          <ArrowRight aria-hidden="true" />
+        </Link>
+      ))}</div> : <p>Критичных сигналов по выбранному периоду нет.</p>}
+    </section>
+  );
+}
+
+function ActivityTile({ trend, periodLabel, visits, analyticsHref, timezone }: { trend: TrendPoint[]; periodLabel: string; visits: number; analyticsHref: string; timezone?: string }) {
   const valid = trend.length > 0 && trend.every((point) => {
     const value = point?.visits ?? point?.value;
     return typeof point?.date === "string" && Number.isFinite(Date.parse(point.date)) &&
@@ -244,7 +288,7 @@ function ActivityTile({ trend, periodLabel, visits }: { trend: TrendPoint[]; per
           <h2>Посещения по дням</h2>
           <p>{periodLabel}</p>
         </div>
-        <Link href="/analytics">
+        <Link href={analyticsHref}>
           Открыть аналитику <ArrowRight aria-hidden="true" />
         </Link>
       </header>
@@ -259,7 +303,7 @@ function ActivityTile({ trend, periodLabel, visits }: { trend: TrendPoint[]; per
           <div
             className="apple-columns"
             role="img"
-            aria-label={`Посещения по дням за период «${periodLabel}»: всего ${count(total)}, пик ${count(peak)}${peakPoint ? ` — ${day(peakPoint.date)}` : ""}.`}
+            aria-label={`Посещения по дням за период «${periodLabel}»: всего ${count(total)}, пик ${count(peak)}${peakPoint ? ` — ${day(peakPoint.date, timezone)}` : ""}.`}
           >
             {points.map((point) => (
               <span key={point.date} aria-hidden="true">
@@ -269,14 +313,14 @@ function ActivityTile({ trend, periodLabel, visits }: { trend: TrendPoint[]; per
           </div>
           <div className="apple-columns-axis" aria-hidden="true">
             {points.map((point, index) => (
-              <span key={point.date}>{index % every === 0 ? day(point.date) : ""}</span>
+              <span key={point.date}>{index % every === 0 ? day(point.date, timezone) : ""}</span>
             ))}
           </div>
           <footer>
             <span>Всего {count(total)}</span>
             {peakPoint && (
               <span>
-                Пик {count(peak)} — {day(peakPoint.date)}
+                Пик {count(peak)} — {day(peakPoint.date, timezone)}
               </span>
             )}
           </footer>
@@ -297,10 +341,10 @@ function ActivityTile({ trend, periodLabel, visits }: { trend: TrendPoint[]; per
 
 function RetentionTile({ loyalty, companyWide }: { loyalty: DashboardData["loyalty"]; companyWide: boolean }) {
   const rows = [
-    { value: validNumber(loyalty.repeatRate) ? `${loyalty.repeatRate.toFixed(0)}%` : "Нет данных", label: "Повторные клиенты", meter: loyalty.repeatRate },
-    { value: validNumber(loyalty.redemptionRate) ? `${loyalty.redemptionRate.toFixed(0)}%` : "Нет данных", label: "Наград использовано", meter: loyalty.redemptionRate },
-    { value: validNumber(loyalty.closeToReward) ? count(loyalty.closeToReward) : "Нет данных", label: "Близко к награде", meter: null },
-    { value: validNumber(loyalty.averageVisits) ? loyalty.averageVisits.toFixed(1).replace(".", ",") : "Нет данных", label: "Среднее визитов", meter: null },
+    { value: validNumber(loyalty.repeatRate) ? `${loyalty.repeatRate.toFixed(0)}%` : "Нет данных", label: "Повторные клиенты · за всё время", meter: loyalty.repeatRate },
+    { value: validNumber(loyalty.redemptionRate) ? `${loyalty.redemptionRate.toFixed(0)}%` : "Нет данных", label: "Наград использовано · за всё время", meter: loyalty.redemptionRate },
+    { value: validNumber(loyalty.closeToReward) ? count(loyalty.closeToReward) : "Нет данных", label: "Близко к награде · сейчас", meter: null },
+    { value: validNumber(loyalty.averageVisits) ? loyalty.averageVisits.toFixed(1).replace(".", ",") : "Нет данных", label: "Среднее визитов · за всё время", meter: null },
   ];
   return (
     <section className="apple-tile is-retention">
@@ -332,12 +376,35 @@ function RetentionTile({ loyalty, companyWide }: { loyalty: DashboardData["loyal
 export function OverviewPage() {
   const [data, setData] = useState(empty);
   const [branches, setBranches] = useState<Branch[]>([]);
-  const [period, setPeriod] = useState("30d");
+  const [period, setPeriod] = useState<OverviewPeriod>("30d");
   const [branch, setBranch] = useState("");
+  const [filtersReady, setFiltersReady] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [detailsOpen, setDetailsOpen] = useState(false);
   const request = useRef(0);
+
+  useEffect(() => {
+    const sync = () => {
+      const params = new URLSearchParams(window.location.search);
+      setPeriod(periods.find(([value]) => value === params.get("period"))?.[0] ?? "30d");
+      setBranch(params.get("branch") ?? "");
+      setFiltersReady(true);
+    };
+    sync();
+    window.addEventListener("popstate", sync);
+    return () => window.removeEventListener("popstate", sync);
+  }, []);
+
+  function updateFilters(nextPeriod: OverviewPeriod, nextBranch: string) {
+    const url = new URL(window.location.href);
+    url.searchParams.set("period", nextPeriod);
+    if (nextBranch) url.searchParams.set("branch", nextBranch);
+    else url.searchParams.delete("branch");
+    window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+    setPeriod(nextPeriod);
+    setBranch(nextBranch);
+  }
 
   async function load() {
     const current = ++request.current;
@@ -345,7 +412,7 @@ export function OverviewPage() {
     setError("");
     try {
       const [dashboard, branchItems] = await Promise.all([
-        api<DashboardData>(`/dashboard?period=${period}&branch=${branch}`),
+        api<DashboardData>(`/dashboard?${new URLSearchParams({ period, branch })}`),
         branches.length ? Promise.resolve(branches) : api<Branch[]>("/branches"),
       ]);
       if (current !== request.current) return;
@@ -368,12 +435,18 @@ export function OverviewPage() {
     }
   }
   useEffect(() => {
+    if (!filtersReady) return;
     void load();
     return () => { request.current++; };
-  }, [period, branch]);
+  }, [period, branch, filtersReady]);
 
-  const completed = launchSteps.filter(([key]) => data.onboarding?.[key] === true).length;
-  const nextLaunchStep = launchSteps.findIndex(([key]) => data.onboarding?.[key] !== true);
+  const analyticsQuery = new URLSearchParams({ period: analyticsPeriods[period] });
+  if (branch) analyticsQuery.set("branchId", branch);
+  const calendar = dashboardCalendar(data.period);
+
+  const steps = launchSteps.filter(([key]) => key !== "reward" || data.onboarding.rewardRequired !== false);
+  const completed = steps.filter(([key]) => data.onboarding?.[key] === true).length;
+  const nextLaunchStep = steps.findIndex(([key]) => data.onboarding?.[key] !== true);
   const launched = data.onboarding?.launched === true;
   const attention = useMemo(
     () =>
@@ -395,10 +468,18 @@ export function OverviewPage() {
   return (
     <SectionShell active="/" title="Обзор" subtitle="Клиенты, посещения и рост — всё важное в одном месте">
       <div className={`apple-overview ${styles.overview}`}>
-        <nav className={styles.actions} aria-label="Действия владельца">
-          <Link href="/scanner"><ScanLine aria-hidden="true" />Открыть кассу</Link>
-          <Link href="/campaigns"><Send aria-hidden="true" />Результаты рассылок</Link>
-        </nav>
+        <section className={styles.commandHeader} aria-label="Быстрые действия владельца">
+          <div className={styles.commandCopy}>
+            <span><Sparkles aria-hidden="true" /> Рабочий обзор</span>
+            <h2>Главное за выбранный период</h2>
+            <p>Посещения, новые гости и задачи, которым нужно внимание сегодня.</p>
+          </div>
+          <nav className={styles.actions} aria-label="Действия владельца">
+            <Link href="/scanner"><ScanLine aria-hidden="true" />Открыть кассу</Link>
+            <Link href="/campaigns"><Send aria-hidden="true" />Результаты рассылок</Link>
+          </nav>
+        </section>
+        <OwnerAccessSummary />
         <div className="apple-overview-filters">
           <div className="apple-overview-filter-copy">
             <strong>Показатели бизнеса</strong>
@@ -412,7 +493,7 @@ export function OverviewPage() {
                 key={value}
                 role="radio"
                 aria-checked={period === value}
-                onClick={() => setPeriod(value)}
+                onClick={() => updateFilters(value, branch)}
               >
                 {label}
               </button>
@@ -420,7 +501,7 @@ export function OverviewPage() {
           </fieldset>
           <label className="apple-branch">
             <span>Филиал</span>
-            <select value={branch} onChange={(event) => setBranch(event.target.value)}>
+            <select value={branch} onChange={(event) => updateFilters(period, event.target.value)}>
               <option value="">Все филиалы</option>
               {branches.map((item) => (
                 <option value={item.id} key={item.id}>
@@ -430,6 +511,12 @@ export function OverviewPage() {
             </select>
           </label>
         </div>
+
+        {!loading && !error && (
+          <p className="apple-tile-note" aria-label="Период показателей">
+            {calendar?.label ?? `${data.period.label} · Даты и часовой пояс недоступны`}
+          </p>
+        )}
 
         {loading && (
           <div className="apple-overview-skeleton" aria-busy="true" aria-label="Загружаем обзор">
@@ -453,6 +540,8 @@ export function OverviewPage() {
           </div>
         )}
 
+        {!loading && !error && <AttentionStrip items={attention} />}
+
         {!loading && !error && !launched && (
           <section className="apple-tile is-launch">
             <header>
@@ -461,15 +550,15 @@ export function OverviewPage() {
                 <small>Запуск Tappix</small>
                 <h2>Подготовьте программу к первому гостю</h2>
                 <p>
-                  {completed} из {launchSteps.length} шагов выполнено
+                  {completed} из {steps.length} шагов выполнено
                 </p>
               </div>
               <strong>
-                {completed}/{launchSteps.length}
+                {completed}/{steps.length}
               </strong>
             </header>
             <ol className="apple-launch-steps">
-              {launchSteps.map(([key, label, href], index) => (
+              {steps.map(([key, label, href], index) => (
                 <li key={key}>
                   <Link
                     href={href}
@@ -482,13 +571,13 @@ export function OverviewPage() {
                 </li>
               ))}
             </ol>
-            <Link className="apple-overview-cta" href="/onboarding">
+            <Link className="apple-overview-cta" href={steps[nextLaunchStep]?.[2] ?? "/onboarding"}>
               Продолжить настройку <ArrowRight aria-hidden="true" />
             </Link>
           </section>
         )}
 
-        {!loading && !error && launched && (
+        {!loading && !error && (
           <>
           <section className="apple-bento" aria-label="Основные показатели">
             {kpis.map((kpi) => (
@@ -500,6 +589,7 @@ export function OverviewPage() {
                 previous={data.previous[kpi.key]}
                 values={seriesFor(data.trend, kpi.key)}
                 periodLabel={data.period.label}
+                definition={kpi.key === "returning" ? "Гости с действительным посещением за период и действительным визитом до начала периода в любом филиале компании." : undefined}
               />
             ))}
 
@@ -507,35 +597,8 @@ export function OverviewPage() {
           <details className={styles.details} open={detailsOpen} onToggle={(event) => setDetailsOpen(event.currentTarget.open)}>
             <summary>Подробнее о бизнесе</summary>
             <div className="apple-bento">
-            <ActivityTile trend={data.trend} periodLabel={data.period.label} visits={data.metrics.visits} />
+            <ActivityTile trend={data.trend} periodLabel={data.period.label} visits={data.metrics.visits} analyticsHref={`/analytics?${analyticsQuery}`} timezone={calendar?.timezone} />
             <RetentionTile loyalty={data.loyalty} companyWide={Boolean(branch)} />
-
-            <section className="apple-tile is-signal">
-              <header>
-                <div>
-                  <small>Требует внимания</small>
-                  <h2>{attention.length ? `${attention.length} ${attention.length === 1 ? "действие" : "действия"}` : "Всё под контролем"}</h2>
-                </div>
-                <CircleAlert aria-hidden="true" />
-              </header>
-              {attention.length ? (
-                <ul className="apple-signal-list">
-                  {attention.map((item) => (
-                    <li key={item.title}>
-                      <Link href={item.href}>
-                        <span>
-                          <strong>{item.title}</strong>
-                          <small>{item.detail}</small>
-                        </span>
-                        <ArrowRight aria-hidden="true" />
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="apple-tile-note">Критичных сигналов по выбранному периоду нет.</p>
-              )}
-            </section>
 
             <section className="apple-tile is-signal">
               <header>

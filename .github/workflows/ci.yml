@@ -31,10 +31,20 @@ jobs:
           -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/repo
           ghcr.io/gitleaks/gitleaks:v8.30.1
           git /repo --config /repo/.gitleaks.toml --log-opts=--all --redact=100 --no-banner
+      - name: Install PostgreSQL for isolated bootstrap and restore checks
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y postgresql postgresql-contrib libpq-dev
       - name: Verify build context and production database guards
-        run: npm run test:deployment-security
+        run: |
+          export TAPPIX_TEST_POSTGRES_BIN="$(pg_config --bindir)"
+          test -x "$TAPPIX_TEST_POSTGRES_BIN/initdb"
+          test -x "$TAPPIX_TEST_POSTGRES_BIN/psql"
+          npm run test:deployment-security
       - name: Verify local service network bindings
         run: node --test infrastructure/scripts/local-network.test.mjs
+      - name: Verify proxy camera permissions and nonce headers
+        run: npm run test:proxy
 
   full-backup:
     runs-on: ubuntu-latest
@@ -119,6 +129,9 @@ jobs:
 
       - name: Check design cascade
         run: npm run test:cascade
+
+      - name: Check style ownership and architecture boundaries
+        run: npm run test:architecture
 
       - name: Build frontend
         run: npm run build

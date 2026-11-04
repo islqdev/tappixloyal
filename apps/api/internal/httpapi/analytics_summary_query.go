@@ -9,17 +9,20 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Rank tenant history before filtering branch or period. Deleted customer records
-// remain in history; invalid cross-tenant references do not enter the counts.
+// Rank valid tenant history before filtering branch or period. Returning guests
+// visited before the selected period, anywhere in the company. First/repeat
+// series retain lifetime visit ordinals, including repeats within this period.
+// Deleted customer records remain in history; cross-tenant references do not.
 const summaryVisitsSQL = `WITH ranked AS (
  SELECT v.customer_id,v.branch_id,v.created_at,
+ min(v.created_at) OVER(PARTITION BY v.customer_id) AS first_visit_at,
  row_number() OVER(PARTITION BY v.customer_id ORDER BY v.created_at,v.id) AS ordinal
  FROM visits v
  JOIN customers c ON c.id=v.customer_id AND c.company_id=v.company_id
  JOIN branches b ON b.id=v.branch_id AND b.company_id=v.company_id
- WHERE v.company_id=$1 AND v.created_at<=$5 AND v.created_at<$4
+ WHERE v.company_id=$1 AND v.reversed_at IS NULL AND v.created_at<=$5 AND v.created_at<$4
 ), selected AS (
- SELECT customer_id,created_at,ordinal,created_at>=$3 AS current FROM ranked
+ SELECT customer_id,created_at,ordinal,first_visit_at,created_at>=$3 AS current FROM ranked
  WHERE created_at>=$2 AND ($6::text='' OR branch_id=nullif($6::text,'')::uuid)
 ), daily AS (
  SELECT (created_at AT TIME ZONE $7)::date AS date,count(*) AS visits,
@@ -29,7 +32,7 @@ const summaryVisitsSQL = `WITH ranked AS (
 )
 SELECT count(*) FILTER(WHERE current),count(*) FILTER(WHERE NOT current),
  count(DISTINCT customer_id) FILTER(WHERE current),count(DISTINCT customer_id) FILTER(WHERE NOT current),
- count(DISTINCT customer_id) FILTER(WHERE current AND ordinal>1),count(DISTINCT customer_id) FILTER(WHERE NOT current AND ordinal>1),
+ count(DISTINCT customer_id) FILTER(WHERE current AND first_visit_at<$3),count(DISTINCT customer_id) FILTER(WHERE NOT current AND first_visit_at<$2),
  coalesce((SELECT jsonb_agg(jsonb_build_object('date',date,'visits',visits,'firstVisits',first_visits,'repeatVisits',repeat_visits) ORDER BY date) FROM daily),'[]'::jsonb)
 FROM selected`
 

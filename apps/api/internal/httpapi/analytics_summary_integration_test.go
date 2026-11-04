@@ -164,15 +164,19 @@ func assertSummaryMetric(t *testing.T, m summaryMetric, current, previous float6
 
 func TestSummaryGoldenTwoTenantsTwoBranches(t *testing.T) {
 	f := newSummaryFixture(t)
+	// Returning means a valid visit before the period, not merely ordinal > 1.
+	// Only customer 0 has pre-period history; their current visits are in A.
+	// Customers first seen during this period still contribute repeat visits
+	// (including timestamp ties and cross-branch visits), but are not returning.
 	for _, tc := range []struct {
 		name, tenant, branch                string
 		visits, previous, active, returning float64
 		first, repeat                       int64
 	}{
-		{"company", f.companies[0], "", 6, 1, 3, 2, 2, 4},
-		{"branch A", f.companies[0], f.branches[0], 5, 0, 3, 2, 2, 3},
-		{"branch B", f.companies[0], f.branches[1], 1, 1, 1, 1, 0, 1},
-		{"foreign company", f.companies[1], "", 2, 0, 1, 1, 1, 1},
+		{"company", f.companies[0], "", 6, 1, 3, 1, 2, 4},
+		{"branch A", f.companies[0], f.branches[0], 5, 0, 3, 1, 2, 3},
+		{"branch B", f.companies[0], f.branches[1], 1, 1, 1, 0, 0, 1},
+		{"foreign company", f.companies[1], "", 2, 0, 1, 0, 1, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out := f.read(t, tc.tenant, tc.branch, true)

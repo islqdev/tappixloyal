@@ -253,15 +253,16 @@ func (a *api) getSubscription(w http.ResponseWriter, r *http.Request) {
 	var amount float64
 	var start time.Time
 	var end *time.Time
-	err := a.db.QueryRow(r.Context(), `SELECT id,plan_code,status,amount,currency,billing_period,starts_at,current_period_ends_at FROM subscriptions WHERE company_id=$1 AND status IN('trial','active','past_due') ORDER BY created_at DESC LIMIT 1`, companyID(r)).Scan(&id, &plan, &status, &amount, &currency, &period, &start, &end)
+	err := a.db.QueryRow(r.Context(), `SELECT id,plan_code,status,amount,currency,billing_period,starts_at,current_period_ends_at FROM subscriptions WHERE company_id=$1 ORDER BY created_at DESC LIMIT 1`, companyID(r)).Scan(&id, &plan, &status, &amount, &currency, &period, &start, &end)
 	if errors.Is(err, pgx.ErrNoRows) {
-		write(w, 200, envelope{Success: true, Data: map[string]any{"plan": "Start", "tier": "starter", "status": "trial", "amount": 0, "currency": "KZT", "modules": []string{"core"}}})
+		write(w, 200, envelope{Success: true, Data: map[string]any{"plan": "Start", "tier": "starter", "status": "expired", "amount": 0, "currency": "KZT", "modules": []string{"core"}}})
 		return
 	}
 	if err != nil {
 		fail(w, 500, "DATABASE_ERROR", "Не удалось загрузить подписку")
 		return
 	}
+	status = effectiveSubscriptionReadStatus(status, end, time.Now())
 	planCode := normalizeStoredPlanCode(plan)
 	planName := plan
 	_ = a.db.QueryRow(r.Context(), `SELECT name FROM plans_v2 WHERE code=$1`, planCode).Scan(&planName)
@@ -321,7 +322,16 @@ func (a *api) getSubscription(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *api) listDevices(w http.ResponseWriter, r *http.Request) {
-	rows, err := a.db.Query(r.Context(), `SELECT d.id,d.branch_id,b.name,d.kind,d.name,d.token,d.destination,d.is_active,d.scans_count,d.last_scanned_at FROM devices d JOIN branches b ON b.id=d.branch_id WHERE d.company_id=$1 ORDER BY d.created_at DESC`, companyID(r))
+	actor := identity(r)
+	rows, err := a.db.Query(r.Context(), `SELECT d.id,d.branch_id,b.name,d.kind,d.name,d.token,d.destination,d.is_active,d.scans_count,d.last_scanned_at
+		FROM devices d
+		JOIN branches b ON b.id=d.branch_id AND b.company_id=d.company_id AND b.deleted_at IS NULL
+		WHERE d.company_id=$1
+		  AND ($2 <> 'employee' OR d.branch_id=(
+			SELECT u.branch_id FROM users u
+			WHERE u.id=$3 AND u.company_id=$1 AND u.status='active' AND u.deleted_at IS NULL
+		  ))
+		ORDER BY d.created_at DESC`, companyID(r), actor.Role, actor.Subject)
 	if err != nil {
 		fail(w, 500, "DATABASE_ERROR", "Не удалось загрузить устройства")
 		return

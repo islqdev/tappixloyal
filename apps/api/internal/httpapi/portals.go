@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -158,6 +159,7 @@ func (a *api) customerRegister(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "REGISTRATION_FAILED", "Не удалось зарегистрироваться")
 		return
 	}
+	r = r.WithContext(context.WithValue(r.Context(), authKey("credentialVersion"), customerPINCredentialVersion(string(hash))))
 	access, refresh, err := a.issueTokens(r, id, company, "customer")
 	if err != nil {
 		fail(w, 500, "TOKEN_ERROR", "Не удалось создать сессию")
@@ -198,6 +200,7 @@ func (a *api) customerLogin(w http.ResponseWriter, r *http.Request) {
 	if a.redis != nil {
 		_ = a.redis.Del(r.Context(), failKey).Err()
 	}
+	r = r.WithContext(context.WithValue(r.Context(), authKey("credentialVersion"), customerPINCredentialVersion(hash)))
 	access, refresh, err := a.issueTokens(r, id, company, "customer")
 	if err != nil {
 		fail(w, 500, "TOKEN_ERROR", "Не удалось создать сессию")
@@ -365,32 +368,77 @@ func (a *api) customerHistory(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *api) adminDashboard(w http.ResponseWriter, r *http.Request) {
-	var companies, customers, activeSubscriptions int
+	var companies, customers, activeSubscriptions, excludedSubscriptions int
 	var revenue float64
-	err := a.db.QueryRow(r.Context(), `SELECT (SELECT count(*) FROM companies WHERE deleted_at IS NULL),(SELECT count(*) FROM customers WHERE deleted_at IS NULL),(SELECT count(*) FROM subscriptions WHERE status='active'),(SELECT coalesce(sum(amount),0) FROM subscriptions WHERE status='active')`).Scan(&companies, &customers, &activeSubscriptions, &revenue)
+	var revenueByCurrency map[string]float64
+	// Select the latest contract before checking eligibility; historical active
+	// rows must not reappear after a newer contract expires or is cancelled.
+	err := a.db.QueryRow(r.Context(), `WITH latest_subscriptions AS (
+		SELECT DISTINCT ON (s.company_id) s.*
+		FROM subscriptions s JOIN companies c ON c.id=s.company_id
+		WHERE c.deleted_at IS NULL AND c.status='active'
+		ORDER BY s.company_id,s.created_at DESC,s.id DESC
+	), active_subscriptions AS (
+		SELECT * FROM latest_subscriptions
+		WHERE status='active' AND cancelled_at IS NULL AND starts_at<=now()
+		AND (current_period_ends_at IS NULL OR current_period_ends_at>now())
+	), monthly_amounts AS (
+		SELECT currency,CASE billing_period
+			WHEN 'monthly' THEN amount
+			WHEN 'quarterly' THEN amount/3
+			WHEN 'yearly' THEN amount/12
+		END monthly_amount FROM active_subscriptions
+	), revenue_by_currency AS (
+		SELECT currency,round(sum(monthly_amount),2) mrr FROM monthly_amounts
+		WHERE monthly_amount IS NOT NULL GROUP BY currency
+	)
+	SELECT (SELECT count(*) FROM companies WHERE deleted_at IS NULL),
+		(SELECT count(*) FROM customers WHERE deleted_at IS NULL),
+		(SELECT count(*) FROM active_subscriptions),
+		coalesce((SELECT mrr FROM revenue_by_currency WHERE currency='KZT'),0),
+		coalesce((SELECT jsonb_object_agg(currency,mrr) FROM revenue_by_currency),'{}'::jsonb),
+		(SELECT count(*) FROM monthly_amounts WHERE monthly_amount IS NULL)
+	`).Scan(&companies, &customers, &activeSubscriptions, &revenue, &revenueByCurrency, &excludedSubscriptions)
 	if err != nil {
 		fail(w, 500, "DATABASE_ERROR", "Не удалось загрузить платформу")
 		return
 	}
-	write(w, 200, envelope{Success: true, Data: map[string]any{"companies": companies, "customers": customers, "activeSubscriptions": activeSubscriptions, "monthlyRevenue": revenue}})
+	// Keep the legacy scalar in KZT. These are calculated contract values, not
+	// collected payments; custom periods have no defined monthly conversion.
+	write(w, 200, envelope{Success: true, Data: map[string]any{
+		"companies": companies, "customers": customers, "activeSubscriptions": activeSubscriptions,
+		"monthlyRevenue": revenue, "monthlyRevenueCurrency": "KZT", "revenueBasis": "subscription_mrr",
+		"monthlyRevenueByCurrency": revenueByCurrency, "monthlyRevenueExcludedSubscriptions": excludedSubscriptions,
+	}})
 }
 func (a *api) adminCompanies(w http.ResponseWriter, r *http.Request) {
-	rows, err := a.db.Query(r.Context(), `SELECT c.id,c.name,c.slug,c.status,c.created_at,count(distinct cu.id),coalesce(s.plan_code,'Без тарифа') FROM companies c LEFT JOIN customers cu ON cu.company_id=c.id AND cu.deleted_at IS NULL LEFT JOIN subscriptions s ON s.company_id=c.id AND s.status IN('trial','active','past_due') WHERE c.deleted_at IS NULL GROUP BY c.id,s.plan_code ORDER BY c.created_at DESC`)
+	rows, err := a.db.Query(r.Context(), `SELECT c.id,c.name,c.slug,c.status,c.created_at,
+		(SELECT count(*) FROM customers cu WHERE cu.company_id=c.id AND cu.deleted_at IS NULL),
+		coalesce(s.plan_code,'Без тарифа'),coalesce(s.status::text,'expired'),s.current_period_ends_at
+		FROM companies c LEFT JOIN LATERAL (
+			SELECT plan_code,status,current_period_ends_at FROM subscriptions
+			WHERE company_id=c.id ORDER BY created_at DESC,id DESC LIMIT 1
+		) s ON true WHERE c.deleted_at IS NULL ORDER BY c.created_at DESC,c.id DESC`)
 	if err != nil {
 		fail(w, 500, "DATABASE_ERROR", "Не удалось загрузить компании")
 		return
 	}
 	defer rows.Close()
 	items := []map[string]any{}
+	now := time.Now()
 	for rows.Next() {
-		var id, name, slug, status, plan string
+		var id, name, slug, status, plan, subscriptionStatus string
 		var created time.Time
+		var periodEnd *time.Time
 		var customers int
-		if err := rows.Scan(&id, &name, &slug, &status, &created, &customers, &plan); err != nil {
+		if err := rows.Scan(&id, &name, &slug, &status, &created, &customers, &plan, &subscriptionStatus, &periodEnd); err != nil {
 			fail(w, 500, "DATABASE_ERROR", "Не удалось загрузить компании")
 			return
 		}
-		items = append(items, map[string]any{"id": id, "name": name, "slug": slug, "status": status, "createdAt": created, "customers": customers, "plan": plan})
+		items = append(items, map[string]any{
+			"id": id, "name": name, "slug": slug, "status": status, "createdAt": created, "customers": customers, "plan": plan,
+			"subscriptionStatus": effectiveSubscriptionReadStatus(subscriptionStatus, periodEnd, now), "periodEndsAt": periodEnd,
+		})
 	}
 	if rows.Err() != nil {
 		fail(w, 500, "DATABASE_ERROR", "Не удалось загрузить компании")
@@ -427,7 +475,7 @@ func (a *api) adminCreateCompany(w http.ResponseWriter, r *http.Request) {
 		_, err = tx.Exec(r.Context(), `INSERT INTO company_modules(company_id,module_code,enabled) SELECT $1,code,is_core OR code IN('crm','loyalty') FROM modules`, company)
 	}
 	if err == nil {
-		_, err = tx.Exec(r.Context(), `INSERT INTO subscriptions(company_id,plan_code,status,amount,current_period_ends_at) VALUES($1,'Starter','trial',0,now()+interval '14 days')`, company)
+		_, err = tx.Exec(r.Context(), `INSERT INTO subscriptions(company_id,plan_code,status,amount,current_period_ends_at) VALUES($1,'Starter','trial',0,now()+interval '7 days')`, company)
 	}
 	if err != nil || tx.Commit(r.Context()) != nil {
 		fail(w, 409, "COMPANY_EXISTS", "Компания, slug или email уже существуют")

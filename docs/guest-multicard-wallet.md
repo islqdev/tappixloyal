@@ -49,8 +49,9 @@ use `Cache-Control: no-store`.
 
 Proof is stored in Redis session data, not the JWT or browser storage. Email
 login, Telegram wallet exchange and new Telegram OTPs establish it. Existing
-sessions require another channel login. OTPs sent before this change remain
-single-card sessions. Confirmation of an email alone does not widen an old
+sessions require another channel login. Since the 2026-10-24 hardening, pending
+OTPs/links without a binding version require a fresh request; they do not fall
+back to single-card login. Confirmation of an email alone does not widen an old
 session: log in through the confirmed channel to obtain wallet access.
 
 Balances, QR, history, rewards and settings continue through existing endpoints.
@@ -78,3 +79,20 @@ QA images: `tappixpr20260928-api:multicard-20261003` and
 uploads volume, healthchecks and restart policies were preserved. Working 8088
 was not updated. Rollback images: API `operations-20261001`, web
 `wallet-dock-20261003` under the same image repositories.
+
+## 2026-10-24 Update
+
+The earlier evidence and image names above describe the initial release, not the
+latest deployment. The current QA report is `qa-wallet-release-2026-10-24.md`.
+
+The card picker is now a visible "Мои карты" row below the guest header. It shows
+separate balances and visits, an active-card indicator, business-name search,
+loading/error/retry states, and the existing verified-channel instructions for
+obtaining another card. Failed requests time out after 15 seconds; closing the
+dialog cancels pending work and ignores late responses. No native payment card,
+Apple Pay integration or arbitrary-ID card attachment was added.
+
+Pending email and Telegram credentials pin the original binding version and
+company authentication epoch. Unlink/relink or company block/unblock invalidates
+them. Existing live sessions retain their format; all issuers and verifiers must
+be updated together. See `qa-multicard-2026-10-24.md` for tests and race boundaries.

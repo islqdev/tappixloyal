@@ -261,6 +261,7 @@ func startWorkersWhenSchemaReady(ctx context.Context, db *pgxpool.Pool, secret s
 			AND to_regclass('public.reward_transactions') IS NOT NULL`).Scan(&ready)
 		if err == nil && ready {
 			httpapi.StartAutomation(ctx, db)
+			httpapi.StartCampaignDeliveryWorker(ctx, db)
 			httpapi.StartIntegrationWorkers(ctx, db, secret)
 			httpapi.StartAnalyticsProjectionWorker(ctx, db)
 			httpapi.StartReportWorker(ctx, db, secret)

@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
@@ -27,7 +28,13 @@ func TestCompanyBlockPermanentlyRevokesSessions(t *testing.T) {
 				{f.staff[0], "employee", "/api/v1/customers"},
 				{f.customers[0], "customer", "/api/v1/customer/me"},
 			} {
-				a, r, err := f.a.issueTokens(httptest.NewRequest("POST", "/", nil), tc.user, f.companies[0], tc.role)
+				request := httptest.NewRequest("POST", "/", nil)
+				if tc.role == "customer" {
+					const pinHash = "company-session-fixture-pin"
+					f.exec(t, `UPDATE customers SET pin_hash=$3 WHERE company_id=$1 AND id=$2`, f.companies[0], tc.user, pinHash)
+					request = request.WithContext(context.WithValue(request.Context(), authKey("credentialVersion"), customerPINCredentialVersion(pinHash)))
+				}
+				a, r, err := f.a.issueTokens(request, tc.user, f.companies[0], tc.role)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -35,9 +42,23 @@ func TestCompanyBlockPermanentlyRevokesSessions(t *testing.T) {
 			}
 			support := f.call("POST", "/api/v1/admin/support-sessions", adminToken, "", fmt.Sprintf(`{"companyId":%q,"reason":"Security regression test"}`, f.companies[0]))
 			tenantGuestStatus(t, support, 201)
-			var supportBody struct{ Data struct{ AccessToken string } }
+			var supportBody struct {
+				Data map[string]any `json:"data"`
+			}
 			if err := json.Unmarshal(support.Body.Bytes(), &supportBody); err != nil {
 				t.Fatal(err)
+			}
+			if _, exposed := supportBody.Data["accessToken"]; exposed {
+				t.Fatal("support access token exposed to JavaScript")
+			}
+			var supportAccess string
+			for _, cookie := range support.Result().Cookies() {
+				if cookie.Name == "tappix_access" && cookie.HttpOnly {
+					supportAccess = cookie.Value
+				}
+			}
+			if supportAccess == "" {
+				t.Fatal("support access token was not set in an HttpOnly cookie")
 			}
 			for _, status := range []string{blockedStatus, "active"} {
 				w := f.call("PATCH", "/api/v1/admin/companies/"+f.companies[0]+"/status", adminToken, "", fmt.Sprintf(`{"status":%q,"reason":"Security regression test"}`, status))
@@ -53,7 +74,7 @@ func TestCompanyBlockPermanentlyRevokesSessions(t *testing.T) {
 				if w := f.call("GET", "/api/v1/customer/me", wallet, f.customers[0], ""); w.Code != 403 {
 					t.Errorf("wallet target after %s: %d", status, w.Code)
 				}
-				if code := authAccess(f.a, supportBody.Data.AccessToken, "/api/v1/customers"); code == 204 {
+				if code := authAccess(f.a, supportAccess, "/api/v1/customers"); code == 204 {
 					t.Errorf("support survived %s", status)
 				}
 			}

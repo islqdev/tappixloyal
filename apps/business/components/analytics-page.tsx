@@ -142,7 +142,7 @@ export function AnalyticsPage() {
             <div className={styles.metrics}>
               <MetricCard label="Посещения" metric={summary.metrics.visits} definition="Количество действительных посещений за выбранный период. Сумма дневных значений равна итогу." />
               <MetricCard label="Активные гости" metric={summary.metrics.activeGuests} definition="Уникальные гости с хотя бы одним посещением за выбранный период." />
-              <MetricCard label="Вернувшиеся гости" metric={summary.metrics.returningGuests} definition="Уникальные гости с посещением за период и более ранним визитом за всю историю компании. Более ранний визит может быть в другом филиале или в том же периоде.">
+              <MetricCard label="Вернувшиеся гости" metric={summary.metrics.returningGuests} definition="Уникальные гости с действительным посещением за период и действительным визитом до начала выбранного периода. Предыдущий визит может быть в любом филиале компании.">
                 <span className={styles.share}>{summary.metrics.returningShare.state !== "unavailable" && summary.metrics.returningShare.value !== null ? `${number(summary.metrics.returningShare.value)}% активных гостей` : "Доля не рассчитана"}</span>
               </MetricCard>
               <MetricCard label="Новые регистрации" metric={summary.metrics.newRegistrations} definition="Созданные записи клиентов за период во всей компании. Регистрация не означает первый визит; фильтр филиала не применяется." />
