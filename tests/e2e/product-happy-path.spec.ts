@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type Response } from "@playwright/test";
-import { loginAsOwner, registerCustomer } from "./helpers/session";
+import { loginAsOwner, loginWithCredentials, registerCustomer } from "./helpers/session";
 import type { AnalyticsSummary, Metric } from "../../apps/business/components/analytics-details";
 
 const formatMetric = (value: number) => value.toLocaleString("ru-RU", { maximumFractionDigits: 1 });
@@ -208,11 +208,7 @@ test("customer opens the wallet and shows cashier QR with fallback code", async 
 });
 
 test("new business sees guided setup instead of empty metrics", async ({ page }) => {
-  await page.goto("/login");
-  await page.getByLabel("Email").fill("owner@docmed.kz");
-  await page.locator('input[name="password"]').fill("DocMed2026!");
-  await page.getByRole("button", { name: /^(Войти|Продолжить|Войти в кабинет)$/ }).click();
-  await expect(page).toHaveURL(/\/$/);
+  await loginWithCredentials(page, "owner@docmed.kz", "DocMed2026!");
   await expect(page.getByRole("heading", { name: "Подготовьте программу к первому гостю" })).toBeVisible();
   await expect(page.getByText(/из 4 шагов выполнено/)).toBeVisible();
   await expect(page.locator(".v2-metrics")).toBeHidden();
