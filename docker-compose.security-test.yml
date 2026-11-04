@@ -21,7 +21,7 @@ services:
       timeout: 2s
       retries: 20
   tests:
-    image: golang:1.26.9-alpine
+    image: golang:1.26.10-alpine
     working_dir: /src
     volumes:
       - ./apps/api:/src:ro

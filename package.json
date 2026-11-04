@@ -10,7 +10,7 @@
     "build": "npm --workspace @tappix/business run build",
     "lint": "npm --workspace @tappix/business run lint",
     "test:tokens": "node infrastructure/scripts/check-design-tokens.js",
-    "test:api": "docker run --rm -v \"$PWD/apps/api:/src\" -w /src golang:1.26.9-alpine sh -lc '/usr/local/go/bin/go test ./...'",
+    "test:api": "docker run --rm -v \"$PWD/apps/api:/src\" -w /src golang:1.26.10-alpine sh -lc '/usr/local/go/bin/go test ./...'",
     "test": "npm run test:api && npm run test:unit && npm run test:tokens && npm run test:cascade && npm run test:architecture && npm run lint && npm run build && npm run test:integration",
     "db:up": "docker compose up -d postgres redis",
     "db:migrate": "sh infrastructure/scripts/migrate.sh",
