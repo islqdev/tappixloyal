@@ -427,48 +427,6 @@ func processDueReportSchedules(ctx context.Context, db *pgxpool.Pool) {
 	}
 }
 
-func processNextReportRun(ctx context.Context, db *pgxpool.Pool, secret string) bool {
-	// A worker can stop after claiming a run. Recover it without creating a duplicate run.
-	_, _ = db.Exec(ctx, `UPDATE report_runs SET status='queued',next_attempt_at=now(),error='Предыдущая попытка превысила допустимое время' WHERE status='processing' AND started_at<now()-interval '2 minutes' AND attempts<3`)
-	_, _ = db.Exec(ctx, `UPDATE report_runs SET status='failed',error='Доставка не завершилась после трёх попыток',completed_at=now() WHERE status='processing' AND started_at<now()-interval '2 minutes' AND attempts>=3`)
-	tx, err := db.Begin(ctx)
-	if err != nil {
-		return false
-	}
-	defer tx.Rollback(ctx)
-	var id, company, schedule, channel, format, name string
-	var recipientsRaw []byte
-	err = tx.QueryRow(ctx, `SELECT rr.id,rr.company_id,rr.schedule_id,rs.channel,rr.format,rs.name,rs.recipients FROM report_runs rr JOIN report_schedules rs ON rs.id=rr.schedule_id WHERE rr.status='queued' AND rr.next_attempt_at<=now() AND EXISTS(SELECT 1 FROM companies WHERE companies.id=rr.company_id AND status='active' AND deleted_at IS NULL) ORDER BY rr.next_attempt_at,rr.created_at FOR UPDATE SKIP LOCKED LIMIT 1`).Scan(&id, &company, &schedule, &channel, &format, &name, &recipientsRaw)
-	if err == pgx.ErrNoRows {
-		return false
-	}
-	if err != nil {
-		return false
-	}
-	_, err = tx.Exec(ctx, `UPDATE report_runs SET status='processing',attempts=attempts+1,started_at=now(),error=NULL WHERE id=$1`, id)
-	if err != nil {
-		return false
-	}
-	if err = tx.Commit(ctx); err != nil {
-		return false
-	}
-	data, err := loadReportData(ctx, db, company)
-	if err != nil {
-		finishReportRun(ctx, db, id, schedule, "failed", nil, "", "", err.Error())
-		return true
-	}
-	artifact, filename, mime, err := renderReport(format, data)
-	if err != nil {
-		finishReportRun(ctx, db, id, schedule, "failed", nil, "", "", err.Error())
-		return true
-	}
-	var recipients []string
-	_ = json.Unmarshal(recipientsRaw, &recipients)
-	status, deliveryError := deliverReport(ctx, db, company, id, secret, channel, recipients, name, data, artifact, filename, mime)
-	finishReportRun(ctx, db, id, schedule, status, artifact, filename, mime, deliveryError)
-	return true
-}
-
 func loadReportData(ctx context.Context, db *pgxpool.Pool, company string) (reportData, error) {
 	d := reportData{Period: "последние 30 дней"}
 	err := db.QueryRow(ctx, `SELECT name FROM companies WHERE id=$1 AND status='active' AND deleted_at IS NULL`, company).Scan(&d.Company)
@@ -674,7 +632,9 @@ func sendReport(ctx context.Context, db *pgxpool.Pool, company, runID, secret, c
 			request.Header.Set("Content-Type", "application/json")
 			request.Header.Set("User-Agent", "Tappix-Reports/1.0")
 			request.Header.Set("X-Tappix-Event", "report.ready")
-			request.Header.Set("X-Tappix-Event-ID", runID)
+			eventID := reportRecipientEventID(runID, channel, endpointID)
+			request.Header.Set("X-Tappix-Event-ID", eventID)
+			request.Header.Set("Idempotency-Key", eventID)
 			request.Header.Set("X-Tappix-Timestamp", timestamp)
 			request.Header.Set("X-Tappix-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
 			response, err := reportWebhookClient.Do(request)
@@ -739,6 +699,8 @@ func sendEmailAttachment(ctx context.Context, recipient, subject, body string, a
 		return fmt.Errorf("smtp connection: %w", err)
 	}
 	defer connection.Close()
+	stopCancel := context.AfterFunc(deliveryCtx, func() { _ = connection.Close() })
+	defer stopCancel()
 	if deadline, ok := deliveryCtx.Deadline(); ok {
 		_ = connection.SetDeadline(deadline)
 	}
@@ -785,27 +747,10 @@ func sendEmailAttachment(ctx context.Context, recipient, subject, body string, a
 	if err = dataWriter.Close(); err != nil {
 		return err
 	}
-	return client.Quit()
-}
-
-func finishReportRun(ctx context.Context, db *pgxpool.Pool, id, schedule, status string, artifact []byte, filename, mime, errorText string) {
-	if status == "failed" {
-		var attempts int
-		if db.QueryRow(ctx, `SELECT attempts FROM report_runs WHERE id=$1`, id).Scan(&attempts) == nil && attempts < 3 {
-			delay := reportRetryDelay(attempts)
-			_, retryErr := db.Exec(ctx, `UPDATE report_runs SET status='queued',artifact=$2,filename=nullif($3,''),mime_type=nullif($4,''),error=nullif($5,''),completed_at=NULL,next_attempt_at=now()+make_interval(secs=>$6) WHERE id=$1`, id, artifact, filename, mime, errorText, int(delay.Seconds()))
-			if retryErr == nil {
-				_, _ = db.Exec(ctx, `UPDATE report_schedules SET last_run_at=now(),last_status='queued',last_error=nullif($2,''),updated_at=now() WHERE id=$1`, schedule, errorText)
-				return
-			}
-		}
-	}
-	_, err := db.Exec(ctx, `UPDATE report_runs SET status=$2,artifact=$3,filename=nullif($4,''),mime_type=nullif($5,''),error=nullif($6,''),completed_at=now() WHERE id=$1`, id, status, artifact, filename, mime, errorText)
-	if err != nil {
-		slog.Error("report run update failed", "report_run_id", id, "error", err)
-		return
-	}
-	_, _ = db.Exec(ctx, `UPDATE report_schedules SET last_run_at=now(),last_status=$2,last_error=nullif($3,''),updated_at=now() WHERE id=$1`, schedule, status, errorText)
+	// DATA was acknowledged. QUIT is session cleanup; a disconnect here must
+	// not turn accepted mail into a retry and resend it.
+	_ = client.Quit()
+	return nil
 }
 
 func reportRetryDelay(attempts int) time.Duration {
