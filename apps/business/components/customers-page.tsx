@@ -9,6 +9,7 @@ import Link from "next/link";
 import { Customer, Branch, Notice } from "./management-shared";
 import { CustomerMobileCard } from "./owner-ux-primitives";
 import { useDialogFocusTrap } from "./use-dialog-focus-trap";
+import customerStyles from "./customers-base.module.css";
 
 export function CustomersPage() {
   const [items, setItems] = useState<Customer[]>([]);
@@ -156,6 +157,7 @@ export function CustomersPage() {
   return (
     <SectionShell
       active="/customers"
+      className={customerStyles.scope}
       title="Клиенты"
       subtitle="Все клиенты, их прогресс и последние визиты — в одном месте"
     >

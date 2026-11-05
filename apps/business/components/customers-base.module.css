@@ -1,0 +1,444 @@
+/* Customer route styles. :where(.scope) preserves legacy specificity. */
+:global(.product-shell) :where(.scope) :global(.crm-filter-panel) {
+  margin-bottom: 14px;
+  border: 1px solid var(--ap-hairline) !important;
+  border-radius: var(--ap-radius-card) !important;
+  background: var(--surface) !important;
+  box-shadow: none !important;
+}
+
+:global(.product-shell) :where(.scope) :global(.crm-filter-panel) > summary {
+  min-height: var(--ap-touch);
+  padding: 12px 18px;
+  font-size: var(--ap-body);
+  font-weight: 600;
+  color: var(--text);
+}
+
+:global(.product-shell) :where(.scope) :global(.crm-filter-panel) > summary svg {
+  width: 17px;
+  height: 17px;
+  color: var(--text-muted);
+}
+
+:global(.product-shell) :where(.scope) :global(.crm-filter-panel) > summary:focus-visible {
+  outline: none;
+  border-radius: var(--ap-radius-card);
+  box-shadow: var(--focus-ring);
+}
+:global(.product-shell) :where(.scope) :global(.crm-filters) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(168px, 1fr));
+  gap: 14px;
+  padding: 6px 18px 18px;
+  border-top: 1px solid var(--ap-hairline-soft);
+}
+
+:global(.product-shell) :where(.scope) :global(.crm-filters) label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--ap-caption);
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+:global(.product-shell) :where(.scope) :global(.crm-filters) select,
+:global(.product-shell) :where(.scope) :global(.crm-filters) input {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--ap-touch);
+  padding: 0 38px 0 13px;
+  border: 1px solid var(--border) !important;
+  border-radius: var(--ap-radius-control) !important;
+  background: var(--surface) !important;
+  color: var(--text) !important;
+  font-family: inherit;
+  font-size: var(--ap-body);
+  text-overflow: ellipsis;
+}
+
+:global(.product-shell) :where(.scope) :global(.crm-filters) input {
+  padding-right: 13px;
+}
+
+:global(.product-shell) :where(.scope) :global(.crm-filters) select:focus-visible,
+:global(.product-shell) :where(.scope) :global(.crm-filters) input:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+:global(.product-shell) :where(.scope) :global(.crm-filters) > button {
+  grid-column: 1 / -1;
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--ap-touch);
+  padding: 0 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--ap-radius-control);
+  background: var(--surface);
+  color: var(--text);
+  font-family: inherit;
+  font-size: var(--ap-body);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+:global(.product-shell) :where(.scope) :global(.crm-filters) > button:hover {
+  background: var(--surface-subtle);
+  color: var(--text);
+}
+
+:global(.product-shell) :where(.scope) :global(.crm-filters) > button:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+:global(.product-shell) :global(.product-main):where(.scope) > section > :global(.data-card):has(+ :global(.customer-mobile-list)) {
+  overflow-x: auto;
+}
+
+@media (max-width: 760px) {
+  :global(.product-shell) :where(.scope) :global(.data-card):has(+ :global(.customer-mobile-list)) {
+    display: none !important;
+  }
+
+  :global(.product-shell) :where(.scope) :global(.crm-filters) {
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 12px;
+    padding: 6px 14px 14px;
+  }
+
+  :global(.product-shell) :where(.scope) :global(.crm-filters) > button {
+    justify-self: stretch;
+    justify-content: center;
+  }
+}
+:global(.product-shell) :where(.scope) :global(.customer-mobile-row) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: var(--ap-touch);
+  padding: 14px 16px;
+  border: 1px solid var(--ap-hairline);
+  border-radius: var(--ap-radius-card);
+  background: var(--surface);
+  box-shadow: var(--ap-shadow-card);
+  color: var(--text);
+  text-decoration: none;
+}
+
+:global(.product-shell) :where(.scope) :global(.customer-mobile-list) {
+  display: none;
+  gap: 10px;
+}
+
+@media (max-width: 760px) {
+  :global(.product-shell) :where(.scope) :global(.customer-mobile-list) {
+    display: grid;
+  }
+}
+
+:global(.product-shell) :where(.scope) :global(.customer-mobile-row):focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+:global(.product-shell) :where(.scope) :global(.crm-filter-panel) {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px 18px;
+}
+
+:global(.product-shell) :where(.scope) :global(.crm-filters-primary) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(168px, 1fr));
+  align-items: end;
+  gap: 12px;
+}
+
+:global(.product-shell) :where(.scope) :global(.crm-filters-primary) label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--ap-caption);
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+:global(.product-shell) :where(.scope) :global(.crm-filters-primary) select {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--ap-touch);
+  padding: 0 38px 0 13px;
+  border: 1px solid var(--border) !important;
+  border-radius: var(--ap-radius-control) !important;
+  background: var(--surface) !important;
+  color: var(--text) !important;
+  font-family: inherit;
+  font-size: var(--ap-body);
+  text-overflow: ellipsis;
+}
+
+:global(.product-shell) :where(.scope) :global(.crm-filters-primary) select:focus-visible,
+:global(.product-shell) :where(.scope) :global(.crm-filters-more) select:focus-visible,
+:global(.product-shell) :where(.scope) :global(.crm-filters-more) input:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+:global(.product-shell) :where(.scope) :global(.crm-export) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: var(--ap-touch);
+  padding: 0 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--ap-radius-control);
+  background: var(--surface);
+  color: var(--text);
+  font-family: inherit;
+  font-size: var(--ap-body);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+:global(.product-shell) :where(.scope) :global(.crm-export):hover {
+  background: var(--surface-subtle);
+  color: var(--text);
+}
+
+:global(.product-shell) :where(.scope) :global(.crm-export) svg {
+  width: 16px;
+  height: 16px;
+}
+
+:global(.product-shell) :where(.scope) :global(.crm-export):focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+:global(.product-shell) :where(.scope) :global(.crm-filters-more) > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  min-height: var(--ap-touch);
+  padding: 0 12px;
+  border-radius: var(--ap-radius-control);
+  list-style: none;
+  font-size: var(--ap-body);
+  font-weight: 600;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+:global(.product-shell) :where(.scope) :global(.crm-filters-more) > summary::-webkit-details-marker {
+  display: none;
+}
+:global(.product-shell) :where(.scope) :global(.crm-filters-more) > summary::before {
+  content: "";
+  width: 0;
+  height: 0;
+  border-left: 5px solid currentColor;
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+  transition: transform var(--ap-quick);
+}
+
+:global(.product-shell) :where(.scope) :global(.crm-filters-more)[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+:global(.product-shell) :where(.scope) :global(.crm-filters-more) > summary:hover {
+  background: var(--accent-soft);
+  color: var(--accent-hover);
+}
+
+:global(.product-shell) :where(.scope) :global(.crm-filters-more) > summary:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+:global(.product-shell) :where(.scope) :global(.crm-filters-more) > summary b {
+  display: grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: var(--ap-micro);
+  font-weight: 600;
+}
+
+:global(.product-shell) :where(.scope) :global(.crm-filters-more) :global(.crm-filters) {
+  padding: 14px 0 0;
+  border-top: none;
+}
+
+:global(.product-shell) :where(.scope) :global(.crm-active-filters) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 12px;
+  border-top: 1px solid var(--ap-hairline-soft);
+}
+
+:global(.product-shell) :where(.scope) :global(.crm-active-filters) > span {
+  font-size: var(--ap-caption);
+  color: var(--text-muted);
+}
+
+:global(.product-shell) :where(.scope) :global(.crm-active-filters) ul {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+:global(.product-shell) :where(.scope) :global(.crm-active-filters) li button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-family: inherit;
+  font-size: var(--ap-caption);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+:global(.product-shell) :where(.scope) :global(.crm-active-filters) li button:hover {
+  background: var(--accent);
+  color: #fff;
+}
+
+:global(.product-shell) :where(.scope) :global(.crm-active-filters) li button svg {
+  width: 13px;
+  height: 13px;
+}
+
+:global(.product-shell) :where(.scope) :global(.crm-active-filters) li button:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+:global(.product-shell) :where(.scope) :global(.crm-reset) {
+  min-height: var(--ap-touch);
+  margin-left: auto;
+  padding: 0 12px;
+  border: none;
+  border-radius: var(--ap-radius-control);
+  background: none;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: var(--ap-caption);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+:global(.product-shell) :where(.scope) :global(.crm-reset):hover {
+  background: var(--surface-subtle);
+  color: var(--text);
+}
+
+:global(.product-shell) :where(.scope) :global(.crm-reset):focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+@media (max-width: 620px) {
+  :global(.product-shell) :where(.scope) :global(.crm-reset) {
+    margin-left: 0;
+  }
+}
+
+:global(.product-shell) :global(.product-main):where(.scope) :global(.crm-toolbar) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+:global(.product-shell) :where(.scope) :global(.crm-toolbar) :global(.searchbox) {
+  flex: 1;
+  max-width: 430px;
+  min-width: 0;
+  background: var(--surface);
+}
+
+:global(.product-shell) :where(.scope) :global(.crm-toolbar) :global(.primary-action) {
+  margin-left: auto;
+  border-radius: var(--ap-radius-control);
+}
+
+:global(.product-shell) :where(.scope) :global(.customer-mobile-list) :global(.owner-customer-card) {
+  min-width: 0;
+  min-height: 76px;
+  padding: 11px 4px;
+  border-bottom: 1px solid var(--border);
+}
+
+:global(.product-shell) :where(.scope) :global(.customer-mobile-list) :global(.owner-customer-avatar) {
+  flex: none;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+:global(.product-shell) :where(.scope) :global(.customer-mobile-list) :global(.owner-customer-card) > span:nth-child(2) {
+  min-width: 0;
+}
+
+:global(.product-shell) :where(.scope) :global(.customer-mobile-list) :global(.owner-customer-card) strong {
+  font-size: 14px;
+  line-height: 1.35;
+}
+
+:global(.product-shell) :where(.scope) :global(.customer-mobile-list) :global(.owner-customer-card) small {
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+:global(.product-shell) :where(.scope) :global(.customer-mobile-list) :global(.owner-customer-card) em {
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  color: var(--accent);
+}
+
+:global(.product-shell) :where(.scope) :global(.customer-mobile-list) :global(.owner-customer-card):focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+@media (max-width: 620px) {
+  :global(.product-shell) :global(.product-main):where(.scope) :global(.crm-toolbar) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  :global(.product-shell) :where(.scope) :global(.crm-toolbar) :global(.searchbox),
+  :global(.product-shell) :where(.scope) :global(.crm-toolbar) :global(.primary-action) {
+    width: 100%;
+    max-width: none;
+    margin-left: 0;
+  }
+
+  :global(.product-shell) :where(.scope) :global(.crm-filter-panel) {
+    padding: 14px;
+  }
+}

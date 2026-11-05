@@ -22,7 +22,7 @@ async function main() {
   try {
     for (const theme of ["light", "dark"]) {
       for (const width of [1440, 375]) {
-        for (const path of ["/login", "/welcome", "/", "/loyalty"]) {
+        for (const path of ["/login", "/welcome", "/", "/loyalty", "/customers"]) {
           const context = await browser.newContext({ viewport: { width, height: 1000 }, colorScheme: theme, reducedMotion: "reduce", locale: "ru-RU", timezoneId: "UTC" });
           try {
             const errors = [];
@@ -46,6 +46,7 @@ async function main() {
             await page.goto(`${baseURL}${path}`, { waitUntil: "networkidle" });
             if (path === "/") await page.locator(".apple-bento").first().waitFor();
             if (path === "/loyalty") await page.locator(".apple-metrics-grid").waitFor();
+            if (path === "/customers") await page.locator(".crm-pagination").waitFor();
             await page.evaluate(() => document.fonts.ready);
             const coverage = await page.coverage.stopCSSCoverage();
             await Promise.all(bodies);
