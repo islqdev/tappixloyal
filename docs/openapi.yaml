@@ -31,7 +31,7 @@ paths:
   /session/context:
     get:
       summary: Load the signed-in business identity and accessible workspaces
-      description: Business-panel bootstrap response. Returns the authenticated identity and active company memberships from one consistent database read. Existing auth/me and workspaces endpoints remain available.
+      description: Business-panel bootstrap response. Returns the authenticated identity and active company memberships from one consistent database read. A support session is restricted to its signed target company and never derives workspaces from the platform administrator's memberships. Existing auth/me and workspaces endpoints remain available.
       responses:
         '200':
           description: Identity and workspace context.
@@ -440,7 +440,7 @@ components:
             sub: {type: string, format: uuid}
             companyId: {type: string, format: uuid}
             role: {type: string, enum: [company_owner, employee]}
-            aud: {type: string, enum: [business]}
+            aud: {type: string, enum: [business, support]}
             exp: {type: integer, format: int64, description: Access-token expiry as Unix seconds.}
             firstName: {type: string}
             lastName: {type: string}
@@ -453,7 +453,7 @@ components:
               id: {type: string, format: uuid}
               name: {type: string}
               slug: {type: string}
-              role: {type: string, enum: [owner, admin, manager, staff]}
+              role: {type: string, enum: [owner, admin, manager, staff, company_owner]}
               plan: {type: string}
               current: {type: boolean}
     AnalyticsMetric:

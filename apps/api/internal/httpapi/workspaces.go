@@ -4,13 +4,25 @@ import "net/http"
 
 func (a *api) workspaceContext(w http.ResponseWriter, r *http.Request) {
 	claims, _ := r.Context().Value(identityKey).(tokenClaims)
-	rows, err := a.db.Query(r.Context(), `SELECT u.first_name,u.last_name,c.id,c.name,c.slug,m.role,coalesce(s.plan_code,'Starter')
+	query := `SELECT u.first_name,u.last_name,c.id,c.name,c.slug,m.role,coalesce(s.plan_code,'Starter')
 		FROM users u
 		JOIN company_memberships m ON m.user_id=u.id AND m.status='active'
 		JOIN companies c ON c.id=m.company_id AND c.status='active' AND c.deleted_at IS NULL
 		LEFT JOIN LATERAL (SELECT plan_code FROM subscriptions WHERE company_id=c.id ORDER BY created_at DESC LIMIT 1) s ON true
 		WHERE u.id=$1 AND u.deleted_at IS NULL
-		ORDER BY c.name`, claims.Subject)
+		ORDER BY c.name`
+	args := []any{claims.Subject}
+	if claims.SupportSessionID != "" {
+		// A support token is scoped to the target company, while its subject is
+		// the platform administrator. Never derive this workspace from the
+		// administrator's own memberships.
+		query = `SELECT u.first_name,u.last_name,c.id,c.name,c.slug,$3::text,coalesce(s.plan_code,'Starter')
+			FROM users u CROSS JOIN companies c
+			LEFT JOIN LATERAL (SELECT plan_code FROM subscriptions WHERE company_id=c.id ORDER BY created_at DESC LIMIT 1) s ON true
+			WHERE u.id=$1 AND u.deleted_at IS NULL AND c.id=$2 AND c.status='active' AND c.deleted_at IS NULL`
+		args = []any{claims.Subject, claims.CompanyID, claims.Role}
+	}
+	rows, err := a.db.Query(r.Context(), query, args...)
 	if err != nil {
 		fail(w, 500, "DATABASE_ERROR", "Не удалось загрузить рабочее пространство")
 		return

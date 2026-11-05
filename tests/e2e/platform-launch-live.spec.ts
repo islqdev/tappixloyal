@@ -203,11 +203,11 @@ test("isolated live guest, staff, owner and MFA admin reconcile visits and rewar
     const dashboardLoginResponse = response(owner, "/dashboard");
     await login(owner, ownerEmail, "owner");
     await ownerDashboard(dashboardLoginResponse);
-    const ownerMeResponse = response(owner, "/auth/me");
+    const sessionContextResponse = response(owner, "/session/context");
     const dashboardReloadResponse = response(owner, "/dashboard");
     await owner.reload();
     await expect(owner).toHaveURL(/\/$/);
-    expect(await data(await ownerMeResponse)).toMatchObject({ sub: ownerID, companyId: company, role: "company_owner", aud: "business" });
+    expect((await data(await sessionContextResponse)).identity).toMatchObject({ sub: ownerID, companyId: company, role: "company_owner", aud: "business" });
     const dashboard = await ownerDashboard(dashboardReloadResponse);
     await noOverflow(owner);
     await owner.screenshot({ path: testInfo.outputPath("owner-dashboard.png"), fullPage: true });

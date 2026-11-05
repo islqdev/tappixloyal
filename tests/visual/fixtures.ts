@@ -30,10 +30,6 @@ const visualWorkspaces = [{
 export const fixtures: Record<string, unknown> = {
   "/system/compatibility": { contractVersion: 1 },
   "/session/context": { identity: visualIdentity, workspaces: visualWorkspaces },
-  // Retain the legacy fixtures for screens that exercise the old endpoints
-  // directly while they migrate to the combined session bootstrap.
-  "/auth/me": visualIdentity,
-  "/workspaces": visualWorkspaces,
   "/branches": [{ id: "visual-branch", name: "Демонстрационный филиал на Центральной", address: "Тестовая улица", active: true }],
   "/subscription": {
     plan: "Business",

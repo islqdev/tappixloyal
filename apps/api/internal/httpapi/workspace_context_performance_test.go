@@ -97,3 +97,54 @@ func TestWorkspaceContextLoadsIdentityAndWorkspacesInOneQuery(t *testing.T) {
 		t.Fatalf("session context used %d SELECT queries, want 1", got)
 	}
 }
+
+func TestWorkspaceContextUsesSupportSessionCompanyInsteadOfActorMemberships(t *testing.T) {
+	f := newTenantGuestFixture(t)
+	counter := &workspaceContextQueryCounter{}
+	cfg := f.a.db.Config()
+	cfg.ConnConfig.Tracer = counter
+	db, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(db.Close)
+
+	r := httptest.NewRequest(http.MethodGet, "/api/v1/session/context", nil)
+	r = r.WithContext(context.WithValue(r.Context(), identityKey, tokenClaims{
+		Subject:          f.owners[1],
+		CompanyID:        f.companies[0],
+		Role:             "company_owner",
+		Audience:         "support",
+		SupportSessionID: "support-session",
+	}))
+	w := httptest.NewRecorder()
+	(&api{db: db}).workspaceContext(w, r)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", w.Code, w.Body.String())
+	}
+	var body struct {
+		Data struct {
+			Identity struct {
+				CompanyID string `json:"companyId"`
+				Audience  string `json:"aud"`
+			} `json:"identity"`
+			Workspaces []struct {
+				ID      string `json:"id"`
+				Role    string `json:"role"`
+				Current bool   `json:"current"`
+			} `json:"workspaces"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Data.Identity.CompanyID != f.companies[0] || body.Data.Identity.Audience != "support" {
+		t.Fatalf("unexpected support identity: %s", w.Body.String())
+	}
+	if len(body.Data.Workspaces) != 1 || body.Data.Workspaces[0].ID != f.companies[0] || !body.Data.Workspaces[0].Current || body.Data.Workspaces[0].Role != "company_owner" {
+		t.Fatalf("unexpected support workspace: %s", w.Body.String())
+	}
+	if got := counter.selects.Load(); got != 1 {
+		t.Fatalf("support session context used %d SELECT queries, want 1", got)
+	}
+}
