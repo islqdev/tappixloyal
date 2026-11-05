@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,15 @@ import (
 	"strconv"
 	"strings"
 	"time"
+)
+
+// Poster batches are rejected above these bounds, never silently truncated.
+// Validate arrays before decoding maps or allocating canonical records.
+const (
+	PosterMaxBatchRecords  = 1000
+	PosterCustomerPageSize = 100
+	posterResponseBytes    = 16 << 20
+	posterRequestTimeout   = 20 * time.Second
 )
 
 type PosterAdapter struct {
@@ -34,6 +44,8 @@ type posterEnvelope struct {
 }
 
 func (p *PosterAdapter) request(ctx context.Context, connection Connection, method string, query url.Values, target any) error {
+	ctx, cancel := context.WithTimeout(ctx, posterRequestTimeout)
+	defer cancel()
 	token := strings.TrimSpace(connection.Credentials["accessToken"])
 	if token == "" {
 		token = strings.TrimSpace(connection.Credentials["token"])
@@ -60,9 +72,12 @@ func (p *PosterAdapter) request(ctx context.Context, connection Connection, meth
 		return errors.New("Poster request failed")
 	}
 	defer response.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(response.Body, 16<<20))
+	body, err := io.ReadAll(io.LimitReader(response.Body, posterResponseBytes+1))
 	if err != nil {
 		return errors.New("Poster response could not be read")
+	}
+	if len(body) > posterResponseBytes {
+		return errors.New("Poster response exceeds byte limit")
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return fmt.Errorf("Poster returned HTTP %d", response.StatusCode)
@@ -74,8 +89,39 @@ func (p *PosterAdapter) request(ctx context.Context, connection Connection, meth
 	if envelope.Error != nil || len(envelope.Response) == 0 || string(envelope.Response) == "null" {
 		return errors.New("Poster API error")
 	}
+	limit := PosterMaxBatchRecords
+	switch method {
+	case "clients.getClients":
+		limit = PosterCustomerPageSize
+	case "transactions.getTransaction":
+		limit = 1
+	}
+	if err := checkPosterArraySize(envelope.Response, limit); err != nil {
+		return err
+	}
 	if err := json.Unmarshal(envelope.Response, target); err != nil {
 		return errors.New("invalid Poster response data")
+	}
+	return nil
+}
+
+func checkPosterArraySize(raw json.RawMessage, limit int) error {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || raw[0] != '[' {
+		return nil
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	if _, err := decoder.Token(); err != nil {
+		return errors.New("invalid Poster response data")
+	}
+	for count := 0; decoder.More(); count++ {
+		if count >= limit {
+			return errors.New("Poster response exceeds record limit")
+		}
+		var record json.RawMessage
+		if err := decoder.Decode(&record); err != nil {
+			return errors.New("invalid Poster response data")
+		}
 	}
 	return nil
 }
@@ -115,7 +161,7 @@ func (p *PosterAdapter) ImportCustomers(ctx context.Context, connection Connecti
 		LastName  string `json:"lastname"`
 		Phone     string `json:"phone"`
 	}
-	query := url.Values{"num": {"100"}, "offset": {strconv.Itoa(offset)}}
+	query := url.Values{"num": {strconv.Itoa(PosterCustomerPageSize)}, "offset": {strconv.Itoa(offset)}}
 	if err := p.request(ctx, connection, "clients.getClients", query, &records); err != nil {
 		return CustomerBatch{}, err
 	}
@@ -124,7 +170,7 @@ func (p *PosterAdapter) ImportCustomers(ctx context.Context, connection Connecti
 		items = append(items, CanonicalCustomer{ExternalID: record.ID, Phone: NormalizePhone(record.Phone), FirstName: record.FirstName, LastName: record.LastName})
 	}
 	next := ""
-	if len(records) == 100 {
+	if len(records) == PosterCustomerPageSize {
 		next = strconv.Itoa(offset + len(records))
 	}
 	return CustomerBatch{Customers: items, NextCursor: next}, nil
@@ -168,20 +214,26 @@ func (p *PosterAdapter) ResolveWebhook(context.Context, WebhookRequest) ([]Canon
 }
 
 func (p *PosterAdapter) GetTransaction(ctx context.Context, connection Connection, externalID string) (CanonicalTransaction, error) {
-	var records []map[string]any
+	var raw json.RawMessage
 	query := url.Values{"transaction_id": {externalID}}
-	if err := p.request(ctx, connection, "transactions.getTransaction", query, &records); err != nil {
-		// Some Poster accounts return an object rather than a one-element array.
-		var record map[string]any
-		if secondErr := p.request(ctx, connection, "transactions.getTransaction", query, &record); secondErr != nil {
-			return CanonicalTransaction{}, err
+	if err := p.request(ctx, connection, "transactions.getTransaction", query, &raw); err != nil {
+		return CanonicalTransaction{}, err
+	}
+	raw = bytes.TrimSpace(raw)
+	var record map[string]any
+	if len(raw) > 0 && raw[0] == '[' {
+		var records []map[string]any
+		if err := json.Unmarshal(raw, &records); err != nil {
+			return CanonicalTransaction{}, errors.New("invalid Poster response data")
 		}
-		records = []map[string]any{record}
+		if len(records) == 0 {
+			return CanonicalTransaction{}, errors.New("Poster transaction not found")
+		}
+		record = records[0]
+	} else if err := json.Unmarshal(raw, &record); err != nil {
+		return CanonicalTransaction{}, errors.New("invalid Poster response data")
 	}
-	if len(records) == 0 {
-		return CanonicalTransaction{}, errors.New("Poster transaction not found")
-	}
-	return canonicalPosterTransaction(connection, records[0]), nil
+	return canonicalPosterTransaction(connection, record), nil
 }
 
 func canonicalPosterTransaction(connection Connection, record map[string]any) CanonicalTransaction {

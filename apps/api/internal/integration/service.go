@@ -17,11 +17,21 @@ var nonPhoneDigits = regexp.MustCompile(`\D`)
 
 var ErrSubscriptionInactive = errors.New("subscription is inactive")
 
+// TransactionGuard runs inside each canonical transaction before reads or
+// writes. Callers can add ownership checks without moving financial mutations
+// outside this service or changing the default constructor's behavior.
+type TransactionGuard func(context.Context, pgx.Tx) error
+
 type Service struct {
-	db *pgxpool.Pool
+	db    *pgxpool.Pool
+	guard TransactionGuard
 }
 
 func NewService(db *pgxpool.Pool) *Service { return &Service{db: db} }
+
+func NewServiceWithGuard(db *pgxpool.Pool, guard TransactionGuard) *Service {
+	return &Service{db: db, guard: guard}
+}
 
 func NormalizePhone(value string) string {
 	digits := nonPhoneDigits.ReplaceAllString(value, "")
@@ -97,6 +107,11 @@ func (s *Service) Ingest(ctx context.Context, in CanonicalTransaction) (IngestRe
 		return IngestResult{}, err
 	}
 	defer tx.Rollback(ctx)
+	if s.guard != nil {
+		if err := s.guard(ctx, tx); err != nil {
+			return IngestResult{}, err
+		}
+	}
 	var subscriptionActive bool
 	if err = tx.QueryRow(ctx, `SELECT coalesce((SELECT status IN('trial','active','past_due')
 		AND (status='past_due' OR current_period_ends_at IS NULL OR current_period_ends_at>now())
@@ -294,6 +309,11 @@ func (s *Service) Refund(ctx context.Context, in RefundInput) (RefundResult, err
 		return RefundResult{}, err
 	}
 	defer tx.Rollback(ctx)
+	if s.guard != nil {
+		if err := s.guard(ctx, tx); err != nil {
+			return RefundResult{}, err
+		}
+	}
 	var subscriptionActive bool
 	if err = tx.QueryRow(ctx, `SELECT coalesce((SELECT status IN('trial','active','past_due')
 		AND (status='past_due' OR current_period_ends_at IS NULL OR current_period_ends_at>now())
