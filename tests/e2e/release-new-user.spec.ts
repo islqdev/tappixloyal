@@ -64,7 +64,7 @@ test("new visitors can navigate public pages on desktop and mobile", async ({ br
 
 test("anonymous access and invalid login fail without exposing business data", async ({ page, request }) => {
   test.setTimeout(180_000);
-  for (const path of ["/api/v1/customers", "/api/v1/admin/activity", "/api/v1/auth/me", "/api/v1/dashboard"]) {
+  for (const path of ["/api/v1/customers", "/api/v1/admin/activity", "/api/v1/auth/me", "/api/v1/session/context", "/api/v1/dashboard"]) {
     let response = await request.get(path);
     // Earlier browser cases share this isolated stack's real IP quota.
     // Wait for admission, then still require an authorization denial.

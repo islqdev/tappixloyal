@@ -27,6 +27,7 @@ test(`four-stage owner launch preserves appearance and shows a device QR in ${th
       return;
     }
     const data: Record<string, unknown> = {
+      "/session/context": { identity: { companyId: "guided-qa", role: "company_owner" }, workspaces: [] },
       "/auth/me": { companyId: "guided-qa", role: "company_owner" },
       "/dashboard": { onboarding: { testCustomer: visitConfirmed } },
       "/system/compatibility": { contractVersion: 1 },
@@ -107,6 +108,7 @@ test(`owner launch retries load and save failures without losing drafts in ${the
     }
     if (request.method() !== "GET") writes.push({ path, body: request.postDataJSON() });
     const data: Record<string, unknown> = {
+      "/session/context": { identity: { companyId: "guided-qa", role: "company_owner" }, workspaces: [] },
       "/auth/me": { companyId: "guided-qa", role: "company_owner" },
       "/dashboard": { onboarding: { testCustomer: false } },
       "/system/compatibility": { contractVersion: 1 },

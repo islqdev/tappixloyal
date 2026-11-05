@@ -28,6 +28,7 @@ import {
   X,
 } from "lucide-react";
 import { api } from "@/lib/api";
+import { scheduleSearchRequest } from "@/lib/search-requests";
 import { SectionShell } from "./section-shell";
 import { OwnerContext } from "./owner-ux-primitives";
 
@@ -225,6 +226,24 @@ export function IntegrationsPage() {
   useEffect(() => {
     void load();
   }, []);
+  useEffect(() => {
+    const value = customerSearch.trim();
+    if (!resolvingLink || value.length < 2) {
+      setCustomerOptions([]);
+      return;
+    }
+    return scheduleSearchRequest(async (signal) => {
+      try {
+        const result = await api<{ items: CustomerOption[] }>(
+          `/customers?search=${encodeURIComponent(value)}&limit=8`,
+          { signal },
+        );
+        if (!signal.aborted) setCustomerOptions(result.items);
+      } catch {
+        if (!signal.aborted) setCustomerOptions([]);
+      }
+    });
+  }, [customerSearch, resolvingLink]);
 
   // Тон плашки задаётся здесь, а не в разметке: до этого catch-блоки клали
   // текст ошибки в ту же строку, что и успех, и плашка с зашитой галочкой
@@ -370,21 +389,6 @@ export function IntegrationsPage() {
       fail(requestError, "Не удалось запустить сверку");
     } finally {
       setSaving(false);
-    }
-  }
-  async function searchCustomers(value: string) {
-    setCustomerSearch(value);
-    if (value.trim().length < 2) {
-      setCustomerOptions([]);
-      return;
-    }
-    try {
-      const result = await api<{ items: CustomerOption[] }>(
-        `/customers?search=${encodeURIComponent(value.trim())}&limit=8`,
-      );
-      setCustomerOptions(result.items);
-    } catch {
-      setCustomerOptions([]);
     }
   }
   async function resolveCustomerLink(
@@ -1137,9 +1141,7 @@ export function IntegrationsPage() {
                               <input
                                 autoFocus
                                 value={customerSearch}
-                                onChange={(event) =>
-                                  void searchCustomers(event.target.value)
-                                }
+                                onChange={(event) => setCustomerSearch(event.target.value)}
                                 placeholder="Имя или телефон клиента"
                               />
                             </label>

@@ -11,8 +11,7 @@ import { logout } from "@/lib/api";
 
 function respondWith(identity: unknown, workspaces: unknown[] = []) {
   api.mockImplementation((path: string) => {
-    if (path === "/auth/me") return Promise.resolve(identity);
-    if (path === "/workspaces") return Promise.resolve(workspaces);
+    if (path === "/session/context") return Promise.resolve({ identity, workspaces });
     return Promise.reject(new Error(`unexpected ${path}`));
   });
 }
@@ -44,6 +43,8 @@ describe("SectionShell", () => {
 
     expect(await screen.findByText("Мадина Ким")).toBeInTheDocument();
     expect(screen.getByText("Владелец")).toBeInTheDocument();
+    expect(api).toHaveBeenCalledWith("/session/context");
+    expect(api).toHaveBeenCalledTimes(1);
   });
 
   test.each(["company_owner", "employee"])("offers logout without opening a menu for %s", async (role) => {

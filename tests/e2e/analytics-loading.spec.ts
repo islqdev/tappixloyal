@@ -29,6 +29,7 @@ async function fixture(page: Page, theme = "light") {
     const url = new URL(route.request().url());
     let data: unknown;
     switch (url.pathname) {
+      case "/api/v1/session/context": data = { identity: { role: "company_owner", firstName: "Армат", lastName: "" }, workspaces: [{ id: "fixture", name: "Tappix Studio", current: true, role: "company_owner", plan: "pro" }] }; break;
       case "/api/v1/auth/me": data = { role: "company_owner", firstName: "Армат", lastName: "" }; break;
       case "/api/v1/workspaces": data = [{ id: "fixture", name: "Tappix Studio", current: true, role: "company_owner", plan: "pro" }]; break;
       case "/api/v1/system/compatibility": data = { contractVersion: 1 }; break;

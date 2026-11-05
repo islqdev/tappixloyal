@@ -40,6 +40,7 @@ test("business sees Telegram as a separate campaign channel", async ({ page }, t
   await page.route("**/api/v1/**", async route => {
     const path = new URL(route.request().url()).pathname.replace("/api/v1", "");
     const data: Record<string, unknown> = {
+      "/session/context": { identity: { role: "company_owner", firstName: "Армат" }, workspaces: [] },
       "/auth/me": { role: "company_owner", firstName: "Армат" },
       "/workspaces": [],
       "/system/compatibility": { contractVersion: 1 },

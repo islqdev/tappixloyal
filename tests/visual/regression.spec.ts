@@ -36,6 +36,9 @@ const test = base.extend<{ visual: { seen: Set<string>; data: Record<string, unk
     });
     await use({ seen, data });
     expect(unexpected, "Add explicit fixtures; never fall through to a live API").toEqual([]);
+    expect(seen.has("/session/context"), "Business screens must use the combined session bootstrap").toBe(true);
+    expect(seen.has("/auth/me"), "Business shell must not restore the duplicate identity request").toBe(false);
+    expect(seen.has("/workspaces"), "Business shell must not restore the duplicate workspace request").toBe(false);
     expect(errors, "The baseline must contain a working screen").toEqual([]);
   }, { auto: true }],
 });

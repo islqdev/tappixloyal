@@ -13,6 +13,7 @@ async function fixture(page: Page, theme: string) {
     const path = new URL(request.url()).pathname;
     let data: unknown;
     switch (path) {
+      case "/api/v1/session/context": data = { identity: { role: "company_owner", firstName: "Армат", lastName: "" }, workspaces: [{ id: "fixture", name: "Tappix Studio", current: true, role: "company_owner", plan: "pro" }] }; break;
       case "/api/v1/auth/me": data = { role: "company_owner", firstName: "Армат", lastName: "" }; break;
       case "/api/v1/workspaces": data = [{ id: "fixture", name: "Tappix Studio", current: true, role: "company_owner", plan: "pro" }]; break;
       case "/api/v1/system/compatibility": data = { contractVersion: 1 }; break;

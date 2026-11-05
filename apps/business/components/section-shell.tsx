@@ -66,6 +66,10 @@ type Identity = {
   firstName: string;
   lastName: string;
 };
+type SessionContext = {
+  identity: Identity;
+  workspaces: Workspace[];
+};
 
 export function SectionShell({
   active,
@@ -99,13 +103,10 @@ export function SectionShell({
   const commandTrigger = useRef<HTMLButtonElement>(null);
   const commandDialog = useDialogFocusTrap<HTMLDivElement>(commandOpen, closeCommand);
   useEffect(() => {
-    Promise.all([
-      api<Workspace[]>("/workspaces"),
-      api<Identity>("/auth/me"),
-    ])
-      .then(([spaces, who]) => {
-        setWorkspaces(spaces);
-        setIdentity(who);
+    api<SessionContext>("/session/context")
+      .then((session) => {
+        setWorkspaces(session.workspaces);
+        setIdentity(session.identity);
         setUnreachable(false);
       })
       // Swallowing this used to leave the header showing a placeholder name and
