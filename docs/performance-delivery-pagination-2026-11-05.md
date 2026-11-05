@@ -34,6 +34,7 @@ the running binaries. Production hosting, domain and offsite storage are absent.
 | Updated QA browser smoke | Four desktop/mobile search/session checks passed |
 | Full DB/upload backup test | Passed on temporary resources; exact PNG bytes restored, missing/corrupt inventory and dirty migration rejected |
 | Network/recovery/offsite guard tests | 76 passed; one optional real-restic local-repository case skipped (binary not configured) |
+| Offline Gitleaks scan | Seven commits after `origin/main` scanned with redacted output; no findings. This is a focused scanner result, not proof that every possible secret is absent. |
 
 Visual execution reused a local Linux image only after verifying identical
 package-lock/workspace manifest and dependency configuration. New source was
