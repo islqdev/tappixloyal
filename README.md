@@ -38,6 +38,13 @@ npm run test:integration
 
 Команда `npm test` последовательно запускает все проверки; для интеграционного этапа Docker-стек должен быть запущен и миграции применены. Workflow `.github/workflows/ci.yml` выполняет эти проверки автоматически для push и pull request.
 
+Производительность: [проверка 31 пункта](docs/performance-checklist-31-2026-11-05.md),
+[замеры JS/CSS и обновлённого QA](docs/performance-route-assets-2026-11-05.md),
+[слабый телефон и медленная сеть](docs/performance-weak-device-2026-11-05.md).
+Повторяемый сценарий: `npm run test:performance:weak-device`; для авторизованных
+страниц используйте отдельного тестового владельца через `E2E_OWNER_EMAIL` и
+`E2E_OWNER_PASSWORD`. Не направляйте тест на рабочие данные клиентов.
+
 Резервная копия PostgreSQL создаётся командой `npm run db:backup` в каталоге `backups/`; рядом сохраняется SHA-256. Проверка реального восстановления в изолированную временную базу: `npm run db:verify-backup -- /exact/path/backup.sql.gz`. Восстановление основной базы требует явного подтверждения: `CONFIRM_RESTORE=tappix sh infrastructure/scripts/restore-postgres.sh /exact/path/backup.sql.gz`.
 
 Prometheus-метрики доступны на `/metrics`; если задан `METRICS_TOKEN`, scraper передаёт `Authorization: Bearer <token>`. API пишет структурированные события с request/tenant/actor identifiers без OTP, телефонов и credentials.
