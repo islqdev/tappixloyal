@@ -18,7 +18,7 @@
  * украшение, и потому плоская, без градиента.
  */
 
-.apple-overview {
+.base {
   /* Шкала HIG, ужатая под плотность референса: показателей на экран влезает
    * больше, но кегли остаются в границах MASTER.md — section title 18–22,
    * body 14–16, helper не меньше 12. */
@@ -62,9 +62,9 @@
 /* Всё движение здесь — украшение. Ни один переход не несёт информации,
  * которая пропала бы при его отключении. */
 @media (prefers-reduced-motion: reduce) {
-  .apple-overview *,
-  .apple-overview *::before,
-  .apple-overview *::after {
+  .base *,
+  .base *::before,
+  .base *::after {
     animation-duration: .01ms !important;
     transition-duration: .01ms !important;
   }
@@ -72,7 +72,7 @@
 
 /* ─────────────────────────  Фильтры  ───────────────────────── */
 
-.apple-overview-filters {
+:where(.base) :global(.apple-overview-filters) {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -84,7 +84,7 @@
   box-shadow: var(--ov-shadow-tile);
 }
 
-.apple-overview-filter-copy {
+:where(.base) :global(.apple-overview-filter-copy) {
   display: grid;
   gap: 2px;
   min-width: 190px;
@@ -92,13 +92,13 @@
   padding-left: 4px;
 }
 
-.apple-overview-filter-copy strong {
+:where(.base) :global(.apple-overview-filter-copy) strong {
   font-size: var(--ov-body);
   font-weight: 600;
   color: var(--text);
 }
 
-.apple-overview-filter-copy span {
+:where(.base) :global(.apple-overview-filter-copy) span {
   font-size: var(--ov-helper);
   color: var(--text-muted);
 }
@@ -106,7 +106,7 @@
 /* Сегментированный контрол iOS: утопленная дорожка, выбранный сегмент —
  * приподнятая белая таблетка. role=radiogroup остаётся на fieldset, чтобы
  * стрелки переключали сегменты. */
-.apple-overview .apple-period {
+.base :global(.apple-period) {
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: 1fr;
@@ -121,7 +121,7 @@
 /* legend внутри fieldset не выравнивается сеткой и разрывает дорожку.
  * Имя группы уже передано через aria-label, поэтому подпись скрыта визуально,
  * но остаётся в дереве доступности. */
-.apple-overview .apple-period legend {
+.base :global(.apple-period) legend {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -132,7 +132,7 @@
   white-space: nowrap;
 }
 
-.apple-overview .apple-period button {
+.base :global(.apple-period) button {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -151,35 +151,35 @@
   transition: background 180ms cubic-bezier(.32, .72, 0, 1), color 180ms cubic-bezier(.32, .72, 0, 1);
 }
 
-.apple-overview .apple-period button:hover:not([aria-checked="true"]) {
+.base :global(.apple-period) button:hover:not([aria-checked="true"]) {
   color: var(--text);
 }
 
-.apple-overview .apple-period button[aria-checked="true"] {
+.base :global(.apple-period) button[aria-checked="true"] {
   background: var(--accent-soft);
   color: var(--accent-hover);
   font-weight: 600;
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 18%, transparent);
 }
 
-.apple-overview .apple-period button:focus-visible {
+.base :global(.apple-period) button:focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
 }
 
-.apple-overview .apple-branch {
+.base :global(.apple-branch) {
   display: grid;
   gap: 6px;
 }
 
-.apple-overview .apple-branch > span {
+.base :global(.apple-branch) > span {
   font-size: var(--ov-helper);
   font-weight: 590;
   color: var(--text-muted);
   letter-spacing: -.004em;
 }
 
-.apple-overview .apple-branch select {
+.base :global(.apple-branch) select {
   min-width: 200px;
   min-height: 44px;
   padding: 0 14px;
@@ -192,14 +192,14 @@
   cursor: pointer;
 }
 
-.apple-overview .apple-branch select:focus-visible {
+.base :global(.apple-branch) select:focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
 }
 
 /* ─────────────────────────  Бенто-сетка  ───────────────────────── */
 
-.apple-overview .apple-bento {
+.base :global(.apple-bento) {
   display: grid;
   grid-template-columns: repeat(12, minmax(0, 1fr));
   gap: var(--ov-gap);
@@ -209,7 +209,7 @@
 /* Плитка — единственный уровень контейнера в сетке. MASTER.md разрешает два,
  * второй израсходован на строки внутри плитки, поэтому вложенных карточек с
  * собственным фоном и тенью здесь нет. */
-.apple-overview .apple-tile {
+.base :global(.apple-tile) {
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -229,7 +229,7 @@
  * неё вываливается и ложится на верхнюю границу таблицы показателей — ровно
  * тот дефект, что видно на «Как клиенты возвращаются», когда заголовок
  * переносится на две строки. */
-.apple-overview .apple-tile > header {
+.base :global(.apple-tile) > header {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -241,7 +241,7 @@
   height: auto;
 }
 
-.apple-overview .apple-tile > header small {
+.base :global(.apple-tile) > header small {
   display: block;
   font-size: var(--ov-helper);
   font-weight: 590;
@@ -253,7 +253,7 @@
  * выносных элементов («у», «щ», «р») нижняя часть выходит за строчный бокс —
  * на второй строке заголовка она садится на границу соседнего блока. Это же
  * правило действует для h2 плитки запуска и заголовка пустого состояния. */
-.apple-overview .apple-tile > header h2 {
+.base :global(.apple-tile) > header h2 {
   margin: 3px 0 0;
   font-size: var(--ov-heading);
   line-height: 1.35;
@@ -262,7 +262,7 @@
   color: var(--text);
 }
 
-.apple-overview .apple-tile > header p {
+.base :global(.apple-tile) > header p {
   /* display объявлен намеренно. design-system-v3 под max-width:760px прячет
    * `.product-main header p` — правило для подписи шапки страницы, но селектор
    * потомка достаёт и заголовки плиток. На мобильном из-за него пропадал
@@ -274,14 +274,14 @@
   color: var(--text-muted);
 }
 
-.apple-overview .apple-tile > header > svg {
+.base :global(.apple-tile) > header > svg {
   width: 20px;
   height: 20px;
   flex: none;
   color: var(--text-muted);
 }
 
-.apple-overview .apple-tile > header a {
+.base :global(.apple-tile) > header a {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -293,22 +293,22 @@
   text-decoration: none;
 }
 
-.apple-overview .apple-tile > header a:hover {
+.base :global(.apple-tile) > header a:hover {
   color: var(--accent-hover);
 }
 
-.apple-overview .apple-tile > header a svg {
+.base :global(.apple-tile) > header a svg {
   width: 15px;
   height: 15px;
 }
 
-.apple-overview .apple-tile > header a:focus-visible {
+.base :global(.apple-tile) > header a:focus-visible {
   outline: none;
   border-radius: var(--ov-radius-control);
   box-shadow: var(--focus-ring);
 }
 
-.apple-overview .apple-tile-note {
+.base :global(.apple-tile-note) {
   margin: 14px 0 0;
   font-size: var(--ov-caption);
   color: var(--text-muted);
@@ -316,19 +316,19 @@
 
 /* ─────────────────  KPI-плитка со спарклайном  ───────────────── */
 
-.apple-overview .apple-tile.is-kpi {
+.base :global(.apple-tile):global(.is-kpi) {
   grid-column: span 3;
   gap: 8px;
 }
 
-.apple-overview .apple-tile.is-kpi > small {
+.base :global(.apple-tile):global(.is-kpi) > small {
   font-size: var(--ov-helper);
   font-weight: 590;
   color: var(--text-muted);
   letter-spacing: -.004em;
 }
 
-.apple-overview .apple-kpi-value {
+.base :global(.apple-kpi-value) {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -336,7 +336,7 @@
   flex-wrap: wrap;
 }
 
-.apple-overview .apple-kpi-value > strong {
+.base :global(.apple-kpi-value) > strong {
   font-size: var(--ov-display);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
@@ -351,7 +351,7 @@
  * усиливает; под пилюлей направление ещё раз названо словом, поэтому показатель
  * читается без различения цветов. Пары проходят AA: --success на
  * --success-soft 5.14:1, --danger на --danger-soft 5.91:1. */
-.apple-overview .apple-delta.is-pill {
+.base :global(.apple-delta):global(.is-pill) {
   display: inline-flex;
   align-items: center;
   gap: 3px;
@@ -370,7 +370,7 @@
   color: var(--text-muted);
 }
 
-.apple-overview .apple-delta.is-pill svg {
+.base :global(.apple-delta):global(.is-pill) svg {
   width: 14px;
   height: 14px;
   flex: none;
@@ -378,19 +378,19 @@
 
 /* Рамка выводится из самого цвета состояния, а не задаётся отдельным литералом:
  * так пилюля не может рассинхронизироваться с палитрой при смене токена. */
-.apple-overview .apple-delta.is-pill.is-up {
+.base :global(.apple-delta):global(.is-pill):global(.is-up) {
   border-color: color-mix(in srgb, var(--success) 24%, transparent);
   background: var(--success-soft);
   color: var(--success);
 }
 
-.apple-overview .apple-delta.is-pill.is-down {
+.base :global(.apple-delta):global(.is-pill):global(.is-down) {
   border-color: color-mix(in srgb, var(--danger) 24%, transparent);
   background: var(--danger-soft);
   color: var(--danger);
 }
 
-.apple-overview .apple-tile.is-kpi > p {
+.base :global(.apple-tile):global(.is-kpi) > p {
   margin: 0;
   font-size: var(--ov-helper);
   line-height: 1.4;
@@ -401,14 +401,14 @@
  * занимает всю ширину плитки без пересчёта в JS. Штрих держит
  * vector-effect: без него неравномерное растяжение сплющило бы линию по
  * вертикали в тонкую нить. */
-.apple-overview .apple-spark {
+.base :global(.apple-spark) {
   display: block;
   width: 100%;
   height: 32px;
   margin-top: 2px;
 }
 
-.apple-overview .apple-spark-line {
+.base :global(.apple-spark-line) {
   fill: none;
   stroke: var(--accent);
   stroke-width: 1.75;
@@ -419,19 +419,19 @@
 
 /* Заливка плоская: MASTER.md запрещает нефункциональные градиенты, а объём
  * под линией здесь ничего не сообщает сверх самой линии. */
-.apple-overview .apple-spark-area {
+.base :global(.apple-spark-area) {
   fill: color-mix(in srgb, var(--accent) 9%, transparent);
   stroke: none;
 }
 
 /* ─────────────────  Плитка активности  ───────────────── */
 
-.apple-overview .apple-tile.is-hero {
+.base :global(.apple-tile):global(.is-hero) {
   grid-column: span 8;
   gap: 14px;
 }
 
-.apple-overview .apple-columns {
+.base :global(.apple-columns) {
   --ov-columns-height: 152px;
   display: flex;
   align-items: flex-end;
@@ -440,7 +440,7 @@
   min-width: 0;
 }
 
-.apple-overview .apple-columns > span {
+.base :global(.apple-columns) > span {
   display: flex;
   align-items: flex-end;
   flex: 1 1 0;
@@ -456,7 +456,7 @@
  * градиент считается от высоты каждого столбца по отдельности, и низкий столбец
  * получает ту же растяжку, что высокий, — шкала цвета перестаёт быть общей.
  * Здесь она привязана к высоте всей области графика. */
-.apple-overview .apple-columns i {
+.base :global(.apple-columns) i {
   display: block;
   width: 100%;
   border-radius: 6px 6px 2px 2px;
@@ -466,14 +466,14 @@
   background-position: bottom;
 }
 
-.apple-overview .apple-columns-axis {
+.base :global(.apple-columns-axis) {
   display: flex;
   gap: 4px;
   margin-top: -8px;
   min-width: 0;
 }
 
-.apple-overview .apple-columns-axis > span {
+.base :global(.apple-columns-axis) > span {
   flex: 1 1 0;
   min-width: 0;
   font-size: var(--ov-helper);
@@ -482,7 +482,7 @@
   white-space: nowrap;
 }
 
-.apple-overview .apple-tile.is-hero > footer {
+.base :global(.apple-tile):global(.is-hero) > footer {
   display: flex;
   gap: 18px;
   flex-wrap: wrap;
@@ -494,7 +494,7 @@
 }
 
 /* Пустое состояние: причина, что появится, одно следующее действие. */
-.apple-overview .apple-tile-empty {
+.base :global(.apple-tile-empty) {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -503,13 +503,13 @@
   text-align: center;
 }
 
-.apple-overview .apple-tile-empty > svg {
+.base :global(.apple-tile-empty) > svg {
   width: 26px;
   height: 26px;
   color: var(--text-muted);
 }
 
-.apple-overview .apple-tile-empty strong {
+.base :global(.apple-tile-empty) strong {
   font-size: var(--ov-heading);
   line-height: 1.35;
   font-weight: 600;
@@ -517,7 +517,7 @@
   color: var(--text);
 }
 
-.apple-overview .apple-tile-empty p {
+.base :global(.apple-tile-empty) p {
   max-width: 420px;
   margin: 0;
   font-size: var(--ov-caption);
@@ -525,7 +525,7 @@
   color: var(--text-muted);
 }
 
-.apple-overview .apple-tile-empty a {
+.base :global(.apple-tile-empty) a {
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -542,24 +542,24 @@
   text-decoration: none;
 }
 
-.apple-overview .apple-tile-empty a:hover {
+.base :global(.apple-tile-empty) a:hover {
   background: var(--accent-hover);
   color: #fff;
 }
 
-.apple-overview .apple-tile-empty a svg {
+.base :global(.apple-tile-empty) a svg {
   width: 16px;
   height: 16px;
 }
 
-.apple-overview .apple-tile-empty a:focus-visible {
+.base :global(.apple-tile-empty) a:focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
 }
 
 /* ─────────────────  Плитка лояльности  ───────────────── */
 
-.apple-overview .apple-tile.is-retention {
+.base :global(.apple-tile):global(.is-retention) {
   grid-column: span 4;
   gap: 14px;
 }
@@ -570,7 +570,7 @@
  * шириной 4 на 1318px не вмещала и двух дорожек, плитка вытягивалась в столбик
  * на 483px и растягивала за собой график рядом. Оба случая видны только в
  * браузере. Здесь всегда 2×2 или 4 в ряд, никогда 3. */
-.apple-overview .apple-retention-grid {
+.base :global(.apple-retention-grid) {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 1px;
@@ -580,7 +580,7 @@
   overflow: hidden;
 }
 
-.apple-overview .apple-retention-grid article {
+.base :global(.apple-retention-grid) article {
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -588,7 +588,7 @@
   background: var(--surface);
 }
 
-.apple-overview .apple-retention-grid strong {
+.base :global(.apple-retention-grid) strong {
   font-size: 22px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
@@ -602,7 +602,7 @@
  * на gap, — и потому обрезает всё, что вышло за ячейку. Подписи вроде
  * «Наград использовано» переносятся на две строки, и нижние выносные второй
  * строки упирались ровно в этот срез. */
-.apple-overview .apple-retention-grid span {
+.base :global(.apple-retention-grid) span {
   padding-bottom: 2px;
   font-size: var(--ov-helper);
   line-height: 1.45;
@@ -610,7 +610,7 @@
 }
 
 /* Дорожка процента. Дублирует число рядом, поэтому скрыта от скринридера. */
-.apple-overview .apple-meter {
+.base :global(.apple-meter) {
   display: block;
   height: 4px;
   margin-top: 3px;
@@ -619,7 +619,7 @@
   overflow: hidden;
 }
 
-.apple-overview .apple-meter b {
+.base :global(.apple-meter) b {
   display: block;
   height: 100%;
   border-radius: 999px;
@@ -628,11 +628,11 @@
 
 /* ─────────────────  Плитки сигналов  ───────────────── */
 
-.apple-overview .apple-tile.is-signal {
+.base :global(.apple-tile):global(.is-signal) {
   grid-column: span 6;
 }
 
-.apple-overview .apple-signal-list {
+.base :global(.apple-signal-list) {
   display: flex;
   flex-direction: column;
   margin: 10px 0 0;
@@ -640,7 +640,7 @@
   list-style: none;
 }
 
-.apple-overview .apple-signal-list a {
+.base :global(.apple-signal-list) a {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -651,49 +651,49 @@
   text-decoration: none;
 }
 
-.apple-overview .apple-signal-list li:first-child a {
+.base :global(.apple-signal-list) li:first-child a {
   border-top: none;
   padding-top: 4px;
 }
 
-.apple-overview .apple-signal-list a > svg:first-child {
+.base :global(.apple-signal-list) a > svg:first-child {
   width: 19px;
   height: 19px;
   flex: none;
   color: var(--accent);
 }
 
-.apple-overview .apple-signal-list a > span {
+.base :global(.apple-signal-list) a > span {
   display: grid;
   gap: 3px;
   flex: 1;
   min-width: 0;
 }
 
-.apple-overview .apple-signal-list strong {
+.base :global(.apple-signal-list) strong {
   font-size: var(--ov-body);
   font-weight: 600;
   letter-spacing: -.01em;
   color: var(--text);
 }
 
-.apple-overview .apple-signal-list small {
+.base :global(.apple-signal-list) small {
   font-size: var(--ov-caption);
   color: var(--text-muted);
 }
 
-.apple-overview .apple-signal-list a > svg:last-child {
+.base :global(.apple-signal-list) a > svg:last-child {
   width: 17px;
   height: 17px;
   flex: none;
   color: var(--text-muted);
 }
 
-.apple-overview .apple-signal-list a:hover strong {
+.base :global(.apple-signal-list) a:hover strong {
   color: var(--accent);
 }
 
-.apple-overview .apple-signal-list a:focus-visible {
+.base :global(.apple-signal-list) a:focus-visible {
   outline: none;
   border-radius: var(--ov-radius-control);
   box-shadow: var(--focus-ring);
@@ -701,27 +701,27 @@
 
 /* ─────────────────  Плитка запуска  ───────────────── */
 
-.apple-overview .apple-tile.is-launch {
+.base :global(.apple-tile):global(.is-launch) {
   gap: 20px;
 }
 
-.apple-overview .apple-tile.is-launch > header {
+.base :global(.apple-tile):global(.is-launch) > header {
   align-items: center;
 }
 
-.apple-overview .apple-tile.is-launch > header > svg:first-child {
+.base :global(.apple-tile):global(.is-launch) > header > svg:first-child {
   width: 24px;
   height: 24px;
   flex: none;
   color: var(--accent);
 }
 
-.apple-overview .apple-tile.is-launch > header > div {
+.base :global(.apple-tile):global(.is-launch) > header > div {
   flex: 1;
   min-width: 0;
 }
 
-.apple-overview .apple-tile.is-launch h2 {
+.base :global(.apple-tile):global(.is-launch) h2 {
   margin: 3px 0 0;
   font-size: 23px;
   line-height: 1.3;
@@ -730,7 +730,7 @@
   color: var(--text);
 }
 
-.apple-overview .apple-tile.is-launch > header > strong {
+.base :global(.apple-tile):global(.is-launch) > header > strong {
   flex: none;
   font-size: 21px;
   font-weight: 700;
@@ -739,7 +739,7 @@
   color: var(--accent);
 }
 
-.apple-overview .apple-launch-steps {
+.base :global(.apple-launch-steps) {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 8px;
@@ -748,7 +748,7 @@
   list-style: none;
 }
 
-.apple-overview .apple-launch-steps a {
+.base :global(.apple-launch-steps) a {
   display: grid;
   grid-template-columns: auto 1fr auto;
   align-items: center;
@@ -763,7 +763,7 @@
   text-decoration: none;
 }
 
-.apple-overview .apple-launch-steps a b {
+.base :global(.apple-launch-steps) a b {
   display: grid;
   place-items: center;
   width: 22px;
@@ -775,40 +775,40 @@
   color: var(--text-muted);
 }
 
-.apple-overview .apple-launch-steps a svg {
+.base :global(.apple-launch-steps) a svg {
   width: 16px;
   height: 16px;
 }
 
-.apple-overview .apple-launch-steps a > span {
+.base :global(.apple-launch-steps) a > span {
   min-width: 0;
 }
 
-.apple-overview .apple-launch-steps a.is-current {
+.base :global(.apple-launch-steps) a:global(.is-current) {
   border-color: var(--accent);
   background: var(--accent-soft);
   color: var(--accent);
   font-weight: 600;
 }
 
-.apple-overview .apple-launch-steps a.is-current b {
+.base :global(.apple-launch-steps) a:global(.is-current) b {
   background: var(--accent);
   color: #fff;
 }
 
-.apple-overview .apple-launch-steps a.is-done {
+.base :global(.apple-launch-steps) a:global(.is-done) {
   background: var(--success-soft);
   border-color: color-mix(in srgb, var(--success) 22%, transparent);
   color: var(--success);
 }
 
-.apple-overview .apple-launch-steps a:focus-visible {
+.base :global(.apple-launch-steps) a:focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
 }
 
 /* Единственный primary CTA экрана. */
-.apple-overview .apple-overview-cta {
+.base :global(.apple-overview-cta) {
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -829,17 +829,17 @@
 
 /* Hover меняет только светлоту заливки. Карточки и кнопки не двигаются —
  * MASTER.md, Shape and elevation. */
-.apple-overview .apple-overview-cta:hover {
+.base :global(.apple-overview-cta):hover {
   background-image: linear-gradient(135deg, var(--accent-gradient-via) 0%, var(--accent-gradient-to) 100%);
   color: #fff;
 }
 
-.apple-overview .apple-overview-cta svg {
+.base :global(.apple-overview-cta) svg {
   width: 16px;
   height: 16px;
 }
 
-.apple-overview .apple-overview-cta:focus-visible {
+.base :global(.apple-overview-cta):focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
 }
@@ -848,13 +848,13 @@
 
 /* Скелет повторяет будущий layout: те же пролёты сетки и та же высота, чтобы
  * плитки не прыгали при появлении данных. */
-.apple-overview .apple-overview-skeleton {
+.base :global(.apple-overview-skeleton) {
   display: grid;
   grid-template-columns: repeat(12, minmax(0, 1fr));
   gap: var(--ov-gap);
 }
 
-.apple-overview .apple-overview-skeleton i {
+.base :global(.apple-overview-skeleton) i {
   display: block;
   grid-column: span 3;
   height: 132px;
@@ -864,17 +864,17 @@
   animation: apple-overview-shimmer 1.4s linear infinite;
 }
 
-.apple-overview .apple-overview-skeleton i:nth-child(5) {
+.base :global(.apple-overview-skeleton) i:nth-child(5) {
   grid-column: span 8;
   height: 268px;
 }
 
-.apple-overview .apple-overview-skeleton i:nth-child(6) {
+.base :global(.apple-overview-skeleton) i:nth-child(6) {
   grid-column: span 4;
   height: 268px;
 }
 
-.apple-overview .apple-overview-skeleton i:nth-child(n + 7) {
+.base :global(.apple-overview-skeleton) i:nth-child(n + 7) {
   grid-column: span 6;
   height: 164px;
 }
@@ -885,12 +885,12 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .apple-overview .apple-overview-skeleton i {
+  .base :global(.apple-overview-skeleton) i {
     animation: none;
   }
 }
 
-.apple-overview .apple-overview-error {
+.base :global(.apple-overview-error) {
   display: flex;
   align-items: center;
   gap: 14px;
@@ -901,32 +901,32 @@
   background: var(--danger-soft);
 }
 
-.apple-overview .apple-overview-error > svg {
+.base :global(.apple-overview-error) > svg {
   width: 22px;
   height: 22px;
   flex: none;
   color: var(--danger);
 }
 
-.apple-overview .apple-overview-error > span {
+.base :global(.apple-overview-error) > span {
   display: grid;
   gap: 3px;
   flex: 1;
   min-width: 200px;
 }
 
-.apple-overview .apple-overview-error strong {
+.base :global(.apple-overview-error) strong {
   font-size: var(--ov-body);
   font-weight: 600;
   color: var(--text);
 }
 
-.apple-overview .apple-overview-error small {
+.base :global(.apple-overview-error) small {
   font-size: var(--ov-caption);
   color: var(--text-muted);
 }
 
-.apple-overview .apple-overview-error button {
+.base :global(.apple-overview-error) button {
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -943,12 +943,12 @@
   cursor: pointer;
 }
 
-.apple-overview .apple-overview-error button svg {
+.base :global(.apple-overview-error) button svg {
   width: 16px;
   height: 16px;
 }
 
-.apple-overview .apple-overview-error button:focus-visible {
+.base :global(.apple-overview-error) button:focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
 }
@@ -959,97 +959,97 @@
  * набор произвольных значений: их в проекте уже сорок против нескольких в
  * спецификации. */
 @media (max-width: 1280px) {
-  .apple-overview .apple-tile.is-hero,
-  .apple-overview .apple-tile.is-retention,
-  .apple-overview .apple-overview-skeleton i:nth-child(5),
-  .apple-overview .apple-overview-skeleton i:nth-child(6) {
+  .base :global(.apple-tile):global(.is-hero),
+  .base :global(.apple-tile):global(.is-retention),
+  .base :global(.apple-overview-skeleton) i:nth-child(5),
+  .base :global(.apple-overview-skeleton) i:nth-child(6) {
     grid-column: span 12;
   }
 
-  .apple-overview .apple-overview-skeleton i:nth-child(6) {
+  .base :global(.apple-overview-skeleton) i:nth-child(6) {
     height: 184px;
   }
 }
 
 @media (max-width: 1024px) {
-  .apple-overview .apple-launch-steps {
+  .base :global(.apple-launch-steps) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
 @media (max-width: 768px) {
-  .apple-overview .apple-tile.is-kpi,
-  .apple-overview .apple-tile.is-signal,
-  .apple-overview .apple-overview-skeleton i {
+  .base :global(.apple-tile):global(.is-kpi),
+  .base :global(.apple-tile):global(.is-signal),
+  .base :global(.apple-overview-skeleton) i {
     grid-column: span 6;
   }
 
-  .apple-overview .apple-overview-skeleton i:nth-child(n + 5) {
+  .base :global(.apple-overview-skeleton) i:nth-child(n + 5) {
     grid-column: span 12;
   }
 
-  .apple-overview .apple-tile.is-signal {
+  .base :global(.apple-tile):global(.is-signal) {
     grid-column: span 12;
   }
 
-  .apple-overview-filters {
+  :where(.base) :global(.apple-overview-filters) {
     align-items: stretch;
     flex-direction: column;
   }
 
-  .apple-overview-filter-copy {
+  :where(.base) :global(.apple-overview-filter-copy) {
     margin-right: 0;
     padding: 2px 4px 4px;
   }
 
-  .apple-overview .apple-branch select {
+  .base :global(.apple-branch) select {
     width: 100%;
   }
 
-  .apple-overview .apple-columns {
+  .base :global(.apple-columns) {
     height: 148px;
   }
 }
 
 @media (max-width: 430px) {
-  .apple-overview {
+  .base {
     --ov-display: 28px;
     --ov-gap: 12px;
   }
 
-  .apple-overview .apple-tile,
-  .apple-overview .apple-overview-skeleton i {
+  .base :global(.apple-tile),
+  .base :global(.apple-overview-skeleton) i {
     grid-column: span 12;
   }
 
   /* KPI намеренно остаются компактной сеткой 2×2 даже на 320px; остальные
    * плитки занимают полную ширину. Явная специфичность исключает случайную
    * зависимость от порядка правил. */
-  .apple-overview .apple-tile.is-kpi {
+  .base :global(.apple-tile):global(.is-kpi) {
     grid-column: span 6;
   }
 
-  .apple-overview .apple-tile {
+  .base :global(.apple-tile) {
     padding: 18px;
   }
 
   /* Четыре сегмента в строку на 375px дают цель уже 44px. Дорожка переносится
    * в две строки — цель остаётся полноразмерной. */
-  .apple-overview .apple-period {
+  .base :global(.apple-period) {
     grid-auto-flow: row;
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .apple-overview .apple-launch-steps {
+  .base :global(.apple-launch-steps) {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .apple-overview .apple-overview-cta {
+  .base :global(.apple-overview-cta) {
     align-self: stretch;
     justify-content: center;
   }
 
-  .apple-overview .apple-columns {
+  .base :global(.apple-columns) {
     gap: 2px;
     height: 128px;
   }
@@ -1057,22 +1057,22 @@
   /* На узком экране заголовок графика и текстовая ссылка не помещаются в
    * одну строку без взаимного наложения. Ссылка становится отдельной строкой,
    * сохраняя полноценную 44px цель нажатия. */
-  .apple-overview .apple-tile.is-hero > header {
+  .base :global(.apple-tile):global(.is-hero) > header {
     flex-direction: column;
     gap: 2px;
   }
 
-  .apple-overview .apple-tile.is-hero > header a {
+  .base :global(.apple-tile):global(.is-hero) > header a {
     align-self: flex-start;
   }
 
-  .apple-overview .apple-columns-axis {
+  .base :global(.apple-columns-axis) {
     gap: 2px;
   }
 
   /* В 30-дневном периоде восемь подписей не читаются на 320–430px. Оставляем
    * четыре равномерные опорные даты; полный диапазон уже озвучен aria-label. */
-  .apple-overview .apple-columns-axis > span:nth-child(8n + 5) {
+  .base :global(.apple-columns-axis) > span:nth-child(8n + 5) {
     visibility: hidden;
   }
 }

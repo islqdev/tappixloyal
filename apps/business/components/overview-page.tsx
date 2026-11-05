@@ -21,6 +21,7 @@ import {
 import { api } from "@/lib/api";
 import { SectionShell } from "./section-shell";
 import { OwnerAccessSummary } from "./owner-access-summary";
+import baseStyles from "./overview-base.module.css";
 import styles from "./overview-page.module.css";
 
 // Обзор владельца в системе Apple HIG: бенто-сетка из плиток разного веса.
@@ -467,7 +468,7 @@ export function OverviewPage() {
 
   return (
     <SectionShell active="/" title="Обзор" subtitle="Клиенты, посещения и рост — всё важное в одном месте">
-      <div className={`apple-overview ${styles.overview}`}>
+      <div className={`apple-overview ${baseStyles.base} ${styles.overview}`}>
         <section className={styles.commandHeader} aria-label="Быстрые действия владельца">
           <div className={styles.commandCopy}>
             <span><Sparkles aria-hidden="true" /> Рабочий обзор</span>
