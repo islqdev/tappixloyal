@@ -9,6 +9,7 @@ for (const theme of ["light", "dark"]) {
     await page.route("**/api/v1/**", async route => {
       const path = new URL(route.request().url()).pathname.replace(/^\/api\/v1/, "");
       const fixtures: Record<string, unknown> = {
+        "/session/context": { identity: { role: "company_owner", firstName: "Тест", lastName: "" }, workspaces: [] },
         "/auth/me": { role: "company_owner", firstName: "Тест", lastName: "" },
         "/workspaces": [],
         "/branches": [{ id: "1", name: "Главный", active: true }],

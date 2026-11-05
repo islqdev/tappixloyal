@@ -13,6 +13,7 @@ for (const theme of ["light", "dark"]) {
       const path = new URL(route.request().url()).pathname;
       let data: unknown;
       switch (path) {
+        case "/api/v1/session/context": data = { identity: { role: "company_owner", firstName: "Тест", lastName: "" }, workspaces: [{ id: "fixture", name: "Кофейня Лист", current: true, role: "company_owner", plan: "pro" }] }; break;
         case "/api/v1/auth/me": data = { role: "company_owner", firstName: "Тест", lastName: "" }; break;
         case "/api/v1/workspaces": data = [{ id: "fixture", name: "Кофейня Лист", current: true, role: "company_owner", plan: "pro" }]; break;
         case "/api/v1/system/compatibility": data = { contractVersion: 1 }; break;

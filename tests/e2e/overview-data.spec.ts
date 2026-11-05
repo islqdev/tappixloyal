@@ -12,6 +12,7 @@ for (const timezoneId of ["America/Los_Angeles", "Asia/Almaty"]) {
       await page.route("**/api/v1/**", async route => {
         const path = new URL(route.request().url()).pathname.replace(/^\/api\/v1/, "");
         const fixtures: Record<string, unknown> = {
+          "/session/context": { identity: { role: "company_owner", firstName: "Test" }, workspaces: [] },
           "/auth/me": { role: "company_owner", firstName: "Test" },
           "/workspaces": [],
           "/branches": [],
@@ -59,6 +60,7 @@ test("overview graph follows the selected period and branch", async ({ page }, t
   page.on("pageerror", error => errors.push(error.message));
   let state: "ready" | "unavailable" | "zero" | "error" = "ready";
   const fixtures: Record<string, unknown> = {
+    "/session/context": { identity: { role: "company_owner", firstName: "Test" }, workspaces: [] },
     "/auth/me": { role: "company_owner", firstName: "Test" },
     "/workspaces": [],
     "/branches": [{ id: "b1", name: "Branch A" }],

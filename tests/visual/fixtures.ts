@@ -12,10 +12,28 @@ export const cardAssets = {
   backgroundUrl: "/marketing/qr-reception.jpg",
 };
 
+const visualIdentity = {
+  role: "company_owner",
+  firstName: "Тестовый",
+  lastName: "Владелец",
+};
+
+const visualWorkspaces = [{
+  id: "visual-workspace",
+  name: "Демонстрационная студия",
+  slug: "visual-studio",
+  role: "company_owner",
+  plan: "Business",
+  current: true,
+}];
+
 export const fixtures: Record<string, unknown> = {
   "/system/compatibility": { contractVersion: 1 },
-  "/auth/me": { role: "company_owner", firstName: "Тестовый", lastName: "Владелец" },
-  "/workspaces": [{ id: "visual-workspace", name: "Демонстрационная студия", slug: "visual-studio", role: "company_owner", plan: "Business", current: true }],
+  "/session/context": { identity: visualIdentity, workspaces: visualWorkspaces },
+  // Retain the legacy fixtures for screens that exercise the old endpoints
+  // directly while they migrate to the combined session bootstrap.
+  "/auth/me": visualIdentity,
+  "/workspaces": visualWorkspaces,
   "/branches": [{ id: "visual-branch", name: "Демонстрационный филиал на Центральной", address: "Тестовая улица", active: true }],
   "/subscription": {
     plan: "Business",

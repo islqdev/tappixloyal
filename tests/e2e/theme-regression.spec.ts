@@ -12,6 +12,7 @@ const dashboard = {
 };
 
 const fixtures: Record<string, unknown> = {
+  "/session/context": { identity: { role: "company_owner", firstName: "Мадина", lastName: "Ким" }, workspaces: [] },
   "/auth/me": { role: "company_owner", firstName: "Мадина", lastName: "Ким" },
   "/workspaces": [],
   "/branches": [{ id: "1", name: "Главный", active: true }],
