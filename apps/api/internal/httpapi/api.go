@@ -110,6 +110,7 @@ func New(db *pgxpool.Pool, redisClient *redis.Client, jwtSecret string) http.Han
 	mux.Handle("POST /api/v1/integration-jobs/{id}/retry", a.authenticateAPIKey("jobs.retry", http.HandlerFunc(a.integrationJobRetry)))
 	protected := http.NewServeMux()
 	protected.HandleFunc("GET /api/v1/auth/me", a.me)
+	protected.Handle("GET /api/v1/session/context", a.requireRoles(http.HandlerFunc(a.workspaceContext), "company_owner", "employee"))
 	protected.HandleFunc("GET /api/v1/auth/sessions", a.listSessions)
 	protected.HandleFunc("DELETE /api/v1/auth/sessions/{id}", a.deleteSession)
 	protected.Handle("POST /api/v1/auth/mfa/setup", a.requireRoles(http.HandlerFunc(a.mfaSetup), "super_admin", "company_owner"))

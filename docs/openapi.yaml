@@ -28,6 +28,24 @@ paths:
     get: {summary: List active refresh sessions for the current user, responses: {'200': {$ref: '#/components/responses/Success'}}}
   /auth/sessions/{id}:
     delete: {summary: Revoke one active refresh session, parameters: [{name: id, in: path, required: true, schema: {type: string}}], responses: {'200': {$ref: '#/components/responses/Success'}, '404': {$ref: '#/components/responses/Error'}}}
+  /session/context:
+    get:
+      summary: Load the signed-in business identity and accessible workspaces
+      description: Business-panel bootstrap response. Returns the authenticated identity and active company memberships from one consistent database read. Existing auth/me and workspaces endpoints remain available.
+      responses:
+        '200':
+          description: Identity and workspace context.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success: {type: boolean, enum: [true]}
+                  data: {$ref: '#/components/schemas/SessionContext'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '500': {$ref: '#/components/responses/Error'}
   /dashboard:
     get: {summary: Company dashboard, responses: {'200': {$ref: '#/components/responses/Success'}}}
   /customers:
@@ -411,6 +429,33 @@ components:
     AnalyticsTo: {name: to, in: query, description: Inclusive local date required for custom; not after today; at most 366 calendar days., schema: {type: string, format: date}}
     AnalyticsBranch: {name: branchId, in: query, schema: {type: string, format: uuid}}
   schemas:
+    SessionContext:
+      type: object
+      required: [identity, workspaces]
+      properties:
+        identity:
+          type: object
+          required: [sub, companyId, role, aud, exp, firstName, lastName]
+          properties:
+            sub: {type: string, format: uuid}
+            companyId: {type: string, format: uuid}
+            role: {type: string, enum: [company_owner, employee]}
+            aud: {type: string, enum: [business]}
+            exp: {type: integer, format: int64, description: Access-token expiry as Unix seconds.}
+            firstName: {type: string}
+            lastName: {type: string}
+        workspaces:
+          type: array
+          items:
+            type: object
+            required: [id, name, slug, role, plan, current]
+            properties:
+              id: {type: string, format: uuid}
+              name: {type: string}
+              slug: {type: string}
+              role: {type: string, enum: [owner, admin, manager, staff]}
+              plan: {type: string}
+              current: {type: boolean}
     AnalyticsMetric:
       type: object
       required: [value, previous, scope, state]
