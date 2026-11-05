@@ -87,3 +87,26 @@ was applied: neither has a demonstrated benefit for this measured workload.
 The numbers measure the database/read module, excluding HTTP middleware,
 network and browser rendering. The disposable fixture cleaned up its generated
 tenant after the test.
+
+## Follow-up QA deployment
+
+The QA API/web images were rebuilt from `19d28bc` and deployed on the same
+19088 stack after a fresh schema-57 database backup. The database still has
+3 companies and 135 customers. `/health` reports schema 000057 and healthy
+PostgreSQL, Redis and workers. Previous image IDs and the `4b1e539` images remain
+available for rollback. The QA uploads archive contains an empty uploads tree;
+this does not establish recovery of real attachments after losing a server.
+
+The final slow-profile run measured welcome 1120 ms, login 952 ms, owner overview
+2247 ms, analytics 2241 ms, and login-to-dashboard 957 ms, with zero captured
+errors. Desktop/mobile-375 bootstrap and rapid-search journeys passed again
+(4 tests). Initial resource totals from the weak-device harness are sampled
+one second after readiness; lazy images and background prefetch can finish on
+different sides of that boundary. Use the settled synthetic route-asset capture
+for byte comparisons, not those partial transfer totals.
+
+The module query regression measured 12/32 modules at 9/29 SELECTs before the
+fix and constant 2 SELECTs afterwards. Sixteen plan/catalog scenarios passed in
+disposable PostgreSQL/Redis fixtures with the Go race detector. The full Go
+suite with `-race` and 524 frontend unit tests passed. Independent review found
+no required corrections in this follow-up branch.
