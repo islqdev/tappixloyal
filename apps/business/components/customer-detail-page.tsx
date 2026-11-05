@@ -260,6 +260,9 @@ export function CustomerDetailPage({ id }: { id: string }) {
     : null;
   const averageInterval = history.summary ? history.summary.averageIntervalDays
     : visitDates.length>1 ? (visitDates[0]-visitDates[visitDates.length-1])/(visitDates.length-1)/86400000 : null;
+  const historyUnknown=!history.summary&&visitDates.length===0;
+  const historyPending=historyUnknown&&pages.visits.loading;
+  const historyFailed=historyUnknown&&!!pages.visits.error;
   const customerSegment =
     value.totalVisits >= 10
       ? "Постоянный клиент"
@@ -311,15 +314,15 @@ export function CustomerDetailPage({ id }: { id: string }) {
           <span>Сегмент</span>
           <strong>{customerSegment}</strong>
           <small>
-            {daysSinceVisit === null
-              ? "Ещё не посещал"
+            {historyPending ? "Загружаем историю…" : historyFailed ? "Дата визита недоступна" : daysSinceVisit === null
+              ? value.totalVisits>0 ? "Дата визита недоступна" : "Ещё не посещал"
               : `Последний визит ${daysSinceVisit} дн. назад`}
           </small>
         </article>
         <article>
           <span>Средняя частота</span>
           <strong>
-            {averageInterval !== null
+            {historyPending ? "Загрузка…" : historyFailed ? "Показатели недоступны" : averageInterval !== null
               ? averageInterval < 1 ? "Интервал меньше дня" : `раз в ${Math.round(averageInterval)} дн.`
               : "Недостаточно данных"}
           </strong>

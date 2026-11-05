@@ -83,6 +83,8 @@ test("history failure preserves the customer profile and retries independently",
  render(<CustomerDetailPage id="customer-1"/>);
  expect(await screen.findByDisplayValue(customer.firstName)).toBeVisible();
  expect(screen.getAllByText("История недоступна")).toHaveLength(2);
+ expect(screen.queryByText("Ещё не посещал")).toBeNull();
+ expect(screen.queryByText("Недостаточно данных")).toBeNull();
  fail=false;
  fireEvent.click(screen.getByRole("button",{name:"Повторить загрузку посещений"}));
  expect(await screen.findByText("Интервал меньше дня")).toBeVisible();
