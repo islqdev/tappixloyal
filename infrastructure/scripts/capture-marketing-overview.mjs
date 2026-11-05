@@ -19,10 +19,13 @@ const trend = visits.map((value, index) => ({
   rewards: [0, 1, 0, 2, 1, 3, 1][index % 7],
 }));
 const metrics = Object.fromEntries(["visits", "customers", "returning", "rewards"].map(key => [key, trend.reduce((sum, day) => sum + day[key], 0)]));
+const identity = { role: "company_owner", firstName: "Мадина", lastName: "" };
+const workspaces = [{ id: "marketing-demo", name: "Кофейня Лист", slug: "demo-cafe", role: "company_owner", plan: "", current: true }];
 const fixtures = {
   "/system/compatibility": { contractVersion: 1 },
-  "/auth/me": { role: "company_owner", firstName: "Мадина", lastName: "" },
-  "/workspaces": [{ id: "marketing-demo", name: "Кофейня Лист", slug: "demo-cafe", role: "company_owner", plan: "", current: true }],
+  "/session/context": { identity, workspaces },
+  "/auth/me": identity,
+  "/workspaces": workspaces,
   "/branches": [{ id: "demo-cafe", name: "Кофейня Лист", active: true }],
   "/dashboard": {
     period: { label: "30 дней", from: "2026-09-09", to: "2026-10-08" },
