@@ -3,6 +3,7 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 import { AlertTriangle, FileDown, Plus, RefreshCw, Search, Users, X } from "lucide-react";
 import { api, download } from "@/lib/api";
 import { customerLevelLabel } from "@/lib/labels";
+import { SEARCH_DEBOUNCE_MS } from "@/lib/search-requests";
 import { SectionShell } from "./section-shell";
 import Link from "next/link";
 import { Customer, Branch, Notice } from "./management-shared";
@@ -46,17 +47,18 @@ export function CustomersPage() {
     sort,
     order,
   }).toString();
-  const load = async () => {
+  const load = async (signal?: AbortSignal) => {
     const request = ++latestRequest.current;
     setLoading(true);
     setError("");
     try {
-      const x = await api<{ items: Customer[]; pages: number; total: number }>(`/customers?limit=20&page=${page}&${query}`);
+      const x = await api<{ items: Customer[]; pages: number; total: number }>(`/customers?limit=20&page=${page}&${query}`, { signal });
       if (request !== latestRequest.current) return;
       setItems(x.items);
       setPages(Math.max(1, x.pages));
       setTotal(x.total);
     } catch (requestError) {
+      if (signal?.aborted) return;
       if (request === latestRequest.current) {
         setError(requestError instanceof Error ? requestError.message : "Не удалось загрузить клиентов");
       }
@@ -75,13 +77,15 @@ export function CustomersPage() {
     setFiltersReady(true);
   }, []);
   useEffect(() => {
-    const timer = window.setTimeout(() => setSearchQ(q.trim()), 300);
+    const timer = window.setTimeout(() => setSearchQ(q.trim()), SEARCH_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
   }, [q]);
   useEffect(() => {
     if (!filtersReady) return;
-    void load();
+    const controller = new AbortController();
+    void load(controller.signal);
     sessionStorage.setItem("tappix_customer_filters", JSON.stringify({q:searchQ,level,segment,status,lastVisit,rewardState,registeredFrom,branch,birthday,minPoints,sort,order,page}));
+    return () => controller.abort();
   }, [filtersReady, searchQ, level, segment,status,lastVisit,rewardState,registeredFrom,branch, birthday, minPoints, sort, order, page]);
   useEffect(
     () => setPage(1),
