@@ -211,7 +211,7 @@ func TestPasswordResetWorkerNormalizesEncryptsAndSkipsInactiveAccounts(t *testin
 				t.Fatal("worker failed")
 			}
 			if change == "active" {
-				if sends != 1 || a.redis.Get(t.Context(), "password-reset:"+id).Val() != user {
+				if sends != 1 || a.redis.Get(t.Context(), "password-reset:"+id).Val() != resetCredentialJSONForTest(t, a, user) {
 					t.Fatal("active account did not receive a usable credential")
 				}
 				if ttl := a.redis.TTL(t.Context(), "password-reset:"+id).Val(); ttl <= 0 || ttl > 30*time.Minute {
@@ -456,7 +456,7 @@ func TestPasswordResetWorkerConcurrentClaimsDeliverOnce(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("winning delivery did not finish")
 	}
-	if sends.Load() != 1 || a.redis.Get(t.Context(), "password-reset:"+id).Val() != user {
+	if sends.Load() != 1 || a.redis.Get(t.Context(), "password-reset:"+id).Val() != resetCredentialJSONForTest(t, a, user) {
 		t.Fatal("concurrent workers did not issue exactly one usable credential")
 	}
 	if a.redis.ZCard(t.Context(), resetMailKeys[0]).Val() != 0 || a.redis.Exists(t.Context(), resetMailPrefix+"job:"+id).Val() != 0 {
@@ -504,7 +504,7 @@ func TestPasswordResetWorkerShutdownHungSMTPRecoversLease(t *testing.T) {
 	if a.redis.HGet(t.Context(), resetMailPrefix+"job:"+id, "lease").Val() == "" || a.redis.HGet(t.Context(), resetMailPrefix+"job:"+id, "attempts").Val() != "1" {
 		t.Fatal("shutdown lost the recoverable claim")
 	}
-	if a.redis.Get(t.Context(), "password-reset:"+id).Val() != user {
+	if a.redis.Get(t.Context(), "password-reset:"+id).Val() != resetCredentialJSONForTest(t, a, user) {
 		t.Fatal("shutdown lost the original credential")
 	}
 	makeResetMailDue(t, a, id)

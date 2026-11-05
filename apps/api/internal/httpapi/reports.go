@@ -10,13 +10,16 @@ import (
 	"encoding/csv"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"io"
 	"log/slog"
+	"mime"
 	"mime/multipart"
 	"net"
 	"net/http"
+	"net/mail"
 	"net/smtp"
 	"net/textproto"
 	"os"
@@ -24,6 +27,8 @@ import (
 	"strings"
 	"time"
 	_ "time/tzdata"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -89,6 +94,9 @@ func (a *api) listReportSchedules(w http.ResponseWriter, r *http.Request) {
 }
 
 func validateReportInput(in *reportScheduleInput) string {
+	if !validReportHeaderValue(in.Name) {
+		return "Название отчёта не должно содержать управляющие символы"
+	}
 	in.Name = strings.TrimSpace(in.Name)
 	in.ReportType = strings.TrimSpace(in.ReportType)
 	in.Channel = strings.ToLower(strings.TrimSpace(in.Channel))
@@ -116,6 +124,9 @@ func validateReportInput(in *reportScheduleInput) string {
 	if in.SendHour < 0 || in.SendHour > 23 || len(in.Recipients) == 0 {
 		return "Укажите время и хотя бы одного получателя"
 	}
+	if len(in.Recipients) > 20 {
+		return "Допускается не более 20 получателей отчёта"
+	}
 	if _, err := time.LoadLocation(in.Timezone); err != nil {
 		return "Неизвестный часовой пояс"
 	}
@@ -126,6 +137,11 @@ func validateReportInput(in *reportScheduleInput) string {
 		return "Укажите день месяца от 1 до 28"
 	}
 	for i := range in.Recipients {
+		if in.Channel == "email" {
+			if _, err := parseReportEmailAddress(in.Recipients[i]); err != nil {
+				return "Некорректный email"
+			}
+		}
 		in.Recipients[i] = strings.TrimSpace(in.Recipients[i])
 		if in.Recipients[i] == "" {
 			return "Получатель не может быть пустым"
@@ -209,6 +225,10 @@ func (a *api) deleteReportSchedule(w http.ResponseWriter, r *http.Request) {
 
 func (a *api) runReportSchedule(w http.ResponseWriter, r *http.Request) {
 	id, err := queueReportRun(r.Context(), a.db, companyID(r), r.PathValue("id"), "manual:"+time.Now().UTC().Format("20060102T150405.000000000"))
+	if errors.Is(err, errReportQueueFull) {
+		fail(w, 429, "REPORT_QUEUE_FULL", "Очередь отчётов заполнена. Повторите позже")
+		return
+	}
 	if err != nil {
 		fail(w, 404, "REPORT_NOT_FOUND", "Расписание не найдено")
 		return
@@ -225,6 +245,10 @@ func (a *api) retryReportRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, err := queueReportRun(r.Context(), a.db, companyID(r), schedule, "retry:"+r.PathValue("id")+":"+time.Now().UTC().Format("20060102T150405.000000000"))
+	if errors.Is(err, errReportQueueFull) {
+		fail(w, 429, "REPORT_QUEUE_FULL", "Очередь отчётов заполнена. Повторите позже")
+		return
+	}
 	if err != nil {
 		fail(w, 500, "DATABASE_ERROR", "Не удалось поставить повтор в очередь")
 		return
@@ -270,35 +294,37 @@ func (a *api) downloadReportRun(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", mime)
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
+	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(200)
 	_, _ = w.Write(artifact)
 }
 
-func reportArtifactToken(secret []byte, id, expires string) string {
+func reportArtifactToken(secret []byte, id, expires string, epoch int64) string {
 	mac := hmac.New(sha256.New, secret)
-	_, _ = mac.Write([]byte(id + "." + expires))
+	_, _ = mac.Write([]byte("report-v2." + id + "." + expires + "." + strconv.FormatInt(epoch, 10)))
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
 func (a *api) publicReportArtifact(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
 	expires := r.URL.Query().Get("expires")
 	signature := r.URL.Query().Get("token")
+	epoch, epochErr := strconv.ParseInt(r.URL.Query().Get("epoch"), 10, 64)
 	expiry, err := strconv.ParseInt(expires, 10, 64)
-	if err != nil || expiry < time.Now().Unix() || !hmac.Equal([]byte(signature), []byte(reportArtifactToken(a.jwtSecret, r.PathValue("id"), expires))) {
+	if err != nil || epochErr != nil || epoch < 0 || expiry <= time.Now().Unix() || !hmac.Equal([]byte(signature), []byte(reportArtifactToken(a.jwtSecret, r.PathValue("id"), expires, epoch))) {
 		fail(w, 403, "REPORT_LINK_EXPIRED", "Ссылка на отчёт недействительна или истекла")
 		return
 	}
 	var filename, mime string
 	var artifact []byte
-	err = a.db.QueryRow(r.Context(), `SELECT coalesce(filename,''),coalesce(mime_type,'application/octet-stream'),artifact FROM report_runs WHERE id=$1 AND artifact IS NOT NULL`, r.PathValue("id")).Scan(&filename, &mime, &artifact)
+	err = a.db.QueryRow(r.Context(), `SELECT coalesce(rr.filename,''),coalesce(rr.mime_type,'application/octet-stream'),rr.artifact FROM report_runs rr JOIN companies c ON c.id=rr.company_id WHERE rr.id=$1 AND rr.artifact IS NOT NULL AND c.status='active' AND c.deleted_at IS NULL AND c.auth_epoch=$2`, r.PathValue("id"), epoch).Scan(&filename, &mime, &artifact)
 	if err != nil {
 		fail(w, 404, "REPORT_ARTIFACT_NOT_FOUND", "Файл отчёта не найден")
 		return
 	}
 	w.Header().Set("Content-Type", mime)
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
-	w.Header().Set("Cache-Control", "private, max-age=300")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(200)
 	_, _ = w.Write(artifact)
@@ -309,10 +335,42 @@ func (a *api) auditReport(r *http.Request, action, id string, data map[string]an
 	_, _ = a.db.Exec(r.Context(), `INSERT INTO audit_logs(company_id,actor_id,action,entity_type,entity_id,request_id,after_data) VALUES($1,$2,$3,'report',$4,$5,$6)`, companyID(r), identity(r).Subject, action, id, r.Header.Get("X-Request-ID"), raw)
 }
 
+var errReportQueueFull = errors.New("report queue capacity reached")
+
 func queueReportRun(ctx context.Context, db *pgxpool.Pool, company, schedule, key string) (string, error) {
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback(context.Background())
+	var locked bool
+	if err = tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(73119023,1)`).Scan(&locked); err != nil {
+		return "", err
+	}
+	if !locked {
+		return "", errReportQueueFull
+	}
 	var id string
-	err := db.QueryRow(ctx, `INSERT INTO report_runs(company_id,schedule_id,idempotency_key,status,format) SELECT company_id,id,$3,'queued',format FROM report_schedules WHERE company_id=$1 AND id=$2 ON CONFLICT(company_id,idempotency_key) DO UPDATE SET idempotency_key=excluded.idempotency_key RETURNING id`, company, schedule, key).Scan(&id)
-	return id, err
+	err = tx.QueryRow(ctx, `SELECT id FROM report_runs WHERE company_id=$1 AND idempotency_key=$2`, company, key).Scan(&id)
+	if err == nil {
+		return id, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return "", err
+	}
+	var total, tenant int
+	err = tx.QueryRow(ctx, `SELECT count(*),count(*) FILTER(WHERE company_id=$1) FROM report_runs WHERE status IN ('queued','processing')`, company).Scan(&total, &tenant)
+	if err != nil {
+		return "", err
+	}
+	if total >= configuredPositiveInt("REPORT_TOTAL_QUEUE_LIMIT", 1000) || tenant >= configuredPositiveInt("REPORT_COMPANY_QUEUE_LIMIT", 100) {
+		return "", errReportQueueFull
+	}
+	err = tx.QueryRow(ctx, `INSERT INTO report_runs(company_id,schedule_id,idempotency_key,status,format) SELECT company_id,id,$3,'queued',format FROM report_schedules WHERE company_id=$1 AND id=$2 AND EXISTS(SELECT 1 FROM companies WHERE id=$1 AND status='active' AND deleted_at IS NULL) RETURNING id`, company, schedule, key).Scan(&id)
+	if err != nil {
+		return "", err
+	}
+	return id, tx.Commit(ctx)
 }
 
 func StartReportWorker(ctx context.Context, db *pgxpool.Pool, secret string) {
@@ -333,7 +391,7 @@ func StartReportWorker(ctx context.Context, db *pgxpool.Pool, secret string) {
 }
 
 func processDueReportSchedules(ctx context.Context, db *pgxpool.Pool) {
-	rows, err := db.Query(ctx, `SELECT id,company_id,frequency,timezone,send_hour,send_weekday,send_monthday FROM report_schedules WHERE is_active AND next_run_at<=now() FOR UPDATE SKIP LOCKED LIMIT 50`)
+	rows, err := db.Query(ctx, `SELECT id,company_id,frequency,timezone,send_hour,send_weekday,send_monthday FROM report_schedules WHERE is_active AND next_run_at<=now() AND EXISTS(SELECT 1 FROM companies WHERE companies.id=report_schedules.company_id AND status='active' AND deleted_at IS NULL) FOR UPDATE SKIP LOCKED LIMIT 50`)
 	if err != nil {
 		return
 	}
@@ -361,7 +419,10 @@ func processDueReportSchedules(ctx context.Context, db *pgxpool.Pool) {
 	for _, x := range items {
 		in := reportScheduleInput{Frequency: x.frequency, Timezone: x.timezone, SendHour: x.hour, SendWeekday: x.weekday, SendMonthday: x.monthday}
 		slot := time.Now().UTC().Format("20060102T15")
-		_, _ = queueReportRun(ctx, db, x.company, x.id, "scheduled:"+x.id+":"+slot)
+		if _, err := queueReportRun(ctx, db, x.company, x.id, "scheduled:"+x.id+":"+slot); err != nil {
+			// Do not advance the schedule when capacity or the database is unavailable.
+			continue
+		}
 		_, _ = db.Exec(ctx, `UPDATE report_schedules SET next_run_at=$2 WHERE id=$1`, x.id, nextReportRun(in, time.Now()))
 	}
 }
@@ -377,7 +438,7 @@ func processNextReportRun(ctx context.Context, db *pgxpool.Pool, secret string) 
 	defer tx.Rollback(ctx)
 	var id, company, schedule, channel, format, name string
 	var recipientsRaw []byte
-	err = tx.QueryRow(ctx, `SELECT rr.id,rr.company_id,rr.schedule_id,rs.channel,rr.format,rs.name,rs.recipients FROM report_runs rr JOIN report_schedules rs ON rs.id=rr.schedule_id WHERE rr.status='queued' AND rr.next_attempt_at<=now() ORDER BY rr.next_attempt_at,rr.created_at FOR UPDATE SKIP LOCKED LIMIT 1`).Scan(&id, &company, &schedule, &channel, &format, &name, &recipientsRaw)
+	err = tx.QueryRow(ctx, `SELECT rr.id,rr.company_id,rr.schedule_id,rs.channel,rr.format,rs.name,rs.recipients FROM report_runs rr JOIN report_schedules rs ON rs.id=rr.schedule_id WHERE rr.status='queued' AND rr.next_attempt_at<=now() AND EXISTS(SELECT 1 FROM companies WHERE companies.id=rr.company_id AND status='active' AND deleted_at IS NULL) ORDER BY rr.next_attempt_at,rr.created_at FOR UPDATE SKIP LOCKED LIMIT 1`).Scan(&id, &company, &schedule, &channel, &format, &name, &recipientsRaw)
 	if err == pgx.ErrNoRows {
 		return false
 	}
@@ -410,7 +471,7 @@ func processNextReportRun(ctx context.Context, db *pgxpool.Pool, secret string) 
 
 func loadReportData(ctx context.Context, db *pgxpool.Pool, company string) (reportData, error) {
 	d := reportData{Period: "последние 30 дней"}
-	err := db.QueryRow(ctx, `SELECT name FROM companies WHERE id=$1`, company).Scan(&d.Company)
+	err := db.QueryRow(ctx, `SELECT name FROM companies WHERE id=$1 AND status='active' AND deleted_at IS NULL`, company).Scan(&d.Company)
 	if err != nil {
 		return d, err
 	}
@@ -438,7 +499,13 @@ func renderReport(format string, d reportData) ([]byte, string, string, error) {
 		var b bytes.Buffer
 		b.WriteString("\xEF\xBB\xBF")
 		w := csv.NewWriter(&b)
-		_ = w.WriteAll(reportRows(d))
+		rows := reportRows(d)
+		for _, row := range rows {
+			for i, value := range row {
+				row[i] = spreadsheetCSVText(value)
+			}
+		}
+		_ = w.WriteAll(rows)
 		w.Flush()
 		return b.Bytes(), "tappix-report-" + stamp + ".csv", "text/csv; charset=utf-8", w.Error()
 	case "xlsx":
@@ -507,10 +574,29 @@ func renderPDF(d reportData) []byte {
 	return b.Bytes()
 }
 
+var reportWebhookClient = newWebhookClient()
+
 func deliverReport(ctx context.Context, db *pgxpool.Pool, company, runID, secret, channel string, recipients []string, subject string, data reportData, artifact []byte, filename, mime string) (string, string) {
+	if len(recipients) > 20 {
+		return "failed", "Допускается не более 20 получателей отчёта"
+	}
 	if len(recipients) == 0 {
 		return "skipped", "Получатели не указаны"
 	}
+	if channel == "email" || channel == "whatsapp" {
+		if err := requirePaidEgress(); err != nil {
+			return "failed", err.Error()
+		}
+	}
+	var epoch int64
+	if err := db.QueryRow(ctx, `SELECT auth_epoch FROM companies WHERE id=$1 AND status='active' AND deleted_at IS NULL`, company).Scan(&epoch); err != nil {
+		return "failed", "Компания недоступна для отправки отчёта"
+	}
+	return sendReport(ctx, db, company, runID, secret, channel, recipients, subject, data, artifact, filename, mime, epoch)
+}
+
+// The caller checks company access; each provider still enforces paid-egress policy.
+func sendReport(ctx context.Context, db *pgxpool.Pool, company, runID, secret, channel string, recipients []string, subject string, data reportData, artifact []byte, filename, mime string, epoch int64) (string, string) {
 	switch channel {
 	case "email":
 		for _, recipient := range recipients {
@@ -533,7 +619,7 @@ func deliverReport(ctx context.Context, db *pgxpool.Pool, company, runID, secret
 			return "skipped", "Подключите WhatsApp и публичный HTTPS-адрес Tappix"
 		}
 		expires := strconv.FormatInt(time.Now().Add(7*24*time.Hour).Unix(), 10)
-		link := fmt.Sprintf("%s/api/v1/public/reports/%s?expires=%s&token=%s", appURL, runID, expires, reportArtifactToken([]byte(secret), runID, expires))
+		link := fmt.Sprintf("%s/api/v1/public/reports/%s?expires=%s&epoch=%d&token=%s", appURL, runID, expires, epoch, reportArtifactToken([]byte(secret), runID, expires, epoch))
 		for _, recipient := range recipients {
 			if err := requirePaidEgress(); err != nil {
 				return "failed", err.Error()
@@ -591,7 +677,7 @@ func deliverReport(ctx context.Context, db *pgxpool.Pool, company, runID, secret
 			request.Header.Set("X-Tappix-Event-ID", runID)
 			request.Header.Set("X-Tappix-Timestamp", timestamp)
 			request.Header.Set("X-Tappix-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
-			response, err := (&http.Client{Timeout: 10 * time.Second}).Do(request)
+			response, err := reportWebhookClient.Do(request)
 			if err != nil {
 				return "failed", err.Error()
 			}
@@ -606,9 +692,44 @@ func deliverReport(ctx context.Context, db *pgxpool.Pool, company, runID, secret
 	return "failed", "Неизвестный канал"
 }
 
-func sendEmailAttachment(ctx context.Context, recipient, subject, body string, artifact []byte, filename, mime string) error {
+func validReportHeaderValue(value string) bool {
+	return utf8.ValidString(value) && strings.IndexFunc(value, unicode.IsControl) == -1
+}
+
+func parseReportEmailAddress(value string) (*mail.Address, error) {
+	if !validReportHeaderValue(value) {
+		return nil, errors.New("invalid report email address")
+	}
+	address, err := mail.ParseAddress(value)
+	if err != nil || !validReportHeaderValue(address.Name) || !validReportHeaderValue(address.Address) {
+		return nil, errors.New("invalid report email address")
+	}
+	return address, nil
+}
+
+func sendEmailAttachment(ctx context.Context, recipient, subject, body string, artifact []byte, filename, contentType string) error {
 	if err := requirePaidEgress(); err != nil {
 		return err
+	}
+	// Persisted schedules and SMTP configuration must be safe even without API validation.
+	if !validReportHeaderValue(subject) || !validReportHeaderValue(filename) || !validReportHeaderValue(contentType) {
+		return errors.New("invalid report email header")
+	}
+	from, err := parseReportEmailAddress(envValue("SMTP_FROM", "Tappix <noreply@tappix.kz>"))
+	if err != nil {
+		return err
+	}
+	to, err := parseReportEmailAddress(recipient)
+	if err != nil {
+		return err
+	}
+	mediaType, params, err := mime.ParseMediaType(contentType)
+	if err != nil || !strings.Contains(mediaType, "/") {
+		return errors.New("invalid report attachment content type")
+	}
+	contentType = mime.FormatMediaType(mediaType, params)
+	if contentType == "" {
+		return errors.New("invalid report attachment content type")
 	}
 	host := envValue("SMTP_HOST", "mailpit")
 	deliveryCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -629,11 +750,10 @@ func sendEmailAttachment(ctx context.Context, recipient, subject, body string, a
 	if err = configureSMTPClient(client, host); err != nil {
 		return err
 	}
-	from := fromAddress(envValue("SMTP_FROM", "Tappix <noreply@tappix.kz>"))
-	if err = client.Mail(from); err != nil {
+	if err = client.Mail(from.Address); err != nil {
 		return err
 	}
-	if err = client.Rcpt(recipient); err != nil {
+	if err = client.Rcpt(to.Address); err != nil {
 		return err
 	}
 	dataWriter, err := client.Data()
@@ -641,17 +761,15 @@ func sendEmailAttachment(ctx context.Context, recipient, subject, body string, a
 		return err
 	}
 	var message bytes.Buffer
-	boundary := "tappix-report-boundary"
-	fmt.Fprintf(&message, "From: %s\r\nTo: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=%q\r\n\r\n", envValue("SMTP_FROM", "Tappix <noreply@tappix.kz>"), recipient, subject, boundary)
 	multi := multipart.NewWriter(&message)
-	_ = multi.SetBoundary(boundary)
+	fmt.Fprintf(&message, "From: %s\r\nTo: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=%q\r\n\r\n", from.String(), to.String(), mime.QEncoding.Encode("UTF-8", subject), multi.Boundary())
 	textHeader := textproto.MIMEHeader{}
 	textHeader.Set("Content-Type", "text/plain; charset=UTF-8")
 	part, _ := multi.CreatePart(textHeader)
 	_, _ = part.Write([]byte(body))
 	fileHeader := textproto.MIMEHeader{}
-	fileHeader.Set("Content-Type", mime)
-	fileHeader.Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
+	fileHeader.Set("Content-Type", contentType)
+	fileHeader.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filename}))
 	fileHeader.Set("Content-Transfer-Encoding", "base64")
 	part, _ = multi.CreatePart(fileHeader)
 	encoded := base64.StdEncoding.EncodeToString(artifact)

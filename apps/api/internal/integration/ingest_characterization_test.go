@@ -25,7 +25,10 @@ func TestIngestCharacterizesInsertParameterInference(t *testing.T) {
 	if err = db.QueryRow(t.Context(), `INSERT INTO companies(name,slug,status) VALUES('Ingest Characterization',$1,'active') RETURNING id`, "ingest-characterization-"+strings.ReplaceAll(time.Now().Format("150405.000000000"), ".", "")).Scan(&company); err != nil {
 		t.Fatal(err)
 	}
-	testutil.CompanyCleanup(t, db, company, "analytics_customer_features", "analytics_daily_facts", "audit_logs", "outbox_events", "customer_events", "loyalty_events", "bonus_ledger", "visits", "sales_transactions", "integration_customer_links", "integration_location_mappings", "customers", "branches", "integration_connections")
+	testutil.CompanyCleanup(t, db, company, "analytics_customer_features", "analytics_daily_facts", "audit_logs", "outbox_events", "customer_events", "loyalty_events", "bonus_ledger", "visits", "sales_transactions", "integration_customer_links", "integration_location_mappings", "customers", "branches", "integration_connections", "subscriptions")
+	if _, err = db.Exec(t.Context(), `INSERT INTO subscriptions(company_id,plan_code,status,current_period_ends_at) VALUES($1,'starter','active',now()+interval '30 days')`, company); err != nil {
+		t.Fatal(err)
+	}
 	if err = db.QueryRow(t.Context(), `INSERT INTO integration_connections(company_id,provider,name,status) VALUES($1,'poster','Characterization','active') RETURNING id`, company).Scan(&connection); err != nil {
 		t.Fatal(err)
 	}

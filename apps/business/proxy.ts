@@ -1,6 +1,30 @@
 import { NextRequest, NextResponse } from "next/server";
 
 const PUBLIC_PREFIXES = ["/welcome", "/login", "/join", "/r", "/site", "/customer", "/marketing", "/legal"];
+const LOCAL_OPTIMIZED_IMAGE = /^\/(?:[a-z0-9][a-z0-9._-]*\/)*[a-z0-9][a-z0-9._-]*\.(?:avif|gif|jpe?g|png|svg|webp)$/i;
+
+function safeOptimizedImageSource(value: string | null) {
+  if (!value || value.length > 512) return false;
+  let decoded = value;
+  try {
+    // Decode twice so an encoded traversal cannot become dangerous after the
+    // first validation pass inside Next.js.
+    decoded = decodeURIComponent(decodeURIComponent(value));
+  } catch {
+    return false;
+  }
+  return !decoded.includes("\0") && !decoded.includes("\\") && LOCAL_OPTIMIZED_IMAGE.test(decoded);
+}
+
+function imageOptimizerRoute(request: NextRequest) {
+  if (safeOptimizedImageSource(request.nextUrl.searchParams.get("url"))) {
+    return NextResponse.next();
+  }
+  return NextResponse.json(
+    { error: "invalid image request" },
+    { status: 400, headers: { "Cache-Control": "private, no-store" } },
+  );
+}
 
 function loginRedirect(request: NextRequest) {
   const url = new URL("/login", request.url);
@@ -23,6 +47,8 @@ function route(request: NextRequest, headers: Headers) {
 }
 
 export function proxy(request: NextRequest) {
+  if (request.nextUrl.pathname === "/_next/image") return imageOptimizerRoute(request);
+
   const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
   const development = process.env.NODE_ENV === "development";
   const csp = [
@@ -49,5 +75,5 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!api(?:/|$)|_next/static|_next/image|favicon.ico|icon.png|tappix-mark.png|robots.txt).*)"],
+  matcher: ["/((?!api(?:/|$)|_next/static|favicon.ico|icon.png|tappix-mark.png|robots.txt).*)"],
 };

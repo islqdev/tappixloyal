@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { PremiumGuestWallet } from "./premium-guest-wallet";
 import userEvent from "@testing-library/user-event";
-import { assetUrl } from "@/lib/api";
+import { assetUrl, OFFLINE_MESSAGE } from "@/lib/api";
 
 vi.mock("./telegram-connect", () => ({ TelegramConnect: () => <button>Подключить Telegram</button> }));
 
@@ -13,7 +13,7 @@ describe("PremiumGuestWallet hierarchy", () => {
   function fixture(mode: string, overrides = {}) {
     return {
       customerCode: "123456", bonusValue: 0,
-      loyalty: { mode, target: mode === "stamps" ? 5 : 0, progress: 0, remaining: mode === "stamps" ? 5 : 0, eligible: false, rewardTitle: "Чистка", discountPercent: 0 },
+      loyalty: { mode, target: mode === "stamps" ? 5 : 0, progress: 0, remaining: mode === "stamps" ? 5 : 0, eligible: false, completedCycles: 0, rewardTitle: "Чистка", discountPercent: 0 },
       level: { current: "Bronze", next: "Silver", remaining: 500, progress: 0, nextMin: 500 },
       // Legacy visit milestones are not configured/issued rewards.
       nextReward: { title: "Подарок за 25 посещений", remaining: 0, target: 25 },
@@ -185,8 +185,10 @@ describe("PremiumGuestWallet hierarchy", () => {
     ]);
     const summary = await screen.findByRole("region", { name: "Ближайшая награда" });
     expect(within(summary).getByRole("heading")).toHaveTextContent("Ближайший подарок");
-    expect(summary).toHaveTextContent("Уже доступна");
+    expect(summary).toHaveTextContent("Награда доступна");
     await userEvent.click(screen.getByRole("button", { name: "Награды" }));
+    expect(screen.queryByText("Следующий подарок")).not.toBeInTheDocument();
+    expect(screen.getAllByText("Ближайший подарок")).toHaveLength(1);
     expect(screen.getByText("Использованная")).toBeVisible();
     expect(screen.getByText("Просроченная")).toBeVisible();
   });
@@ -206,9 +208,32 @@ describe("PremiumGuestWallet hierarchy", () => {
     ]);
     const summary = await screen.findByRole("region", { name: "Ближайшая награда" });
     expect(summary).toHaveTextContent("Чистка");
-    expect(summary).toHaveTextContent("Условия выполнены");
-    expect(screen.queryByText("Награда доступна")).not.toBeInTheDocument();
+    expect(summary).toHaveTextContent("Награда доступна");
     expect(screen.queryByText("Уже доступна")).not.toBeInTheDocument();
+  });
+
+  test("a redeemed 6-of-6 reward starts a clearly labelled new stamp cycle", async () => {
+    const wallet = fixture("stamps");
+    loadWallet({
+      ...wallet,
+      loyalty: {
+        ...wallet.loyalty,
+        target: 6,
+        progress: 0,
+        remaining: 6,
+        eligible: false,
+        completedCycles: 1,
+        rewardTitle: "Кофе",
+      },
+    }, [{ id: "redeemed", name: "Кофе", status: "redeemed", redeemedAt: "2026-11-03T10:00:00Z" }]);
+
+    expect(await screen.findByRole("img", { name: "0 из 6 посещений" })).toBeVisible();
+    expect(screen.getByText("Награда получена")).toBeVisible();
+    expect(screen.getByText("Новый цикл начат автоматически")).toBeVisible();
+    expect(screen.getByText("Ещё 6 посещений до следующей награды")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Награды" }));
+    expect(screen.getAllByText("Кофе")).toHaveLength(2);
+    expect(screen.getByText(/^Награда получена /)).toBeVisible();
   });
 
   test("past expiry overrides a stale available or reserved status", async () => {
@@ -272,6 +297,90 @@ function walletResponse(path: string) {
   return new Response(JSON.stringify({ success: true, data }), { status: 200 });
 }
 
+describe("PremiumGuestWallet logout", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    visitWith("");
+  });
+  afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+  test.each(["network", "503", "403", "invalid-success"])("%s retains the wallet and allows one pending retry until revocation succeeds", async failure => {
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    const revoke = vi.fn<() => Promise<Response>>().mockImplementationOnce(async () => {
+      await pending;
+      if (failure === "network") throw new TypeError("Failed to fetch");
+      return new Response(JSON.stringify({ success: failure === "invalid-success" }), {
+        status: failure === "invalid-success" ? 200 : Number(failure),
+      });
+    });
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const path = String(input);
+      if (path.endsWith("/auth/logout?aud=guest")) return revoke();
+      if (path.includes("/auth/")) throw new Error(`Unexpected auth request: ${path}`);
+      return walletResponse(path);
+    }));
+    render(<PremiumGuestWallet />);
+    await userEvent.click(await screen.findByRole("button", { name: "Настройки карты" }));
+    const button = screen.getByRole("button", { name: "Выйти" });
+    act(() => {
+      fireEvent.click(button);
+      fireEvent.click(button);
+    });
+    expect(revoke).toHaveBeenCalledOnce();
+    expect(button).toBeDisabled();
+    expect(screen.queryByRole("heading", { name: "Откройте свою карту" })).not.toBeInTheDocument();
+
+    await act(async () => finish());
+    expect(await screen.findByRole("alert")).toHaveTextContent(failure === "network" ? OFFLINE_MESSAGE : "Не удалось выйти");
+    expect(button).toBeEnabled();
+    expect(screen.getByRole("heading", { name: "Настройки карты" })).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "Откройте свою карту" })).not.toBeInTheDocument();
+
+    let succeed!: (response: Response) => void;
+    revoke.mockReturnValueOnce(new Promise(resolve => { succeed = resolve; }));
+    await userEvent.click(screen.getByRole("button", { name: "Повторить выход" }));
+    expect(revoke).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(button).toBeDisabled();
+    expect(screen.queryByRole("heading", { name: "Откройте свою карту" })).not.toBeInTheDocument();
+
+    await act(async () => succeed(new Response(JSON.stringify({ success: true, data: { loggedOut: true } }))));
+    expect(await screen.findByRole("heading", { name: "Откройте свою карту" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Показать QR" })).not.toBeInTheDocument();
+  });
+
+  test("a wallet refresh completing after successful logout cannot restore the session", async () => {
+    let pauseRefresh = false;
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    const signals: AbortSignal[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input);
+      if (path.endsWith("/auth/logout?aud=guest")) {
+        return new Response(JSON.stringify({ success: true, data: { loggedOut: true } }));
+      }
+      if (pauseRefresh && init?.signal) {
+        signals.push(init.signal);
+        await pending;
+      }
+      return walletResponse(path);
+    }));
+    render(<PremiumGuestWallet />);
+    await userEvent.click(await screen.findByRole("button", { name: "Настройки карты" }));
+    pauseRefresh = true;
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    fireEvent(window, new Event("focus"));
+    expect(signals).toHaveLength(4);
+    await userEvent.click(screen.getByRole("button", { name: "Выйти" }));
+    expect(await screen.findByRole("heading", { name: "Откройте свою карту" })).toBeVisible();
+    expect(signals.every(signal => signal.aborted)).toBe(true);
+    await act(async () => finish());
+    expect(screen.getByRole("heading", { name: "Откройте свою карту" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Показать QR" })).not.toBeInTheDocument();
+  });
+});
+
 describe("PremiumGuestWallet loading failures", () => {
   beforeEach(() => {
     localStorage.clear();
@@ -311,13 +420,18 @@ describe("PremiumGuestWallet loading failures", () => {
   );
 
   test("a confirmed 401 shows sign-in even when another wallet request fails", async () => {
+    const unauthorized: Response[] = [];
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       if (String(input).endsWith("/history")) throw new TypeError("Failed to fetch");
-      return new Response("{}", { status: 401 });
+      const response = new Response("{}", { status: 401 });
+      unauthorized.push(response);
+      return response;
     }));
     render(<PremiumGuestWallet />);
     expect(await screen.findByRole("button", { name: "Получить код в Telegram" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Повторить" })).not.toBeInTheDocument();
+    expect(unauthorized).toHaveLength(4);
+    expect(unauthorized.every(response => response.bodyUsed)).toBe(true);
   });
 });
 

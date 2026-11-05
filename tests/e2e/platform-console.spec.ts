@@ -90,7 +90,19 @@ test("platform owner inspects companies, people and visits without changing gues
               currentPeriodEndsAt: "2026-10-05T00:00:00Z",
             },
             setup: { programConfigured: true, hasVisit: true },
-            metrics: { guests: 48, staff: 3, visitsToday: 17 },
+            metrics: { guests: 48, staff: 3, branches: 1, visitsToday: 17 },
+            capacity: [
+              {
+                code: "customers",
+                enabled: true,
+                limit: 500,
+                used: 48,
+                remaining: 452,
+                state: "available",
+                source: "plan",
+                overrideEndsAt: null,
+              },
+            ],
             recentVisits: [
               {
                 id: "v",
@@ -237,6 +249,14 @@ test("platform owner inspects companies, people and visits without changing gues
     page.getByRole("heading", { name: "Обзор", exact: true }),
   ).toBeVisible();
   await expect(
+    page.getByRole("region", { name: "Состояние платформы", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole("table").getByText(company.name)).toBeVisible();
+  await page
+    .getByRole("navigation", { name: "Данные платформы" })
+    .getByRole("button", { name: "Статистика", exact: true })
+    .click();
+  await expect(
     page.getByRole("img", { name: "Всего 17 посещений за период" }),
   ).toBeVisible();
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
@@ -304,7 +324,7 @@ test("platform owner inspects companies, people and visits without changing gues
     fullPage: true,
   });
   await page
-    .getByRole("navigation", { name: "Данные платформы" })
+    .getByRole("navigation", { name: "Режим статистики платформы" })
     .getByRole("button", { name: "Активность" })
     .click();
   await page.getByRole("button", { name: "Управлять компанией" }).click();
@@ -331,19 +351,19 @@ test("platform owner inspects companies, people and visits without changing gues
   const dialog = page.getByRole("dialog");
   await expect(dialog).toHaveAccessibleName(company.name);
   await dialog
-    .getByRole("button", { name: "Заблокировать", exact: true })
+    .getByRole("button", { name: "Заблокировать компанию", exact: true })
     .click();
   await expect(page.getByRole("alertdialog")).toBeVisible();
   await expect(
     page
       .getByRole("alertdialog")
-      .getByRole("button", { name: "Заблокировать", exact: true }),
+      .getByRole("button", { name: "Заблокировать компанию", exact: true }),
   ).toBeDisabled();
   await page.getByLabel("Причина изменения").fill("По запросу владельца");
   await expect(
     page
       .getByRole("alertdialog")
-      .getByRole("button", { name: "Заблокировать", exact: true }),
+      .getByRole("button", { name: "Заблокировать компанию", exact: true }),
   ).toBeEnabled();
   await page
     .getByRole("alertdialog")

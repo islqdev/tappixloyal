@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -20,7 +21,7 @@ func TestJWTRoundTripAndTampering(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := a.verifyJWT(token)
-	if err != nil || got != want {
+	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("JWT round trip failed: claims=%+v err=%v", got, err)
 	}
 	if _, err = a.verifyJWT(token + "x"); err == nil {

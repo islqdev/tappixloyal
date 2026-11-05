@@ -64,9 +64,9 @@ func TestReportInputRejectsInvalidSchedule(t *testing.T) {
 
 func TestReportArtifactTokenBindsRunAndExpiry(t *testing.T) {
 	secret := []byte("test-secret")
-	token := reportArtifactToken(secret, "run-a", "100")
-	if token == reportArtifactToken(secret, "run-b", "100") || token == reportArtifactToken(secret, "run-a", "101") {
-		t.Fatal("artifact signature is not bound to run and expiry")
+	token := reportArtifactToken(secret, "run-a", "100", 0)
+	if token == reportArtifactToken(secret, "run-b", "100", 0) || token == reportArtifactToken(secret, "run-a", "101", 0) || token == reportArtifactToken(secret, "run-a", "100", 1) {
+		t.Fatal("artifact signature is not bound to run, expiry and company epoch")
 	}
 }
 

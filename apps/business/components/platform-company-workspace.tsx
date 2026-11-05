@@ -35,7 +35,17 @@ type Overview = {
     currentPeriodEndsAt?: string;
   } | null;
   setup: { programConfigured: boolean; hasVisit: boolean };
-  metrics: { guests: number; staff: number; visitsToday: number };
+  metrics: { guests: number; staff: number; branches: number; visitsToday: number };
+  capacity: {
+    code: "customers" | "staff" | "branches" | "smart_links" | "messages_monthly";
+    enabled: boolean;
+    limit: number | null;
+    used: number;
+    remaining: number | null;
+    state: "available" | "exhausted" | "disabled" | "unlimited";
+    source: "plan" | "override";
+    overrideEndsAt: string | null;
+  }[];
   recentVisits: {
     id: string;
     customerName?: string;
@@ -120,6 +130,13 @@ const actions: Record<string, string> = {
   "loyalty.program.published": "Настроена программа",
   "support.session.started": "Открыт доступ поддержки",
 };
+const capacityLabels: Record<Overview["capacity"][number]["code"], string> = {
+  customers: "Гости",
+  staff: "Сотрудники",
+  branches: "Филиалы",
+  smart_links: "QR/NFC-точки",
+  messages_monthly: "Уведомления за месяц",
+};
 
 export function PlatformCompanyWorkspace({
   companyId,
@@ -160,7 +177,9 @@ export function PlatformCompanyWorkspace({
           </button>
         </div>
       ) : !data ? (
-        <p role="status">Загружаем карточку компании…</p>
+        <div className={styles.skeleton} role="status" aria-label="Загружаем карточку компании" aria-busy="true">
+          <span /><span /><span />
+        </div>
       ) : (
         <>
           <div className={styles.heading}>
@@ -227,6 +246,10 @@ export function PlatformCompanyWorkspace({
                   <strong>{data.metrics.staff}</strong>
                   <span>Доступов сотрудников</span>
                 </div>
+                <div>
+                  <strong>{data.metrics.branches}</strong>
+                  <span>{data.metrics.branches === 1 ? "филиал" : "филиала"}</span>
+                </div>
               </div>
               <div className={styles.columns}>
                 <section>
@@ -286,6 +309,21 @@ export function PlatformCompanyWorkspace({
                         : "Первого посещения ещё нет"}
                     </li>
                   </ul>
+                  {data.recentVisits[0] && <p>Последний визит: {date(data.recentVisits[0].createdAt)}</p>}
+                  {data.company.status === "blocked" && (() => {
+                    const reason = data.audit.find(item => item.reason && (item.action.includes("status") || item.action.includes("blocked")))?.reason;
+                    return <p className={styles.blockReason}>Причина блокировки: {reason || "Не указана"}</p>;
+                  })()}
+                </section>
+                <section aria-label="Тариф и лимиты компании" className={styles.capacity}>
+                  <h3>Тариф и лимиты</h3>
+                  {!data.capacity.length ? <p>Лимиты не настроены.</p> : <ul className={styles.rows}>
+                    {data.capacity.map(item => <li key={item.code}>
+                      <strong>{capacityLabels[item.code]}</strong>
+                      <span>{item.used.toLocaleString("ru-RU")} из {item.limit === null ? (item.enabled ? "без лимита" : "0") : item.limit.toLocaleString("ru-RU")}</span>
+                      <small>{item.state === "exhausted" ? "Лимит исчерпан" : item.state === "disabled" ? "Недоступно на тарифе" : item.source === "override" ? "Индивидуальные условия" : "Доступно"}</small>
+                    </li>)}
+                  </ul>}
                 </section>
                 <section>
                   <h3>Последние посещения</h3>

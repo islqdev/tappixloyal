@@ -21,8 +21,9 @@ type provisionCompanyInput struct {
 		MustChangePassword                                   bool `json:"mustChangePassword"`
 	} `json:"owner"`
 	Subscription struct {
-		Plan, Status, StartDate, EndDate                                   string
-		TrialDays, CustomerLimit, StaffLimit, SmartLinkLimit, MessageLimit int
+		Plan, Status, StartDate, EndDate                        string
+		TrialDays                                               int
+		CustomerLimit, StaffLimit, SmartLinkLimit, MessageLimit *int
 	} `json:"subscription"`
 	Modules []string `json:"modules"`
 }
@@ -103,6 +104,13 @@ func (a *api) adminProvisionCompany(w http.ResponseWriter, r *http.Request) {
 		fail(w, 422, "VALIDATION_ERROR", "Статус должен быть trial или active")
 		return
 	}
+	limits := map[string]*int{"customers": in.Subscription.CustomerLimit, "staff": in.Subscription.StaffLimit, "smart_links": in.Subscription.SmartLinkLimit, "messages_monthly": in.Subscription.MessageLimit}
+	for code, value := range limits {
+		if value != nil && (*value < 0 || (*value == 0 && code != "messages_monthly")) {
+			fail(w, 422, "VALIDATION_ERROR", "Лимиты клиентов, сотрудников и QR должны быть положительными; лимит сообщений не может быть отрицательным")
+			return
+		}
+	}
 	var starts, ends time.Time
 	var err error
 	if in.Subscription.StartDate == "" {
@@ -116,8 +124,10 @@ func (a *api) adminProvisionCompany(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Subscription.EndDate != "" {
 		ends, err = time.Parse("2006-01-02", in.Subscription.EndDate)
-	} else if in.Subscription.TrialDays > 0 {
+	} else if in.Subscription.Status == "trial" && in.Subscription.TrialDays > 0 {
 		ends = starts.AddDate(0, 0, in.Subscription.TrialDays)
+	} else if in.Subscription.Status == "trial" {
+		ends = starts.AddDate(0, 0, 7)
 	} else {
 		ends = starts.AddDate(0, 1, 0)
 	}
@@ -145,22 +155,25 @@ func (a *api) adminProvisionCompany(w http.ResponseWriter, r *http.Request) {
 		_, err = tx.Exec(r.Context(), `INSERT INTO company_memberships(company_id,user_id,role,status) VALUES($1,$2,'owner','active')`, company, owner)
 	}
 	var price float64
+	var subscriptionCurrency string
 	if err == nil {
-		err = tx.QueryRow(r.Context(), `SELECT monthly_price FROM plans_v2 WHERE code=$1 AND status='active'`, in.Subscription.Plan).Scan(&price)
+		err = tx.QueryRow(r.Context(), `SELECT monthly_price,currency FROM plans_v2 WHERE code=$1 AND status='active'`, in.Subscription.Plan).Scan(&price, &subscriptionCurrency)
 	}
 	if err == nil {
-		_, err = tx.Exec(r.Context(), `INSERT INTO subscriptions(company_id,plan_code,status,amount,currency,billing_period,starts_at,current_period_ends_at) VALUES($1,$2,$3,$4,$5,'monthly',$6,$7)`, company, in.Subscription.Plan, in.Subscription.Status, price, in.Company.Currency, starts, ends)
+		if in.Subscription.Status == "trial" {
+			price = 0
+		}
+		_, err = tx.Exec(r.Context(), `INSERT INTO subscriptions(company_id,plan_code,status,amount,currency,billing_period,starts_at,current_period_ends_at) VALUES($1,$2,$3,$4,$5,'monthly',$6,$7)`, company, in.Subscription.Plan, in.Subscription.Status, price, subscriptionCurrency, starts, ends)
 	}
 	if err == nil {
 		_, err = tx.Exec(r.Context(), `INSERT INTO company_modules(company_id,module_code,enabled) SELECT $1,code,is_core OR code=ANY($2::varchar[]) FROM modules`, company, in.Modules)
 	}
-	limits := map[string]int{"customers": in.Subscription.CustomerLimit, "staff": in.Subscription.StaffLimit, "smart_links": in.Subscription.SmartLinkLimit, "messages_monthly": in.Subscription.MessageLimit}
 	for code, value := range limits {
 		if err != nil {
 			break
 		}
-		if value > 0 {
-			_, err = tx.Exec(r.Context(), `INSERT INTO subscription_overrides(company_id,entitlement_code,enabled,limit_value,reason,created_by) VALUES($1,$2,true,$3,'Установлено при создании компании',$4)`, company, code, value, identitySubject(r))
+		if value != nil {
+			_, err = tx.Exec(r.Context(), `INSERT INTO subscription_overrides(company_id,entitlement_code,enabled,limit_value,reason,created_by) VALUES($1,$2,$3,$4,'Установлено при создании компании',$5)`, company, code, *value > 0, *value, identitySubject(r))
 		}
 	}
 	address := strings.TrimSpace(in.Company.Address)
@@ -177,10 +190,10 @@ func (a *api) adminProvisionCompany(w http.ResponseWriter, r *http.Request) {
 		err = tx.QueryRow(r.Context(), `INSERT INTO smart_links(company_id,branch_id,device_id,slug,source) VALUES($1,$2,$3,'main','qr') RETURNING id`, company, branch, device).Scan(&smartLink)
 	}
 	if err == nil {
-		_, err = tx.Exec(r.Context(), `INSERT INTO company_settings(company_id,branding) VALUES($1,jsonb_build_object('guestPortal',jsonb_build_object('welcomeTitle','Добро пожаловать в '||$2||'!','primaryColor','#2563EB','logoUrl',$3)))`, company, in.Company.Name, in.Company.LogoURL)
+		_, err = tx.Exec(r.Context(), `INSERT INTO company_settings(company_id,branding) VALUES($1,jsonb_build_object('guestPortal',jsonb_build_object('welcomeTitle','Добро пожаловать в '||$2||'!','primaryColor','#2563EB','logoUrl',$3::text)))`, company, in.Company.Name, in.Company.LogoURL)
 	}
 	if err == nil {
-		_, err = tx.Exec(r.Context(), `INSERT INTO audit_logs(company_id,actor_id,action,entity_type,entity_id,request_id,after_data) VALUES($1,$2,'platform.company.provisioned','company',$1,$3,jsonb_build_object('plan',$4,'ownerId',$5,'smartLinkId',$6))`, company, identitySubject(r), r.Header.Get("X-Request-ID"), in.Subscription.Plan, owner, smartLink)
+		_, err = tx.Exec(r.Context(), `INSERT INTO audit_logs(company_id,actor_id,action,entity_type,entity_id,request_id,after_data) VALUES($1,$2,'platform.company.provisioned','company',$1,$3,jsonb_build_object('plan',$4::text,'ownerId',$5::text,'smartLinkId',$6::text))`, company, identitySubject(r), r.Header.Get("X-Request-ID"), in.Subscription.Plan, owner, smartLink)
 	}
 	if err != nil || tx.Commit(r.Context()) != nil {
 		fail(w, 409, "PROVISIONING_FAILED", "Компания, slug или email уже существуют либо параметры тарифа некорректны")

@@ -33,6 +33,9 @@ if (name === 'git') {
   else if (args[0] === 'rev-parse') {
     if (env.GIT_REF_FAIL) fail();
     console.log(args.at(-1) === '${previous}^{commit}' ? '${previous}' : '${current}');
+  } else if (args[0] === 'cat-file' && args[1] === '-e' && ['000053_auth_epoch.up.sql','000054_company_auth_epoch.up.sql'].some(file => args[2] === env.RELEASE_SHA + ':apps/api/migrations/' + file)) {
+    if (env.PRE_EPOCH_RELEASE) fail();
+    if (env.PRE_COMPANY_EPOCH_RELEASE && args[2].includes('000054_')) fail();
   } else process.exit(99);
 } else if (name === 'docker') {
   if (args.includes('logs') || args.includes('down') || args.includes('build')) process.exit(99);
@@ -180,6 +183,16 @@ test('deploy accepts distinct roles with equivalent explicit target and TLS opti
   assert.equal(result.status, 0, result.stderr);
 });
 test('rollback requires schema compatibility confirmation', t => noEffects(fixture(t).run('rollback', {}, { CONFIRM_ROLLBACK: '' })));
+test('rollback refuses a pre-MFA-epoch release before any external side effect', t => {
+  const result = fixture(t).run('rollback', {}, { PRE_EPOCH_RELEASE: '1' });
+  noEffects(result);
+  assert.match(result.stderr, /MFA session revocation/);
+});
+test('rollback refuses a pre-company-epoch release before any external side effect', t => {
+  const result = fixture(t).run('rollback', {}, { PRE_COMPANY_EPOCH_RELEASE: '1' });
+  noEffects(result);
+  assert.match(result.stderr, /company session revocation/);
+});
 for (const migration of ['', 'postgresql://runtime:synthetic@db.example.test/tappix?sslmode=verify-full', 'postgresql://migrator@db/tappix?sslmode=require']) {
   test(`deploy refuses missing, shared, or insecure migration credentials (${migration})`, t => noEffects(fixture(t).run('deploy', {}, { MIGRATION_DATABASE_URL: migration })));
 }

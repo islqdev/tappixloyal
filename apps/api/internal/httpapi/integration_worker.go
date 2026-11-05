@@ -18,12 +18,7 @@ import (
 
 func StartIntegrationWorkers(ctx context.Context, db *pgxpool.Pool, encryptionSecret string) {
 	key := integrationEncryptionKey(encryptionSecret)
-	client := &http.Client{
-		Timeout: 10 * time.Second,
-		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
+	client := newWebhookClient()
 	go func() {
 		ticker := time.NewTicker(5 * time.Second)
 		daily := time.NewTicker(time.Hour)

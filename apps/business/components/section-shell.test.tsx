@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
@@ -7,6 +7,7 @@ const compatibility = vi.fn();
 vi.mock("@/lib/api", () => ({ api: (path: string) => api(path), checkApiCompatibility: () => compatibility(), logout: vi.fn() }));
 
 import { SectionShell } from "./section-shell";
+import { logout } from "@/lib/api";
 
 function respondWith(identity: unknown, workspaces: unknown[] = []) {
   api.mockImplementation((path: string) => {
@@ -33,6 +34,7 @@ describe("SectionShell", () => {
     api.mockReset();
     compatibility.mockReset();
     compatibility.mockResolvedValue("compatible");
+    vi.mocked(logout).mockReset().mockResolvedValue(undefined);
     localStorage.removeItem("tappix:theme");
   });
 
@@ -42,6 +44,50 @@ describe("SectionShell", () => {
 
     expect(await screen.findByText("Мадина Ким")).toBeInTheDocument();
     expect(screen.getByText("Владелец")).toBeInTheDocument();
+  });
+
+  test.each(["company_owner", "employee"])("offers logout without opening a menu for %s", async (role) => {
+    respondWith({ role, firstName: "Мадина", lastName: "Ким" });
+    renderShell();
+    await userEvent.click(await screen.findByRole("button", { name: "Выйти из аккаунта" }));
+    expect(logout).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  });
+
+  test.each(["header", "workspace"])("%s logout reports failure, retries, and blocks both controls while pending", async (source) => {
+    respondWith({ role: "company_owner", firstName: "Мадина", lastName: "Ким" }, [
+      { id: "1", name: "Dentline", role: "owner", plan: "Business", current: true },
+    ]);
+    let reject!: (error: Error) => void;
+    vi.mocked(logout).mockReturnValueOnce(new Promise((_resolve, fail) => { reject = fail; }));
+    renderShell();
+    await userEvent.click(await screen.findByRole("button", { name: /Dentline/ }));
+    const header = screen.getByRole("button", { name: "Выйти из аккаунта" });
+    const workspace = within(screen.getByRole("menu")).getByRole("button", { name: "Выйти" });
+
+    act(() => {
+      fireEvent.click(source === "header" ? header : workspace);
+      fireEvent.click(header);
+      fireEvent.click(workspace);
+    });
+    expect(logout).toHaveBeenCalledOnce();
+    expect(header).toBeDisabled();
+    expect(workspace).toBeDisabled();
+    await act(async () => reject(new Error("Не удалось выйти. Повторите попытку.")));
+    expect(screen.getAllByRole("alert").some(alert => alert.textContent?.includes("Не удалось выйти"))).toBe(true);
+    expect(header).toBeEnabled();
+    expect(workspace).toBeEnabled();
+    expect(screen.getByText("Мадина Ким")).toBeInTheDocument();
+
+    let resolve!: () => void;
+    vi.mocked(logout).mockReturnValueOnce(new Promise(done => { resolve = done; }));
+    await userEvent.click(header);
+    expect(logout).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(header).toBeDisabled();
+    await act(async () => resolve());
+    expect(header).toBeDisabled();
+    expect(workspace).toBeDisabled();
   });
 
   test("never invents an identity when the profile cannot be loaded", async () => {

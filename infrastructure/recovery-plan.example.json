@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "attestations": {
+    "independentBackupAccount": false,
+    "offlineRecoveryKeys": false,
+    "recoveryLoginWithoutDomain": false,
+    "releaseAndConfigOffHost": false,
+    "backupDeletionProtection": false,
+    "externalMonitoring": false
+  },
+  "evidence": {
+    "lastOffsiteBackupAt": null,
+    "lastFullRestoreAt": null,
+    "lastAccessReviewAt": null
+  },
+  "renewals": {
+    "hostingPaidUntil": null,
+    "domainPaidUntil": null,
+    "storagePaidUntil": null
+  }
+}

@@ -100,7 +100,10 @@ Also review Caddy certificate expiry/renewal logs, Prometheus active alerts, rec
 
 ## Backups and restore drill
 
-Install the provided systemd unit/timer without enabling the timer yet:
+Configure the pinned backup image, existing upload volume, Compose project/network
+and encrypted offsite storage using [full backups](runbooks/full-backups.md) and
+[offsite backups](runbooks/offsite-backups.md). Then install the provided systemd
+unit/timer without enabling the timer yet:
 
 ```sh
 sudo cp infrastructure/systemd/tappix-backup.* /etc/systemd/system/
@@ -109,25 +112,40 @@ sudo systemctl start tappix-backup.service
 sudo systemctl status tappix-backup.service tappix-backup.timer
 ```
 
-Backups are custom-format PostgreSQL dumps, mode `0600`, SHA-256 checked, with
-14-day default local retention. Configure and verify [encrypted offsite
-backups](runbooks/offsite-backups.md) and restore the downloaded archive before
-enabling `tappix-backup.timer`. Uploads/files are NOT included in the database
-dump and still need a coordinated backup/restore strategy. At least monthly,
-restore the latest dump into a separate temporary database; never test restore
-over production:
+The scheduled service requires `BACKUP_SCOPE=full` and working offsite storage.
+It produces a coordinated `.tar` containing `database.dump`, active referenced
+uploads and a manifest, mode `0600`, with a SHA-256 sidecar. Local retention
+defaults to 14 days and runs only after successful backup and required offsite
+upload. Each scope prunes only its own format: database-only success cannot
+remove full bundles, and a failed full run preserves the previous full recovery
+point. The newly completed archive and checksum are always retained.
+
+Download and verify a full offsite bundle before enabling `tappix-backup.timer`.
+At least monthly, repeat the full restore drill using a trusted archive and its
+checksum sidecar:
 
 ```sh
-sh infrastructure/scripts/verify-production-backup.sh /var/backups/tappix/<latest.dump>
+TAPPIX_BACKUP_IMAGE='registry.example/tappix/backup@sha256:REQUIRED_64_HEX' \
+  node infrastructure/scripts/verify-full-backup.mjs /private/staging/tappix-TIMESTAMP-SUFFIX.tar
 ```
 
-Requires Node.js 22+ and the local `postgres:17-alpine` image. The verifier refuses
-`RESTORE_TEST_DATABASE_URL`: it creates and removes its own labelled container,
-with no network, published ports or live credentials. It checks the checksum,
-migration history, critical tables and visit/reward company consistency. The
-verification database uses a 1 GiB tmpfs and 2 GiB memory cap; larger restores
-need a separately reviewed capacity change. Only restore trusted archives:
+Requires Node.js 22+, the locally available pinned backup image and
+`postgres:17-alpine`. The full verifier checks the bundle checksum, upload hashes,
+manifest migration and restored file inventory, plus database migration history,
+critical tables and visit/reward company consistency. It creates disposable
+containers with no network, published ports or live credentials. Extracted
+plaintext and owned containers are cleaned up on completion, failure, SIGINT and
+SIGTERM. SIGKILL or host failure requires operator cleanup of interrupted restore
+resources. The verification database uses a 1 GiB tmpfs and 2 GiB memory cap;
+larger restores need a separately reviewed capacity change. Only restore trusted archives:
 [PostgreSQL warns that restoring a dump executes code from its source](https://www.postgresql.org/docs/17/app-pgrestore.html).
+
+For database-only `.dump` archives use `verify-production-backup.sh`; legacy
+`.sql.gz` archives use `verify-backup.sh`. Both require a SHA-256 sidecar and use
+the disposable network-none verifier, never the source Compose cluster or a
+supplied `RESTORE_TEST_DATABASE_URL`. Legacy verification reports archive
+fingerprints without comparing against the changing live database. Neither
+database-only format proves uploaded-file recovery.
 
 `platform-launch-live.mjs` additionally freezes its synthetic source, creates a
 custom-format dump and compares critical-table row counts and content hashes

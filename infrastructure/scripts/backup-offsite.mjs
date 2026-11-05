@@ -1,5 +1,5 @@
 import { constants, openSync, closeSync, fstatSync, readFileSync, statSync, mkdtempSync, rmSync, createReadStream } from 'node:fs';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { isIP, BlockList } from 'node:net';
@@ -51,6 +51,42 @@ function dumpDatabase() {
     'postgres:17-alpine', 'pg_dump', '--no-password', '--format=custom', '--no-owner', '--no-privileges'],
   { env, stdio: ['ignore', 'inherit', 'ignore'], timeout: 2 * 60 * 60 * 1000, killSignal: 'SIGKILL' });
   if (result.error || result.status !== 0) fail('PostgreSQL dump failed.');
+}
+
+function dumpBundle(work) {
+  const image = process.env.TAPPIX_BACKUP_IMAGE || '';
+  const volume = process.env.BACKUP_UPLOADS_VOLUME || '';
+  const project = process.env.BACKUP_COMPOSE_PROJECT || '';
+  const network = process.env.BACKUP_DOCKER_NETWORK || '';
+  const uploadsGroup = process.env.BACKUP_UPLOADS_GID || '10001';
+  if (!/^(?:[A-Za-z0-9][A-Za-z0-9./:_-]*@)?sha256:[a-f0-9]{64}$/.test(image) ||
+      [volume, project, network].some(v => !/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(v)) ||
+      !/^\d{1,10}$/.test(uploadsGroup) || !isAbsolute(work || '') || /[,\r\n]/.test(work)) fail('Full backup configuration is required.');
+  const info = statSync(work);
+  if (!info.isDirectory() || info.uid !== process.getuid() || (info.mode & 0o077)) fail('Unsafe staging directory.');
+  const inspection = spawnSync('docker', ['volume', 'inspect', volume], { encoding: 'utf8', timeout: 30000 });
+  if (inspection.status !== 0) fail('Upload volume does not exist.');
+  const volumes = JSON.parse(inspection.stdout);
+  if (volumes.length !== 1 || volumes[0].Labels?.['com.docker.compose.project'] !== project ||
+      volumes[0].Labels?.['com.docker.compose.volume'] !== 'tappix_uploads') fail('Upload volume ownership mismatch.');
+  const pg = databaseEnvironment(process.env.DATABASE_URL);
+  const env = { ...process.env };
+  for (const key of Object.keys(env)) if (key.startsWith('PG')) delete env[key];
+  Object.assign(env, pg, { UPLOAD_DIR: '/uploads', BACKUP_WORK_DIR: '/work' });
+  const name = `tappix-backup-${randomUUID()}`;
+  try {
+    const result = spawnSync('docker', ['run', '--rm', '--name', name, '--network', network,
+      '--user', `${process.getuid()}:${process.getgid()}`,
+      '--read-only', '--cap-drop=ALL', '--group-add', uploadsGroup, '--security-opt=no-new-privileges', '--memory=512m', '--cpus=1',
+      '--mount', `type=volume,source=${volume},target=/uploads,readonly`,
+      '--mount', `type=bind,source=${work},target=/work`,
+      ...[...Object.keys(pg), 'DATABASE_URL', 'UPLOAD_DIR', 'BACKUP_WORK_DIR', 'BACKUP_MAX_BYTES'].flatMap(key => ['-e', key]),
+      image, 'snapshot'], { env, stdio: ['ignore', 'inherit', 'ignore'], timeout: 125 * 60 * 1000, killSignal: 'SIGKILL' });
+    if (result.error || result.status !== 0) fail('Coordinated backup failed.');
+  } finally {
+    // A killed Docker client does not necessarily stop its container.
+    spawnSync('docker', ['rm', '-f', name], { stdio: 'ignore', timeout: 30000 });
+  }
 }
 
 function privateFile(path, read = false) {
@@ -148,7 +184,7 @@ function runRestic(args, env) {
 }
 
 async function verifyArchive(archive) {
-  if (!isAbsolute(archive) || !/\/tappix-[A-Za-z0-9-]+\.dump$/.test(archive)) fail('Invalid offsite archive path.');
+  if (!isAbsolute(archive) || !/\/tappix-[A-Za-z0-9-]+\.(dump|tar)$/.test(archive)) fail('Invalid offsite archive path.');
   const handles = [];
   try {
     for (const path of [archive, `${archive}.sha256`]) {
@@ -204,7 +240,9 @@ export async function offsite(mode, configPath, archive) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   // Do not print raw exception messages: dependency errors may contain credentials.
-  if (process.argv[2] === 'dump' && process.argv.length === 3) {
+  if (process.argv[2] === 'bundle' && process.argv.length === 4) {
+    try { dumpBundle(process.argv[3]); } catch { console.error('Coordinated backup failed.'); process.exitCode = 1; }
+  } else if (process.argv[2] === 'dump' && process.argv.length === 3) {
     try { dumpDatabase(); } catch { console.error('PostgreSQL dump failed.'); process.exitCode = 1; }
   } else {
     offsite(...process.argv.slice(2)).catch(() => {

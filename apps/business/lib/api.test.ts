@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { OFFLINE_MESSAGE, api, assetUrlFrom, checkApiCompatibility, logout } from "./api";
+import { OFFLINE_MESSAGE, api, assetUrlFrom, checkApiCompatibility, logout, revokeSession } from "./api";
 
 describe("assetUrlFrom", () => {
   // Uploaded files come back as absolute paths under /api/v1.
@@ -41,6 +41,7 @@ describe("api", () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
@@ -97,9 +98,97 @@ describe("api", () => {
   test("logout replaces the authenticated history entry with the login page", async () => {
     const replace = vi.fn();
     vi.stubGlobal("window", { location: { replace } });
-    vi.mocked(fetch).mockResolvedValue(jsonResponse({ success: true }));
+    vi.mocked(fetch).mockResolvedValue(jsonResponse({ success: true, data: { loggedOut: true } }));
     await logout();
     expect(replace).toHaveBeenCalledWith("/login");
+  });
+
+  test.each([
+    ["network", () => Promise.reject(new TypeError("Failed to fetch")), OFFLINE_MESSAGE],
+    ["HTTP 503", () => Promise.resolve(jsonResponse({ success: false }, 503)), "Не удалось выйти"],
+    ["HTTP 401", () => Promise.resolve(jsonResponse({ success: false }, 401)), "Не удалось выйти"],
+    ["HTTP 403", () => Promise.resolve(jsonResponse({ success: false }, 403)), "Не удалось выйти"],
+    ["HTTP error with success body", () => Promise.resolve(jsonResponse({ success: true, data: { loggedOut: true } }, 500)), "Не удалось выйти"],
+    ["failed envelope", () => Promise.resolve(jsonResponse({ success: false })), "Не удалось выйти"],
+    ["missing revocation confirmation", () => Promise.resolve(jsonResponse({ success: true })), "Не удалось выйти"],
+    ["HTML response", () => Promise.resolve(new Response("<html>Unavailable</html>")), "Не удалось выйти"],
+  ])("logout does not navigate on %s and can be retried", async (_name, response, message) => {
+    const replace = vi.fn();
+    vi.stubGlobal("window", { location: { replace } });
+    vi.mocked(fetch).mockImplementationOnce(response);
+
+    await expect(logout()).rejects.toThrow(message);
+    expect(replace).not.toHaveBeenCalled();
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    vi.mocked(fetch).mockResolvedValue(jsonResponse({ success: true, data: { loggedOut: true } }));
+    await logout();
+    expect(replace).toHaveBeenCalledExactlyOnceWith("/login");
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  test("logout waits for revocation before replacing the authenticated page", async () => {
+    const replace = vi.fn();
+    vi.stubGlobal("window", { location: { replace } });
+    let release!: (response: Response) => void;
+    vi.mocked(fetch).mockReturnValue(new Promise(resolve => { release = resolve; }));
+
+    const pending = logout();
+    expect(replace).not.toHaveBeenCalled();
+    release(jsonResponse({ success: true, data: { loggedOut: true } }));
+    await pending;
+    expect(replace).toHaveBeenCalledExactlyOnceWith("/login");
+  });
+
+  test.each(["business", "platform", "guest"] as const)("revokes only the %s audience with its CSRF token", async audience => {
+    const replace = vi.fn();
+    vi.stubGlobal("window", { location: { replace } });
+    const cookies = ["tappix_csrf", "tappix_platform_csrf", "tappix_guest_csrf"];
+    cookies.forEach(name => { document.cookie = `${name}=${name}-token; path=/`; });
+    vi.mocked(fetch).mockResolvedValue(jsonResponse({ success: true, data: { loggedOut: true } }));
+    try {
+      if (audience === "guest") await revokeSession(audience);
+      else await logout(audience);
+      const cookie = audience === "business" ? "tappix_csrf" : `tappix_${audience}_csrf`;
+      expect(fetch).toHaveBeenCalledExactlyOnceWith(
+        expect.stringMatching(new RegExp(`/auth/logout${audience === "business" ? "" : `\\?aud=${audience}`}$`)),
+        expect.objectContaining({ method: "POST", credentials: "include", headers: { "X-CSRF-Token": `${cookie}-token` } }),
+      );
+      if (audience === "guest") expect(replace).not.toHaveBeenCalled();
+      else expect(replace).toHaveBeenCalledExactlyOnceWith("/login");
+    } finally {
+      cookies.forEach(name => { document.cookie = `${name}=; Max-Age=0; path=/`; });
+    }
+  });
+
+  test.each(["request", "body"])("logout aborts a hung %s and permits retry without navigating", async phase => {
+    vi.useFakeTimers();
+    const replace = vi.fn();
+    vi.stubGlobal("window", { location: { replace } });
+    let signal: AbortSignal | undefined;
+    vi.mocked(fetch).mockImplementationOnce((_input, init) => {
+      signal = init?.signal ?? undefined;
+      const aborted = new Promise<never>((_resolve, reject) => {
+        signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
+      });
+      if (phase === "request") return aborted;
+      const response = new Response();
+      vi.spyOn(response, "json").mockImplementation(() => aborted);
+      return Promise.resolve(response);
+    });
+    const outcome = vi.fn();
+    const pending = logout().then(() => outcome("success"), error => outcome(error.message));
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(signal?.aborted).toBe(true);
+    expect(outcome).toHaveBeenCalledWith("Сервер не подтвердил выход вовремя. Повторите попытку.");
+    expect(replace).not.toHaveBeenCalled();
+    await pending;
+    expect(vi.getTimerCount()).toBe(0);
+
+    vi.mocked(fetch).mockResolvedValue(jsonResponse({ success: true, data: { loggedOut: true } }));
+    await logout();
+    expect(replace).toHaveBeenCalledExactlyOnceWith("/login");
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   test("shares one refresh across simultaneous expired requests", async () => {

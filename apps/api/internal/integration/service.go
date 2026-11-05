@@ -15,6 +15,8 @@ import (
 
 var nonPhoneDigits = regexp.MustCompile(`\D`)
 
+var ErrSubscriptionInactive = errors.New("subscription is inactive")
+
 type Service struct {
 	db *pgxpool.Pool
 }
@@ -95,6 +97,15 @@ func (s *Service) Ingest(ctx context.Context, in CanonicalTransaction) (IngestRe
 		return IngestResult{}, err
 	}
 	defer tx.Rollback(ctx)
+	var subscriptionActive bool
+	if err = tx.QueryRow(ctx, `SELECT coalesce((SELECT status IN('trial','active','past_due')
+		AND (status='past_due' OR current_period_ends_at IS NULL OR current_period_ends_at>now())
+		FROM subscriptions WHERE company_id=$1 ORDER BY created_at DESC,id DESC LIMIT 1),false)`, in.CompanyID).Scan(&subscriptionActive); err != nil {
+		return IngestResult{}, err
+	}
+	if !subscriptionActive {
+		return IngestResult{}, ErrSubscriptionInactive
+	}
 	var connectionValid bool
 	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM integration_connections WHERE id=$1 AND company_id=$2 AND deleted_at IS NULL AND status<>'disabled')`, in.ConnectionID, in.CompanyID).Scan(&connectionValid); err != nil {
 		return IngestResult{}, err
@@ -130,6 +141,13 @@ func (s *Service) Ingest(ctx context.Context, in CanonicalTransaction) (IngestRe
 	}
 	var campaign any
 	if in.CampaignID != "" {
+		var campaignValid bool
+		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM marketing_campaigns WHERE id=$1 AND company_id=$2)`, in.CampaignID, in.CompanyID).Scan(&campaignValid); err != nil {
+			return IngestResult{}, err
+		}
+		if !campaignValid {
+			return IngestResult{}, errors.New("campaign does not belong to tenant")
+		}
 		campaign = in.CampaignID
 	}
 	metadata, _ := json.Marshal(in.Metadata)
@@ -276,6 +294,15 @@ func (s *Service) Refund(ctx context.Context, in RefundInput) (RefundResult, err
 		return RefundResult{}, err
 	}
 	defer tx.Rollback(ctx)
+	var subscriptionActive bool
+	if err = tx.QueryRow(ctx, `SELECT coalesce((SELECT status IN('trial','active','past_due')
+		AND (status='past_due' OR current_period_ends_at IS NULL OR current_period_ends_at>now())
+		FROM subscriptions WHERE company_id=$1 ORDER BY created_at DESC,id DESC LIMIT 1),false)`, in.CompanyID).Scan(&subscriptionActive); err != nil {
+		return RefundResult{}, err
+	}
+	if !subscriptionActive {
+		return RefundResult{}, ErrSubscriptionInactive
+	}
 	var provider, connectionID, currency, customerID, branchID string
 	var netAmount float64
 	var sandbox bool

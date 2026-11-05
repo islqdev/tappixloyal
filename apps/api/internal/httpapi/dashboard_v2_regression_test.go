@@ -35,7 +35,7 @@ func dashboardRegressionDB(t *testing.T, tracer pgx.QueryTracer) *pgxpool.Pool {
 	cfg.MaxConns = 1
 	cfg.ConnConfig.Tracer = tracer
 	cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
-		for _, table := range []string{"visits", "customers", "customer_rewards", "loyalty_rules", "branches", "users", "devices", "company_settings", "reward_definitions", "bonus_ledger"} {
+		for _, table := range []string{"companies", "visits", "customers", "customer_rewards", "loyalty_rules", "branches", "users", "devices", "company_settings", "reward_definitions", "reward_rules", "bonus_ledger"} {
 			if _, err := conn.Exec(ctx, "CREATE TEMP TABLE "+table+" (LIKE public."+table+" INCLUDING DEFAULTS)"); err != nil {
 				return err
 			}
@@ -49,6 +49,9 @@ func dashboardRegressionDB(t *testing.T, tracer pgx.QueryTracer) *pgxpool.Pool {
 		t.Fatal(err)
 	}
 	t.Cleanup(db.Close)
+	// Dashboard dates now come from the company, and readiness reads reward rules.
+	// Use UTC explicitly so these fixtures do not depend on the process timezone.
+	dashboardExec(t, db, `INSERT INTO companies(id,name,slug,timezone) VALUES($1,'Dashboard fixture','dashboard-fixture','UTC')`, dashboardTenant)
 	return db
 }
 
@@ -69,7 +72,7 @@ func dashboardRequest(db *pgxpool.Pool, tenant, query string) *httptest.Response
 
 func TestDashboardPostgresTrendMatchesKPI(t *testing.T) {
 	db := dashboardRegressionDB(t, nil)
-	now := time.Now()
+	now := time.Now().UTC()
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 	dashboardExec(t, db, `INSERT INTO branches(id,company_id,name,address) VALUES($1,$3,'A','Test'),($2,$3,'B','Test')`, dashboardBranchA, dashboardBranchB, dashboardTenant)
 	dashboardExec(t, db, `INSERT INTO customers(id,company_id,first_name,phone,created_at) VALUES($1,$2,'Test','+77000000001',$3)`, dashboardCustomer, dashboardTenant, today)
@@ -127,7 +130,9 @@ func TestDashboardPostgresTrendMatchesKPI(t *testing.T) {
 				want, wantPrevious := 0, 0
 				byDate := map[string]int{}
 				for _, v := range visits {
-					if v.tenant != dashboardTenant || v.reversed || (branch != "" && v.branch != branch) {
+					// Both endpoints cap visits at their snapshot, even when the
+					// calendar interval includes a future timestamp later today.
+					if v.tenant != dashboardTenant || v.reversed || v.at.After(now) || (branch != "" && v.branch != branch) {
 						continue
 					}
 					if !v.at.Before(start) && v.at.Before(end) {

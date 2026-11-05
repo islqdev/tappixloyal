@@ -4,8 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"net/http"
-	"os"
-	"strconv"
 	"strings"
 	"time"
 
@@ -72,7 +70,7 @@ func (a *api) createCampaign(w http.ResponseWriter, r *http.Request) {
 		fail(w, 503, "TELEGRAM_UNAVAILABLE", "Telegram пока не настроен")
 		return
 	}
-	if strings.TrimSpace(in.Name) == "" || strings.TrimSpace(in.Subject) == "" || strings.ContainsAny(in.Subject, "\r\n") || strings.TrimSpace(in.Body) == "" || !validSegment(in.Segment) {
+	if strings.TrimSpace(in.Name) == "" || !validMailHeaderValue(strings.TrimSpace(in.Subject)) || strings.TrimSpace(in.Body) == "" || !validSegment(in.Segment) {
 		fail(w, 422, "VALIDATION_ERROR", "Заполните название, тему, сообщение и сегмент")
 		return
 	}
@@ -146,9 +144,9 @@ func (a *api) previewCampaign(w http.ResponseWriter, r *http.Request) {
 }
 func (a *api) sendCampaign(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	var subject, body, status, holdoutSeed, channel, companyName string
+	var status, holdoutSeed, channel string
 	var holdoutPercent int
-	if a.db.QueryRow(r.Context(), `SELECT c.subject,c.body,c.status,c.holdout_percent,c.holdout_seed,c.channel,co.name FROM marketing_campaigns c JOIN companies co ON co.id=c.company_id WHERE c.company_id=$1 AND c.id=$2`, companyID(r), id).Scan(&subject, &body, &status, &holdoutPercent, &holdoutSeed, &channel, &companyName) != nil {
+	if a.db.QueryRow(r.Context(), `SELECT c.status,c.holdout_percent,c.holdout_seed,c.channel FROM marketing_campaigns c WHERE c.company_id=$1 AND c.id=$2`, companyID(r), id).Scan(&status, &holdoutPercent, &holdoutSeed, &channel) != nil {
 		fail(w, 404, "CAMPAIGN_NOT_FOUND", "Кампания не найдена")
 		return
 	}
@@ -173,51 +171,42 @@ func (a *api) sendCampaign(w http.ResponseWriter, r *http.Request) {
 		fail(w, 409, "AUDIENCE_EMPTY", "В выбранном сегменте нет клиентов с подключённым каналом")
 		return
 	}
-	_, _ = a.db.Exec(r.Context(), `UPDATE marketing_campaigns SET status='sending',audience_count=$3 WHERE company_id=$1 AND id=$2`, companyID(r), id, len(audience))
-	sent, failed := 0, 0
+	tx, err := a.db.Begin(r.Context())
+	if err != nil {
+		fail(w, 503, "CAMPAIGN_UNAVAILABLE", "Не удалось начать отправку")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	claimed, err := tx.Exec(r.Context(), `UPDATE marketing_campaigns SET status='sending',audience_count=$3,sent_count=0,failed_count=0,sent_at=NULL WHERE company_id=$1 AND id=$2 AND status='draft'`, companyID(r), id, len(audience))
+	if err != nil {
+		fail(w, 503, "CAMPAIGN_UNAVAILABLE", "Не удалось начать отправку")
+		return
+	}
+	if claimed.RowsAffected() != 1 {
+		fail(w, 409, "CAMPAIGN_ALREADY_SENT", "Кампания уже отправлялась")
+		return
+	}
 	holdout := 0
 	for _, x := range audience {
+		recipientStatus, group := "queued", "treatment"
 		if campaignHoldout(holdoutSeed, x["id"], holdoutPercent) {
 			holdout++
-			_, _ = a.db.Exec(r.Context(), `INSERT INTO campaign_recipients(company_id,campaign_id,customer_id,recipient,status,experiment_group) VALUES($1,$2,$3,$4,'held_out','holdout') ON CONFLICT(campaign_id,customer_id) DO NOTHING`, companyID(r), id, x["id"], x["recipient"])
-			continue
+			recipientStatus, group = "held_out", "holdout"
 		}
-		personal := strings.ReplaceAll(body, "{{name}}", x["name"])
-		var e error
-		if channel == "telegram" {
-			var chatID int64
-			chatID, e = strconv.ParseInt(x["recipient"], 10, 64)
-			if e == nil {
-				e = telegramSendMessage(r.Context(), telegramAPIBase, os.Getenv("TELEGRAM_BOT_TOKEN"), chatID, companyName+"\n"+subject+"\n\n"+personal, nil)
-			}
-			select {
-			case <-time.After(40 * time.Millisecond):
-			case <-r.Context().Done():
-				return
-			}
-		} else {
-			e = sendEmailWithTimeout(r.Context(), x["recipient"], subject, personal)
+		if _, err = tx.Exec(r.Context(), `INSERT INTO campaign_recipients(company_id,campaign_id,customer_id,recipient,status,experiment_group,available_at)
+			VALUES($1,$2,$3,$4,$5,$6,now())
+			ON CONFLICT(campaign_id,customer_id) DO UPDATE SET recipient=excluded.recipient,status=excluded.status,
+			experiment_group=excluded.experiment_group,error=NULL,sent_at=NULL,attempts=0,available_at=now(),started_at=NULL`,
+			companyID(r), id, x["id"], x["recipient"], recipientStatus, group); err != nil {
+			fail(w, 503, "CAMPAIGN_UNAVAILABLE", "Не удалось поставить рассылку в очередь")
+			return
 		}
-		recipientStatus, errorText := "sent", ""
-		var sentAt any = time.Now()
-		if e != nil {
-			recipientStatus = "failed"
-			errorText = e.Error()
-			sentAt = nil
-			failed++
-		} else {
-			sent++
-		}
-		_, _ = a.db.Exec(r.Context(), `INSERT INTO campaign_recipients(company_id,campaign_id,customer_id,recipient,status,error,sent_at,experiment_group) VALUES($1,$2,$3,$4,$5,nullif($6,''),$7,'treatment') ON CONFLICT(campaign_id,customer_id) DO UPDATE SET status=excluded.status,error=excluded.error,sent_at=excluded.sent_at`, companyID(r), id, x["id"], x["recipient"], recipientStatus, errorText, sentAt)
 	}
-	final := "sent"
-	if failed > 0 && sent > 0 {
-		final = "partial"
-	} else if failed > 0 {
-		final = "failed"
+	if err = tx.Commit(r.Context()); err != nil {
+		fail(w, 503, "CAMPAIGN_UNAVAILABLE", "Не удалось поставить рассылку в очередь")
+		return
 	}
-	_, _ = a.db.Exec(r.Context(), `UPDATE marketing_campaigns SET status=$3,sent_count=$4,failed_count=$5,sent_at=now() WHERE company_id=$1 AND id=$2`, companyID(r), id, final, sent, failed)
-	write(w, 200, envelope{Success: true, Data: map[string]any{"status": final, "audience": len(audience), "sent": sent, "failed": failed, "holdout": holdout}})
+	write(w, http.StatusAccepted, envelope{Success: true, Data: map[string]any{"status": "sending", "audience": len(audience), "queued": len(audience) - holdout, "holdout": holdout}})
 }
 
 func campaignHoldout(seed, customerID string, percent int) bool {

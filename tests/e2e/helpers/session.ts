@@ -55,9 +55,13 @@ export async function registerCustomer(page: Page) {
 }
 
 export async function loginAsOwner(page: Page) {
+  await loginWithCredentials(page, OWNER_EMAIL, OWNER_PASSWORD);
+}
+
+export async function loginWithCredentials(page: Page, email: string, password: string) {
   await page.goto("/login");
-  await page.getByLabel("Email").fill(OWNER_EMAIL);
-  await page.locator('input[name="password"]').fill(OWNER_PASSWORD);
+  await page.getByLabel("Email").fill(email);
+  await page.locator('input[name="password"]').fill(password);
   const login = await authRequest(async () => {
     const response = page.waitForResponse(response => response.url().endsWith("/api/v1/auth/login") && response.request().method() === "POST");
     await page.getByRole("button", { name: /^(Войти|Продолжить|Войти в кабинет)$/ }).click();

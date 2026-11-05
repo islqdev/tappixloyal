@@ -15,7 +15,20 @@ case "$*" in
 esac
 cat >> "$FAKE_LOG"
 `, { mode: 0o700 });
-  writeFileSync(join(dir, 'curl'), '#!/bin/sh\necho "{}"\n', { mode: 0o700 });
+  writeFileSync(join(dir, 'curl'), `#!/bin/sh
+cookie_file=
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "-c" ]; then
+    shift
+    cookie_file=$1
+  fi
+  shift
+done
+if [ -n "$cookie_file" ]; then
+  printf '%s\\n' 'localhost FALSE / FALSE 0 tappix_access fake-token' > "$cookie_file"
+fi
+echo "{}"
+`, { mode: 0o700 });
   writeFileSync(join(dir, 'jq'), '#!/bin/sh\n[ "$FAKE_FAIL" != 1 ] || exit 1\necho fake-token\n', { mode: 0o700 });
   const result = spawnSync('sh', ['infrastructure/scripts/deterministic-analytics-test.sh'], {
     encoding: 'utf8', env: { ...process.env, PATH: `${dir}:${process.env.PATH}`,

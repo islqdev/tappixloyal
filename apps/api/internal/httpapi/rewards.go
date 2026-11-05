@@ -154,6 +154,28 @@ func normalizeDefinition(in *rewardDefinitionInput) error {
 	}
 	return nil
 }
+
+func (a *api) rewardBranchesValid(r *http.Request, branchIDs []string) bool {
+	var valid bool
+	err := a.db.QueryRow(r.Context(), `SELECT NOT EXISTS(
+		SELECT 1 FROM unnest($2::uuid[]) requested(id)
+		WHERE NOT EXISTS(SELECT 1 FROM branches b WHERE b.company_id=$1 AND b.id=requested.id AND b.is_active AND b.deleted_at IS NULL)
+	)`, companyID(r), branchIDs).Scan(&valid)
+	return err == nil && valid
+}
+
+func rewardBranchAllowed(branchIDs []string, branch string) bool {
+	if len(branchIDs) == 0 {
+		return true
+	}
+	for _, allowed := range branchIDs {
+		if allowed == branch {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *api) createRewardDefinition(w http.ResponseWriter, r *http.Request) {
 	var in rewardDefinitionInput
 	if !decode(w, r, &in) {
@@ -161,6 +183,10 @@ func (a *api) createRewardDefinition(w http.ResponseWriter, r *http.Request) {
 	}
 	if normalizeDefinition(&in) != nil {
 		fail(w, 422, "VALIDATION_ERROR", "Проверьте параметры награды")
+		return
+	}
+	if !a.rewardBranchesValid(r, in.BranchIDs) {
+		fail(w, 422, "REWARD_BRANCH_INVALID", "Один из филиалов не принадлежит компании")
 		return
 	}
 	active := true
@@ -184,6 +210,10 @@ func (a *api) updateRewardDefinition(w http.ResponseWriter, r *http.Request) {
 		fail(w, 422, "VALIDATION_ERROR", "Проверьте параметры награды")
 		return
 	}
+	if !a.rewardBranchesValid(r, in.BranchIDs) {
+		fail(w, 422, "REWARD_BRANCH_INVALID", "Один из филиалов не принадлежит компании")
+		return
+	}
 	active := true
 	if in.Active != nil {
 		active = *in.Active
@@ -205,7 +235,7 @@ func (a *api) deleteRewardDefinition(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *api) listRewardRules(w http.ResponseWriter, r *http.Request) {
-	rows, err := a.db.Query(r.Context(), `SELECT rr.id,rr.definition_id,rd.name,rr.event_type,rr.threshold,rr.progress_mode,rr.priority,rr.is_active,rr.created_at FROM reward_rules rr JOIN reward_definitions rd ON rd.id=rr.definition_id WHERE rr.company_id=$1 ORDER BY rr.priority,rr.created_at`, companyID(r))
+	rows, err := a.db.Query(r.Context(), `SELECT rr.id,rr.definition_id,rd.name,rr.event_type,rr.threshold,rr.progress_mode,rr.priority,rr.is_active,rr.created_at FROM reward_rules rr JOIN reward_definitions rd ON rd.id=rr.definition_id AND rd.company_id=rr.company_id WHERE rr.company_id=$1 ORDER BY rr.priority,rr.created_at`, companyID(r))
 	if err != nil {
 		fail(w, 500, "DATABASE_ERROR", "Не удалось загрузить правила")
 		return
@@ -271,7 +301,14 @@ func (a *api) updateRewardRule(w http.ResponseWriter, r *http.Request) {
 	if in.Active != nil {
 		active = *in.Active
 	}
-	tag, err := a.db.Exec(r.Context(), `UPDATE reward_rules SET definition_id=$3,event_type=$4,threshold=$5,progress_mode=$6,priority=$7,is_active=$8,updated_at=now() WHERE company_id=$1 AND id=$2`, companyID(r), r.PathValue("id"), in.DefinitionID, in.EventType, in.Threshold, in.ProgressMode, in.Priority, active)
+	var definitionAvailable bool
+	err := a.db.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM reward_definitions WHERE company_id=$1 AND id=$2 AND deleted_at IS NULL)`, companyID(r), in.DefinitionID).Scan(&definitionAvailable)
+	if err != nil || !definitionAvailable {
+		fail(w, 422, "REWARD_RULE_INVALID", "Проверьте правило и награду")
+		return
+	}
+	// Recheck the definition in the mutation as well as the validation query.
+	tag, err := a.db.Exec(r.Context(), `UPDATE reward_rules rr SET definition_id=$3,event_type=$4,threshold=$5,progress_mode=$6,priority=$7,is_active=$8,updated_at=now() FROM reward_definitions d WHERE rr.company_id=$1 AND rr.id=$2 AND d.id=$3 AND d.company_id=rr.company_id AND d.deleted_at IS NULL`, companyID(r), r.PathValue("id"), in.DefinitionID, in.EventType, in.Threshold, in.ProgressMode, in.Priority, active)
 	if err != nil || tag.RowsAffected() == 0 {
 		fail(w, 404, "REWARD_RULE_NOT_FOUND", "Правило не найдено")
 		return
@@ -428,8 +465,11 @@ func (a *api) transitionReward(w http.ResponseWriter, r *http.Request, target st
 	tenant := companyID(r)
 	claims := identity(r)
 	var customerID, status string
+	var rewardBranches []string
 	var expires, reservedUntil *time.Time
-	err = tx.QueryRow(r.Context(), `SELECT customer_id,status,expires_at,reserved_until FROM customer_rewards WHERE company_id=$1 AND id=$2 FOR UPDATE`, tenant, r.PathValue("id")).Scan(&customerID, &status, &expires, &reservedUntil)
+	err = tx.QueryRow(r.Context(), `SELECT cr.customer_id,cr.status,cr.expires_at,cr.reserved_until,coalesce(rd.branch_ids,'{}'::uuid[])
+		FROM customer_rewards cr LEFT JOIN reward_definitions rd ON rd.id=cr.definition_id AND rd.company_id=cr.company_id
+		WHERE cr.company_id=$1 AND cr.id=$2 FOR UPDATE OF cr`, tenant, r.PathValue("id")).Scan(&customerID, &status, &expires, &reservedUntil, &rewardBranches)
 	if err != nil {
 		fail(w, 404, "REWARD_NOT_FOUND", "Награда не найдена")
 		return
@@ -468,6 +508,10 @@ func (a *api) transitionReward(w http.ResponseWriter, r *http.Request, target st
 	eventBranch, branchErr := resolveEventBranch(r, tx, tenant, strings.TrimSpace(in.BranchID))
 	if branchErr != nil {
 		fail(w, 404, "BRANCH_NOT_FOUND", "Активный филиал не найден или недоступен сотруднику")
+		return
+	}
+	if (target == "reserved" || target == "redeemed") && !rewardBranchAllowed(rewardBranches, eventBranch) {
+		fail(w, 403, "REWARD_BRANCH_FORBIDDEN", "Награда недоступна в выбранном филиале")
 		return
 	}
 	var reservedAt, reservedTo, redeemedAt, cancelledAt any
@@ -543,8 +587,11 @@ func (a *api) transitionRewardDirect(w http.ResponseWriter, r *http.Request, tar
 	tenant := companyID(r)
 	claims := identity(r)
 	var customerID, status string
+	var rewardBranches []string
 	var expires, reserved *time.Time
-	if tx.QueryRow(r.Context(), `SELECT customer_id,status,expires_at,reserved_until FROM customer_rewards WHERE company_id=$1 AND id=$2 FOR UPDATE`, tenant, r.PathValue("id")).Scan(&customerID, &status, &expires, &reserved) != nil {
+	if tx.QueryRow(r.Context(), `SELECT cr.customer_id,cr.status,cr.expires_at,cr.reserved_until,coalesce(rd.branch_ids,'{}'::uuid[])
+		FROM customer_rewards cr LEFT JOIN reward_definitions rd ON rd.id=cr.definition_id AND rd.company_id=cr.company_id
+		WHERE cr.company_id=$1 AND cr.id=$2 FOR UPDATE OF cr`, tenant, r.PathValue("id")).Scan(&customerID, &status, &expires, &reserved, &rewardBranches) != nil {
 		fail(w, 404, "REWARD_NOT_FOUND", "Награда не найдена")
 		return
 	}
@@ -571,6 +618,10 @@ func (a *api) transitionRewardDirect(w http.ResponseWriter, r *http.Request, tar
 	eventBranch, branchErr := resolveEventBranch(r, tx, tenant, strings.TrimSpace(in.BranchID))
 	if branchErr != nil {
 		fail(w, 404, "BRANCH_NOT_FOUND", "Активный филиал не найден или недоступен сотруднику")
+		return
+	}
+	if (target == "reserved" || target == "redeemed") && !rewardBranchAllowed(rewardBranches, eventBranch) {
+		fail(w, 403, "REWARD_BRANCH_FORBIDDEN", "Награда недоступна в выбранном филиале")
 		return
 	}
 	reservedUntil := any(nil)

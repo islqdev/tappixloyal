@@ -58,7 +58,7 @@ func (a *api) saveReferralProgram(w http.ResponseWriter, r *http.Request) {
 func (a *api) referralAnalytics(w http.ResponseWriter, r *http.Request) {
 	var clicks, registrations, qualified, rewarded int
 	var revenue, rewards float64
-	_ = a.db.QueryRow(r.Context(), `SELECT count(*),count(*) FILTER(WHERE status IN('registered','qualified','reward_pending','rewarded')),count(*) FILTER(WHERE status IN('qualified','reward_pending','rewarded')),count(*) FILTER(WHERE status='rewarded'),coalesce(sum(t.net_amount),0)
+	_ = a.db.QueryRow(r.Context(), `SELECT count(*),count(*) FILTER(WHERE a.status IN('registered','qualified','reward_pending','rewarded')),count(*) FILTER(WHERE a.status IN('qualified','reward_pending','rewarded')),count(*) FILTER(WHERE a.status='rewarded'),coalesce(sum(t.net_amount),0)
 		FROM referral_attributions a LEFT JOIN sales_transactions t ON t.id=a.qualifying_transaction_id WHERE a.company_id=$1`, companyID(r)).Scan(&clicks, &registrations, &qualified, &rewarded, &revenue)
 	_ = a.db.QueryRow(r.Context(), `SELECT coalesce(sum(reward_value),0) FROM referral_rewards WHERE company_id=$1 AND status='issued'`, companyID(r)).Scan(&rewards)
 	rows, err := a.db.Query(r.Context(), `SELECT c.id,trim(c.first_name||' '||c.last_name),c.referral_code,count(a.id) FILTER(WHERE a.status IN('registered','qualified','reward_pending','rewarded')),count(a.id) FILTER(WHERE a.status='rewarded'),coalesce(sum(t.net_amount),0)

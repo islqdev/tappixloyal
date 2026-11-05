@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -14,6 +15,25 @@ import (
 )
 
 var errInvalidSession = errors.New("invalid session")
+
+// Keep wallet generations in the persisted record, never in the client JWT.
+type authSessionRecord struct {
+	sessionData
+	WalletBindings map[string]string `json:"walletBindings,omitempty"`
+}
+
+func (s authSessionRecord) validWalletBindings() bool {
+	return s.Role != "customer" || s.WalletProof == nil ||
+		(s.CredentialVersion != "" && s.WalletBindings[s.UserID] == s.CredentialVersion)
+}
+
+func authCredentialVersion(hash string, epoch int64) string {
+	return tokenHash("auth-epoch:" + strconv.FormatInt(epoch, 10) + ":" + hash)
+}
+
+func customerPINCredentialVersion(hash string) string {
+	return tokenHash("customer-pin:" + hash)
+}
 
 // Rotation and publication share one Redis operation: neither a competing
 // refresh nor revocation can leave a second live refresh credential.
@@ -80,17 +100,69 @@ func authAudience(role string) string {
 // Membership is authoritative for the selected workspace, which need not be
 // users.company_id. User status and platform privileges remain global.
 func (a *api) currentSessionIdentity(ctx context.Context, session sessionData) (string, string, error) {
+	if session.Role != "super_admin" {
+		expected, ok := session.CompanyEpochs[session.CompanyID]
+		if !ok {
+			return "", "", errInvalidSession
+		}
+		var epoch int64
+		if err := a.db.QueryRow(ctx, `SELECT auth_epoch FROM companies WHERE id=$1 AND status='active' AND deleted_at IS NULL`, session.CompanyID).Scan(&epoch); err != nil {
+			return "", "", err
+		}
+		if epoch != expected {
+			return "", "", errInvalidSession
+		}
+	}
 	if session.Role == "customer" {
 		var id string
-		err := a.db.QueryRow(ctx, `SELECT cu.id FROM customers cu JOIN companies c ON c.id=cu.company_id WHERE cu.id=$1 AND cu.company_id=$2 AND cu.deleted_at IS NULL AND c.status='active' AND c.deleted_at IS NULL`, session.UserID, session.CompanyID).Scan(&id)
-		return "customer", "", err
+		if session.WalletProof == nil {
+			var pinHash string
+			err := a.db.QueryRow(ctx, `SELECT cu.id,coalesce(cu.pin_hash,'') FROM customers cu JOIN companies c ON c.id=cu.company_id WHERE cu.id=$1 AND cu.company_id=$2 AND cu.deleted_at IS NULL AND c.status='active' AND c.deleted_at IS NULL`, session.UserID, session.CompanyID).Scan(&id, &pinHash)
+			if err != nil {
+				return "", "", err
+			}
+			version := customerPINCredentialVersion(pinHash)
+			if pinHash == "" || session.CredentialVersion == "" || session.CredentialVersion != version {
+				return "", "", errInvalidSession
+			}
+			return "customer", version, nil
+		}
+		if err := a.db.QueryRow(ctx, `SELECT cu.id FROM customers cu JOIN companies c ON c.id=cu.company_id WHERE cu.id=$1 AND cu.company_id=$2 AND cu.deleted_at IS NULL AND c.status='active' AND c.deleted_at IS NULL`, session.UserID, session.CompanyID).Scan(&id); err != nil {
+			return "", "", err
+		}
+		proof := session.WalletProof
+		var linkedAt time.Time
+		var err error
+		switch proof.Provider {
+		case "email":
+			err = a.db.QueryRow(ctx, `SELECT verified_at FROM customer_verified_emails WHERE company_id=$1 AND customer_id=$2 AND email=$3`, session.CompanyID, session.UserID, proof.Value).Scan(&linkedAt)
+		case "telegram":
+			telegramID, parseErr := strconv.ParseInt(proof.Value, 10, 64)
+			if parseErr != nil || telegramID <= 0 {
+				return "", "", errInvalidSession
+			}
+			err = a.db.QueryRow(ctx, `SELECT linked_at FROM telegram_customer_links WHERE company_id=$1 AND customer_id=$2 AND telegram_user_id=$3`, session.CompanyID, session.UserID, telegramID).Scan(&linkedAt)
+		default:
+			return "", "", errInvalidSession
+		}
+		if err != nil {
+			return "", "", err
+		}
+		// Pin the channel binding, not just its value: relinking the same
+		// address must not revive sessions issued before it was removed.
+		version := guestBindingVersion(proof, linkedAt)
+		if session.CredentialVersion != "" && session.CredentialVersion != version {
+			return "", "", errInvalidSession
+		}
+		return "customer", version, nil
 	}
 	var userRole, hash string
-	err := a.db.QueryRow(ctx, `SELECT role,password_hash FROM users WHERE id=$1 AND status='active' AND deleted_at IS NULL`, session.UserID).Scan(&userRole, &hash)
+	var epoch int64
+	err := a.db.QueryRow(ctx, `SELECT role,password_hash,auth_epoch FROM users WHERE id=$1 AND status='active' AND deleted_at IS NULL`, session.UserID).Scan(&userRole, &hash, &epoch)
 	if err != nil {
 		return "", "", err
 	}
-	version := tokenHash(hash)
+	version := authCredentialVersion(hash, epoch)
 	if session.CredentialVersion != "" && session.CredentialVersion != version {
 		return "", "", errInvalidSession
 	}
@@ -119,6 +191,9 @@ func (a *api) issueTokens(r *http.Request, userID, companyID, role string) (stri
 	session := sessionData{UserID: userID, CompanyID: companyID, Role: role}
 	if role == "customer" {
 		session.WalletProof, _ = r.Context().Value(authKey("guestWalletProof")).(*guestWalletProof)
+		if session.WalletProof == nil {
+			session.CredentialVersion, _ = r.Context().Value(authKey("credentialVersion")).(string)
+		}
 	}
 	parent := identity(r)
 	if parent.Subject != "" {
@@ -133,12 +208,30 @@ func (a *api) issueTokens(r *http.Request, userID, companyID, role string) (stri
 		if json.Unmarshal(raw, &source) != nil || source.UserID != userID || authAudience(source.Role) != authAudience(role) {
 			return "", "", errInvalidSession
 		}
+		if _, _, err := a.currentSessionIdentity(r.Context(), source); err != nil {
+			return "", "", err
+		}
 		session.CredentialVersion = source.CredentialVersion
 		r = r.WithContext(context.WithValue(r.Context(), authKey("parentSessionRaw"), string(raw)))
 	}
+	var epochErr error
+	session.CompanyEpochs, epochErr = a.captureCompanyEpochs(r.Context(), session)
+	if epochErr != nil {
+		return "", "", epochErr
+	}
+	if role == "customer" {
+		if expected, ok := r.Context().Value(authKey("guestLoginVersion")).(*guestLoginVersion); ok {
+			if expected == nil || expected.BindingVersion == "" || session.WalletProof == nil || session.CompanyEpochs[companyID] != expected.CompanyEpoch {
+				return "", "", errInvalidSession
+			}
+			// Identity validation and publication both recheck this original
+			// version instead of adopting a binding created after issuance.
+			session.CredentialVersion = expected.BindingVersion
+		}
+	}
 	if role != "customer" {
-		// Login pins the password that was actually checked, closing a concurrent
-		// password-reset/login race without adding a database column.
+		// Pin the password and MFA epoch checked at login, not a newer identity
+		// that could have changed while credentials were being verified.
 		if version, ok := r.Context().Value(authKey("credentialVersion")).(string); ok {
 			session.CredentialVersion = version
 		}
@@ -147,11 +240,43 @@ func (a *api) issueTokens(r *http.Request, userID, companyID, role string) (stri
 		if err != nil {
 			return "", "", err
 		}
+	} else {
+		var err error
+		_, session.CredentialVersion, err = a.currentSessionIdentity(r.Context(), session)
+		if err != nil {
+			return "", "", err
+		}
 	}
 	return a.publishSession(r, session, "", "")
 }
 
 func (a *api) publishSession(r *http.Request, session sessionData, oldHash, oldRaw string) (string, string, error) {
+	record := authSessionRecord{sessionData: session}
+	parentRaw, _ := r.Context().Value(authKey("parentSessionRaw")).(string)
+	if session.Role == "customer" && session.WalletProof != nil {
+		sourceRaw := oldRaw
+		if sourceRaw == "" {
+			sourceRaw = parentRaw
+		}
+		if sourceRaw != "" {
+			var source authSessionRecord
+			if json.Unmarshal([]byte(sourceRaw), &source) != nil || !source.validWalletBindings() {
+				return "", "", errInvalidSession
+			}
+			record.WalletBindings = source.WalletBindings
+		} else {
+			var err error
+			record.WalletBindings, err = a.captureGuestBindings(r.Context(), session.WalletProof)
+			if err != nil {
+				return "", "", err
+			}
+		}
+		// Also reject an anchor that changed between identity validation and
+		// snapshot capture. Refresh must never capture new generations.
+		if !record.validWalletBindings() {
+			return "", "", errInvalidSession
+		}
+	}
 	buf := make([]byte, 32)
 	if _, err := rand.Read(buf); err != nil {
 		return "", "", err
@@ -168,13 +293,13 @@ func (a *api) publishSession(r *http.Request, session sessionData, oldHash, oldR
 	if err != nil {
 		return "", "", err
 	}
-	raw, _ := json.Marshal(session)
+	record.sessionData = session
+	raw, _ := json.Marshal(record)
 	meta, _ := json.Marshal(map[string]any{"id": session.SessionID, "createdAt": time.Now().UTC(), "userAgent": r.UserAgent(), "ip": clientIP(r)})
 	ttl := 30 * 24 * time.Hour
 	if session.Role == "customer" {
 		ttl = 90 * 24 * time.Hour
 	}
-	parentRaw, _ := r.Context().Value(authKey("parentSessionRaw")).(string)
 	result, err := publishAuthSession.Run(r.Context(), a.redis, []string{"refresh:" + oldHash, "authsession:" + session.SessionID, "refresh:" + hash, "sessions:" + session.UserID, "sessionmeta:" + session.SessionID, "authsession:" + identity(r).SessionID, "authlogout:" + oldHash}, oldRaw, raw, meta, int64(ttl.Seconds()), session.SessionID, oldVersion, parentRaw).Int()
 	if err != nil {
 		return "", "", err
@@ -194,8 +319,15 @@ func (a *api) validateAccessSession(ctx context.Context, claims *tokenClaims) er
 	if err != nil {
 		return err
 	}
-	var session sessionData
-	if json.Unmarshal(raw, &session) != nil || session.UserID != claims.Subject || session.SessionID != claims.SessionID {
+	var record authSessionRecord
+	if json.Unmarshal(raw, &record) != nil || !record.validWalletBindings() {
+		return errInvalidSession
+	}
+	session := record.sessionData
+	if session.UserID != claims.Subject || session.SessionID != claims.SessionID {
+		return errInvalidSession
+	}
+	if session.CredentialVersion == "" {
 		return errInvalidSession
 	}
 	if claims.SupportSessionID != "" {
@@ -212,6 +344,7 @@ func (a *api) validateAccessSession(ctx context.Context, claims *tokenClaims) er
 	if claims.SupportSessionID == "" {
 		claims.Role = role
 		claims.WalletProof = session.WalletProof
+		claims.CompanyEpochs = session.CompanyEpochs
 	}
 	return nil
 }

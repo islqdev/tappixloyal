@@ -35,7 +35,7 @@ const dashboard = {
   onboarding: { program: true, reward: true, device: true, testCustomer: true, launched: true },
 };
 
-function respond(data = dashboard) {
+function respond(data: unknown = dashboard) {
   api.mockImplementation((path: string) =>
     path.startsWith("/branches") ? Promise.resolve([{ id: "b1", name: "Центр" }]) : Promise.resolve(data),
   );
@@ -104,6 +104,7 @@ describe("seriesFor", () => {
 describe("OverviewPage", () => {
   beforeEach(() => {
     api.mockReset();
+    window.history.replaceState(null, "", "/");
   });
 
   test("keeps four actual KPIs and owner actions above collapsed details", async () => {
@@ -116,6 +117,10 @@ describe("OverviewPage", () => {
     ]);
     expect(screen.getByRole("link", { name: "Открыть кассу" })).toHaveAttribute("href", "/scanner");
     expect(screen.getByRole("link", { name: "Результаты рассылок" })).toHaveAttribute("href", "/campaigns");
+    const attention = screen.getByRole("region", { name: "Требует внимания" });
+    expect(attention).toHaveTextContent("7 клиентов близки к награде");
+    expect(within(attention).getByRole("link", { name: /7 клиентов близки к награде/ })).toHaveAttribute("href", "/campaigns");
+    expect(attention.compareDocumentPosition(metrics) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const details = screen.getByText("Подробнее о бизнесе").closest("details")!;
     expect(details).not.toHaveAttribute("open");
     expect(within(details).getByText("Посещения по дням")).toBeInTheDocument();
@@ -140,7 +145,7 @@ describe("OverviewPage", () => {
     expect(screen.getByText("2 из 5 шагов выполнено")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Бизнес и программа" })).toHaveClass("is-current");
     expect(screen.getByRole("link", { name: "QR или NFC" })).toHaveClass("is-done");
-    expect(screen.queryByRole("region", { name: "Основные показатели" })).not.toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Основные показатели" })).toHaveTextContent("735");
   });
 
   test("a slower previous selection cannot overwrite the current period", async () => {
@@ -214,6 +219,38 @@ describe("OverviewPage", () => {
     expect(screen.getByText("30 сент.", { exact: true })).toBeInTheDocument();
     expect(screen.getByText("29 сент.", { exact: true })).toBeInTheDocument();
     expect(screen.queryByText("28 сент.", { exact: true })).not.toBeInTheDocument();
+  });
+
+  test.each([
+    ["Asia/Almaty", "2026-10-23T00:00:00+05:00", "2026-10-25T00:00:00+05:00", "2026-10-23", "2026-10-24", "2026-10-24T00:00:00+05:00", "23.10.2026 - 24.10.2026", "24 окт."],
+    ["Pacific/Kiritimati", "2026-10-23T00:00:00+14:00", "2026-10-25T00:00:00+14:00", "2026-10-23", "2026-10-24", "2026-10-24T00:00:00+14:00", "23.10.2026 - 24.10.2026", "24 окт."],
+    ["Pacific/Honolulu", "2026-10-23T00:00:00-10:00", "2026-10-25T00:00:00-10:00", "2026-10-23", "2026-10-24", "2026-10-24T00:00:00-10:00", "23.10.2026 - 24.10.2026", "24 окт."],
+    ["America/New_York", "2026-10-31T00:00:00-04:00", "2026-11-02T00:00:00-05:00", "2026-10-31", "2026-11-01", "2026-11-01T00:00:00-04:00", "31.10.2026 - 01.11.2026", "1 нояб."],
+  ])("uses the backend's inclusive calendar dates and %s timezone for period and chart", async (timezone, from, to, fromDate, toDate, lastBucket, dates, peakDay) => {
+    respond({
+      ...dashboard,
+      period: { label: "Период сервера", from, to, timezone, fromDate, toDate },
+      metrics: { ...dashboard.metrics, visits: 8 },
+      trend: [{ ...trend[0], date: from, visits: 2 }, { ...trend[1], date: lastBucket, visits: 6 }],
+    });
+    render(<OverviewPage />);
+    expect(await screen.findByLabelText("Период показателей")).toHaveTextContent(`Период сервера · ${dates} · ${timezone}`);
+    fireEvent.click(screen.getByText("Подробнее о бизнесе"));
+    expect(screen.getByText(`Пик 6 — ${peakDay}`)).toBeInTheDocument();
+  });
+
+  test("does not infer dates or a company timezone from a legacy response", async () => {
+    respond();
+    render(<OverviewPage />);
+    expect(await screen.findByLabelText("Период показателей")).toHaveTextContent("30 дней · Даты и часовой пояс недоступны");
+    expect(screen.getByText("735")).toBeInTheDocument();
+  });
+
+  test("unusable optional calendar metadata does not hide valid statistics", async () => {
+    respond({ ...dashboard, period: { ...dashboard.period, timezone: "Unknown/Timezone", fromDate: "2026-08-01", toDate: "2026-08-30" } });
+    render(<OverviewPage />);
+    expect(await screen.findByLabelText("Период показателей")).toHaveTextContent("Даты и часовой пояс недоступны");
+    expect(screen.getByText("735")).toBeInTheDocument();
   });
   test("KPI посещений и сумма дневного ряда описывают один период", async () => {
     const visits = trend.reduce((sum, point) => sum + point.visits, 0);
@@ -305,13 +342,89 @@ describe("OverviewPage", () => {
     expect(screen.getByText("Показатели всей компании")).toBeInTheDocument();
   });
 
-  test("до запуска показывает шаги, а не метрики нулями", async () => {
+  test("distinguishes period returning guests from lifetime loyalty and current reward progress", async () => {
+    respond();
+    render(<OverviewPage />);
+    expect(await screen.findByText("Вернувшиеся гости")).toHaveAttribute("title", "Гости с действительным посещением за период и действительным визитом до начала периода в любом филиале компании.");
+    fireEvent.click(screen.getByText("Подробнее о бизнесе"));
+    expect(screen.getByText("Повторные клиенты · за всё время")).toBeInTheDocument();
+    expect(screen.getByText("Наград использовано · за всё время")).toBeInTheDocument();
+    expect(screen.getByText("Среднее визитов · за всё время")).toBeInTheDocument();
+    expect(screen.getByText("Близко к награде · сейчас")).toBeInTheDocument();
+  });
+
+  test("keeps existing statistics and details visible alongside incomplete setup", async () => {
     respond({ ...dashboard, onboarding: { program: true, reward: false, device: false, testCustomer: false, launched: false } });
     render(<OverviewPage />);
 
     expect(await screen.findByText("Подготовьте программу к первому гостю")).toBeInTheDocument();
     expect(screen.getByText("1 из 5 шагов выполнено")).toBeInTheDocument();
-    expect(screen.queryByText("Посещения")).not.toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Основные показатели" })).toHaveTextContent("735");
+    fireEvent.click(screen.getByText("Подробнее о бизнесе"));
+    expect(screen.getByRole("heading", { name: "Посещения по дням" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "Награда" })).toHaveClass("is-current");
+    expect(screen.getByRole("link", { name: "Продолжить настройку" })).toHaveAttribute("href", "/loyalty");
+  });
+
+  test.each(["points", "discount"])("omits the inapplicable reward step for %s and retains statistics", async (loyaltyMode) => {
+    respond({ ...dashboard, onboarding: { loyaltyMode, rewardRequired: false, program: true, reward: true, device: false, testCustomer: true, launched: false } });
+    render(<OverviewPage />);
+    expect(await screen.findByText("2 из 4 шагов выполнено")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Награда" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "QR или NFC" })).toHaveClass("is-current");
+    expect(screen.getByRole("link", { name: "Продолжить настройку" })).toHaveAttribute("href", "/devices");
+    expect(screen.getByRole("region", { name: "Основные показатели" })).toHaveTextContent("735");
+  });
+
+  test.each(["stamps", "points", "discount"])("shows statistics for a backend-confirmed launched %s program", async (loyaltyMode) => {
+    respond({ ...dashboard, onboarding: { ...dashboard.onboarding, loyaltyMode, rewardRequired: loyaltyMode === "stamps" } });
+    render(<OverviewPage />);
+    expect(await screen.findByRole("region", { name: "Основные показатели" })).toHaveTextContent("735");
+    expect(screen.queryByText("Подготовьте программу к первому гостю")).not.toBeInTheDocument();
+  });
+
+  test("keeps historical statistics when a stamp reward is disabled", async () => {
+    respond({ ...dashboard, onboarding: { ...dashboard.onboarding, loyaltyMode: "stamps", rewardRequired: true, program: false, reward: false, launched: false } });
+    render(<OverviewPage />);
+    expect(await screen.findByText("2 из 5 шагов выполнено")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Награда" })).not.toHaveClass("is-done");
+    expect(screen.getByRole("region", { name: "Основные показатели" })).toHaveTextContent("735");
+  });
+
+  test.each([
+    ["Сегодня", "today"], ["7 дней", "week"], ["30 дней", "month"], ["Этот месяц", "this_month"],
+  ].flatMap(([label, period]) => [[label, period, ""], [label, period, "b1"]]))("opens analytics for %s (%s), branch %s", async (label, period, branch) => {
+    respond();
+    render(<OverviewPage />);
+    await screen.findByText("735");
+    fireEvent.click(screen.getByRole("radio", { name: label }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Филиал" }), { target: { value: branch } });
+    await screen.findByText("735");
+    fireEvent.click(screen.getByText("Подробнее о бизнесе"));
+    const link = screen.getByRole("link", { name: "Открыть аналитику" });
+    const url = new URL(link.getAttribute("href")!, window.location.origin);
+    expect(url.pathname).toBe("/analytics");
+    expect(url.searchParams.get("period")).toBe(period);
+    expect(url.searchParams.get("branchId")).toBe(branch || null);
+    expect(url.searchParams.has("branch")).toBe(false);
+  });
+
+  test("restores overview filters from its URL when returning from analytics", async () => {
+    respond();
+    const { unmount } = render(<OverviewPage />);
+    await screen.findByText("735");
+    fireEvent.click(screen.getByRole("radio", { name: "7 дней" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Филиал" }), { target: { value: "b1" } });
+    await screen.findByText("735");
+    expect(new URLSearchParams(window.location.search).get("period")).toBe("7d");
+    expect(new URLSearchParams(window.location.search).get("branch")).toBe("b1");
+    unmount();
+    api.mockClear();
+    render(<OverviewPage />);
+    await screen.findByText("735");
+    expect(screen.getByRole("radio", { name: "7 дней" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("combobox", { name: "Филиал" })).toHaveValue("b1");
+    expect(api.mock.calls.map(([path]) => path).filter((path) => path.startsWith("/dashboard"))).toEqual(["/dashboard?period=7d&branch=b1"]);
   });
 
   test("ошибка загрузки называет причину и даёт повтор", async () => {

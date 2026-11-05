@@ -169,7 +169,7 @@ func (a *api) createIntegrationConnection(w http.ResponseWriter, r *http.Request
 		for key, value := range in.Credentials {
 			plainCredentials[key] = strings.TrimSpace(fmt.Sprint(value))
 		}
-		adapter := posintegration.NewPosterAdapter(&http.Client{Timeout: 20 * time.Second}, envOr("POSTER_API_BASE_URL", "https://joinposter.com/api"))
+		adapter := posintegration.NewPosterAdapter(newWebhookClient(), envOr("POSTER_API_BASE_URL", "https://joinposter.com/api"))
 		locations, connectionErr := adapter.ListLocations(r.Context(), posintegration.Connection{Provider: "poster", Credentials: plainCredentials})
 		if connectionErr != nil {
 			fail(w, 422, "PROVIDER_AUTH_FAILED", "Poster не подтвердил подключение. Проверьте access token")
@@ -228,9 +228,19 @@ func (a *api) createInboundWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 	callbackURL := envOr("APP_URL", "http://localhost:8080") + "/api/v1/integrations/inbound/" + inboundKey
 	if provider == "poster" {
-		callbackURL = envOr("APP_URL", "http://localhost:8080") + "/api/v1/integrations/poster/" + inboundKey + "?secret=" + url.QueryEscape(secret)
+		callbackURL = posterCallbackURL(envOr("APP_URL", "http://localhost:8080"), id)
+		write(w, 201, envelope{Success: true, Data: map[string]any{
+			"id":     id,
+			"url":    callbackURL,
+			"notice": "URL содержит публичный идентификатор endpoint. Содержимое чека повторно проверяется через Poster API",
+		}})
+		return
 	}
 	write(w, 201, envelope{Success: true, Data: map[string]any{"id": id, "url": callbackURL, "secret": secret, "secretPrefix": secret[:8], "notice": "Секрет показывается только один раз"}})
+}
+
+func posterCallbackURL(appURL, endpointID string) string {
+	return strings.TrimRight(appURL, "/") + "/api/v1/integrations/poster/" + url.PathEscape(endpointID)
 }
 
 func (a *api) getInboundWebhook(w http.ResponseWriter, r *http.Request) {
@@ -256,17 +266,8 @@ func validateOutboundURL(ctx context.Context, rawURL string) error {
 	if err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" || parsed.User != nil {
 		return errors.New("outbound webhook must use a public HTTPS URL")
 	}
-	addresses, err := net.DefaultResolver.LookupIPAddr(ctx, parsed.Hostname())
-	if err != nil || len(addresses) == 0 {
-		return errors.New("outbound webhook host cannot be resolved")
-	}
-	for _, address := range addresses {
-		ip := address.IP
-		if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() {
-			return errors.New("outbound webhook cannot target a private address")
-		}
-	}
-	return nil
+	_, err = (outboundDialer{lookup: net.DefaultResolver.LookupIPAddr}).addresses(ctx, parsed.Hostname())
+	return err
 }
 
 func (a *api) createOutboundWebhook(w http.ResponseWriter, r *http.Request) {
@@ -312,6 +313,10 @@ func (a *api) integrationInboundWebhook(w http.ResponseWriter, r *http.Request) 
 	err = a.db.QueryRow(r.Context(), `SELECT w.id,w.company_id,w.connection_id,c.provider,w.encrypted_secret FROM webhook_endpoints w JOIN integration_connections c ON c.id=w.connection_id AND c.company_id=w.company_id WHERE w.inbound_key=$1 AND w.direction='inbound' AND w.status='active' AND w.deleted_at IS NULL`, r.PathValue("key")).Scan(&endpointID, &tenant, &connectionID, &provider, &encrypted)
 	if err != nil {
 		fail(w, 404, "WEBHOOK_NOT_FOUND", "Webhook не найден")
+		return
+	}
+	if !subscriptionAllowsMutations(r.Context(), a.db, tenant) {
+		fail(w, http.StatusPaymentRequired, "SUBSCRIPTION_EXPIRED", "Подписка завершена. Webhook временно не принимает операции")
 		return
 	}
 	secret, err := decryptIntegrationSecret(a.integrationKey, encrypted)

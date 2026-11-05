@@ -5,6 +5,16 @@ type Audience = "business" | "platform" | "guest";
 type RefreshState = { generation: number; pending?: Promise<boolean> };
 const states = new Map<string, RefreshState>();
 
+export async function drainResponse(response: Response) {
+  if (response.bodyUsed || !response.body) return;
+  try {
+    await response.arrayBuffer();
+  } catch {
+    // The caller already has the status it needs. Draining is best-effort so a
+    // disconnected response cannot replace the original authentication result.
+  }
+}
+
 // One rotation per audience. The generation also covers late 401 responses
 // that started before a completed refresh, not just overlapping refresh calls.
 export async function sessionFetch(base: string, path: string, init: RequestInit = {}, audience: Audience = "business"): Promise<Response> {
@@ -43,11 +53,14 @@ export async function sessionFetch(base: string, path: string, init: RequestInit
       const refreshed = await fetch(`${base}/auth/refresh${suffix}`, {
         method: "POST", credentials: "include", headers: csrfHeaders(audience),
       });
-      if (refreshed.ok) {
+      const refreshOK = refreshed.ok;
+      const refreshStatus = refreshed.status;
+      await drainResponse(refreshed);
+      if (refreshOK) {
         state.generation++;
         return true;
       }
-      if (refreshed.status === 401) return false;
+      if (refreshStatus === 401) return false;
       throw new Error("Обновление сессии временно недоступно. Повторите попытку.");
     };
     const rotateWithLock = async () => {

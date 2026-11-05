@@ -1,12 +1,13 @@
 "use client";
 import Image from "next/image";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Activity,
   BarChart3,
   Building2,
   CheckCircle2,
   ChevronRight,
+  CircleAlert,
   CircleDollarSign,
   Code2,
   CreditCard,
@@ -22,9 +23,9 @@ import {
 } from "lucide-react";
 import { CompanyProvisioningWizard } from "./company-provisioning-wizard";
 import { csrfHeaders } from "@/lib/csrf";
-import { API_URL as base } from "@/lib/api";
+import { API_URL as base, logout } from "@/lib/api";
 import { sessionFetch } from "@/lib/session-fetch";
-import { companyStatusLabel } from "@/lib/labels";
+import { companyStatusLabel, subscriptionStatusLabel } from "@/lib/labels";
 import { ResultNotice } from "./ui-system";
 import { PlatformActivity, type PlatformMode } from "./platform-activity";
 import { PlatformAttention } from "./platform-attention";
@@ -39,12 +40,18 @@ type Company = {
   status: string;
   customers: number;
   plan: string;
+  subscriptionStatus?: string;
+  periodEndsAt?: string | null;
 };
 type Stats = {
   companies: number;
   customers: number;
   activeSubscriptions: number;
   monthlyRevenue: number;
+  monthlyRevenueCurrency?: string;
+  revenueBasis?: string;
+  monthlyRevenueByCurrency?: Record<string, number>;
+  monthlyRevenueExcludedSubscriptions?: number;
 };
 type PlatformPlan = {
   code: string;
@@ -69,6 +76,101 @@ const nav = [
   ["developer", Code2, "API и логи"],
   ["settings", Settings, "Настройки"],
 ] as const;
+
+function FounderOverview({
+  stats,
+  companies,
+  onOpen,
+  onShowCompanies,
+}: {
+  stats: Stats;
+  companies: Company[];
+  onOpen: (companyId: string) => void;
+  onShowCompanies: () => void;
+}) {
+  const activeCompanies = companies.filter(company => company.status === "active").length;
+  const needsAttention = companies.filter(company =>
+    company.status !== "active" || !["active", "trial"].includes(company.subscriptionStatus || ""),
+  ).length;
+  const activeShare = stats.companies > 0 ? Math.round((activeCompanies / stats.companies) * 100) : 0;
+  const leaders = [...companies]
+    .sort((left, right) => right.customers - left.customers || left.name.localeCompare(right.name, "ru"))
+    .slice(0, 8);
+  const metrics = [
+    ["Всего компаний", stats.companies, "Подключены к платформе", Building2],
+    ["Активные компании", activeCompanies, "Могут работать сейчас", CheckCircle2],
+    ["Гости во всех компаниях", stats.customers, "Карты в базе платформы", Users],
+    ["Активные подписки", stats.activeSubscriptions, "Действуют сейчас", CreditCard],
+    ["Требуют внимания", needsAttention, "Статус или доступ нужно проверить", CircleAlert],
+  ] as const;
+
+  return (
+    <div className={styles.founderOverview}>
+      <section className={styles.commandHero} aria-label="Краткое состояние платформы">
+        <div className={styles.commandCopy}>
+          <span><i aria-hidden="true" /> Данные обновлены</span>
+          <h2>Платформа под контролем</h2>
+          <p>Сначала проверьте доступ компаний, затем переходите к росту и подпискам.</p>
+        </div>
+        <div className={styles.commandFacts}>
+          <div><span>Активны</span><strong>{activeShare}%</strong></div>
+          <div><span>Нужна проверка</span><strong>{needsAttention.toLocaleString("ru-RU")}</strong></div>
+          <button type="button" onClick={onShowCompanies}>Открыть компании <ChevronRight aria-hidden="true" /></button>
+        </div>
+      </section>
+
+      <section className={styles.summary} aria-label="Состояние платформы">
+        <div className={styles.sectionHeading}>
+          <div>
+            <span>СВОДКА</span>
+            <h2>Состояние платформы</h2>
+            <p>Главные показатели в одном рабочем поле</p>
+          </div>
+        </div>
+        <div className={styles.summaryGrid}>
+          {metrics.map(([label, value, hint, Icon]) => (
+            <article key={label}>
+              <Icon aria-hidden="true" />
+              <p>{label}</p>
+              <strong>{value.toLocaleString("ru-RU")}</strong>
+              <small>{hint}</small>
+            </article>
+          ))}
+        </div>
+      </section>
+
+      <section className={styles.companyLeaders} aria-label="Компании по числу гостей">
+        <div className={styles.sectionHeading}>
+          <div>
+            <span>КОМПАНИИ</span>
+            <h2>Где больше всего гостей</h2>
+            <p>Тариф, доступ и размер клиентской базы в одной таблице</p>
+          </div>
+        </div>
+        {leaders.length ? (
+          <div className={styles.tableScroll}>
+            <table>
+              <thead><tr><th>Компания</th><th>Гости</th><th>Тариф</th><th>Доступ</th><th>Действует до</th><th><span className={styles.srOnly}>Действия</span></th></tr></thead>
+              <tbody>
+                {leaders.map(company => (
+                  <tr key={company.id}>
+                    <td><button type="button" onClick={() => onOpen(company.id)}>{company.name}</button><small>{company.slug}</small></td>
+                    <td><strong>{company.customers.toLocaleString("ru-RU")}</strong></td>
+                    <td>{company.plan || "Не назначен"}</td>
+                    <td><span className={company.subscriptionStatus === "active" || company.subscriptionStatus === "trial" ? styles.ok : styles.warn}>{subscriptionStatusLabel(company.subscriptionStatus) || "Не указан"}</span></td>
+                    <td>{company.periodEndsAt ? new Date(company.periodEndsAt).toLocaleDateString("ru-RU") : "Не указан"}</td>
+                    <td><button type="button" className={styles.openCompany} onClick={() => onOpen(company.id)} aria-label={`Открыть ${company.name}`}><ChevronRight aria-hidden="true" /></button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : <p className={styles.empty}>Компаний пока нет. Создайте первую компанию в разделе «Компании».</p>}
+      </section>
+    </div>
+  );
+}
+
 export function AdminPortal() {
   const [view, setView] = useState("overview"),
     [stats, setStats] = useState<Stats>({
@@ -84,6 +186,7 @@ export function AdminPortal() {
     [supportCompany, setSupportCompany] = useState(""),
     [supportReason, setSupportReason] = useState(""),
     [query, setQuery] = useState(""),
+    [companyPage, setCompanyPage] = useState(0),
     [open, setOpen] = useState(false),
     [selected, setSelected] = useState<Company | null>(null),
     [notice, setNotice] = useState<{ text: string; ok: boolean } | null>(null),
@@ -92,15 +195,31 @@ export function AdminPortal() {
   const [companyScope, setCompanyScope] = useState("");
   const [overviewId, setOverviewId] = useState("");
   const [mutating, setMutating] = useState(false);
+  const [subscriptionPlan, setSubscriptionPlan] = useState("");
+  const [subscriptionPeriod, setSubscriptionPeriod] = useState("monthly");
   const [dataVersion, setDataVersion] = useState(0);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [logoutError, setLogoutError] = useState("");
+  const logoutPending = useRef(false);
   const { ask, dialog } = useActionReason();
-  const modalRef = useDialogFocusTrap<HTMLElement>(selected !== null && !dialog, () => setSelected(null));
-  const activityViews = ["overview", "insights", "guests", "users", "visits"];
+  const modalRef = useDialogFocusTrap<HTMLElement>(selected !== null && !dialog, () => { if (!mutating) setSelected(null); });
+  const activityViews = ["insights", "guests", "users", "visits"];
   const mode: PlatformMode = view === "users" ? "staff" : view === "guests" ? "guests" : view === "visits" ? "visits" : "activity";
-  const changeMode = (next: PlatformMode) => setView(next === "activity" ? "overview" : next === "staff" ? "users" : next);
+  const changeMode = (next: PlatformMode) => setView(next === "activity" ? "insights" : next === "staff" ? "users" : next);
   const ok = (text: string) => setNotice({ text, ok: true });
   const fail = (cause: unknown, fallback: string) =>
     setNotice({ text: cause instanceof Error ? cause.message : fallback, ok: false });
+  function findPlan(value: string) {
+    const code = value.toLowerCase();
+    return plans.find(plan => plan.code === code) || plans.find(plan => plan.name.toLowerCase() === code);
+  }
+  function manageCompany(company: Company | null) {
+    setNotice(null);
+    setSelected(company);
+    const currentPlan = company ? findPlan(company.plan) : undefined;
+    setSubscriptionPlan(currentPlan?.status === "active" ? currentPlan.code : "");
+    setSubscriptionPeriod("monthly");
+  }
   const request = useCallback(async (path: string, init: RequestInit = {}) => {
     const response = await sessionFetch(base, path, {
       ...init,
@@ -147,7 +266,7 @@ export function AdminPortal() {
   }
   async function changeStatus(status: string) {
     if (!selected || mutating) return;
-    const reason = await ask({ title: `${status === "blocked" ? "Заблокировать" : "Активировать"} ${selected.name}?`, description: status === "blocked" ? "Сотрудники компании потеряют доступ. Данные и история сохранятся." : "Доступ компании будет восстановлен.", confirmLabel: status === "blocked" ? "Заблокировать" : "Активировать" });
+    const reason = await ask({ title: `${status === "blocked" ? "Заблокировать" : "Разблокировать"} компанию ${selected.name}?`, description: status === "blocked" ? "Сотрудники компании потеряют доступ. Данные и история сохранятся." : "Блокировка компании будет снята. Срок подписки не изменится.", confirmLabel: status === "blocked" ? "Заблокировать компанию" : "Разблокировать компанию" });
     if (!reason) return;
     setMutating(true);
     try {
@@ -155,7 +274,7 @@ export function AdminPortal() {
         method: "PATCH",
         body: JSON.stringify({ status, reason }),
       });
-      ok(`${selected.name}: статус изменён на ${status}`);
+      ok(`${selected.name}: ${companyStatusLabel(status)}`);
       setSelected(null);
       await load();
     } catch (e) {
@@ -183,31 +302,33 @@ export function AdminPortal() {
       fail(e, "Не удалось сохранить тариф");
     } finally { setMutating(false); }
   }
-  async function changeCompanyPlan(code: string) {
+  async function changeCompanyPlan() {
     if (!selected || mutating) return;
-    const plan = plans.find((x) => x.code === code);
+    const plan = plans.find((x) => x.code === subscriptionPlan && x.status === "active");
     if (!plan) return;
-    const reason = await ask({ title: `Подключить ${plan.name}?`, description: `${selected.name}: ${plan.monthlyPrice.toLocaleString("ru-RU")} ₸ в месяц. Текущая подписка будет заменена.`, confirmLabel: "Подключить тариф" });
+    const term = subscriptionPeriod === "yearly" ? "1 год" : "1 месяц";
+    const price = subscriptionPeriod === "monthly" ? ` Стоимость тарифа: ${plan.monthlyPrice.toLocaleString("ru-RU")} ${plan.currency} в месяц.` : "";
+    const reason = await ask({ title: `Подключить ${plan.name}?`, description: `${selected.name}: ${term} с момента подтверждения.${price} Текущая подписка будет заменена. Оплата этим действием не подтверждается.`, confirmLabel: "Подтвердить подписку" });
     if (!reason) return;
     setMutating(true);
     try {
-      await request(`/admin/companies/${selected.id}/subscription`, {
+      const result = await request(`/admin/companies/${selected.id}/subscription`, {
         method: "PATCH",
         body: JSON.stringify({
           plan: plan.name,
           status: "active",
-          amount: plan.monthlyPrice,
-          billingPeriod: "monthly",
-          periodEndsAt: "",
+          billingPeriod: subscriptionPeriod,
           modules: [],
           reason,
         }),
       });
-      ok(`${selected.name}: подключён ${plan.name}`);
+      ok(`${selected.name}: ${plan.name}. ${result.periodEndsAt
+        ? `Подписка активна до ${new Date(result.periodEndsAt).toLocaleDateString("ru-RU")}`
+        : "Подписка обновлена"}.`);
       setSelected(null);
       await load();
     } catch (e) {
-      fail(e, "Не удалось сменить тариф");
+      fail(e, "Не удалось обновить подписку");
     } finally { setMutating(false); }
   }
   useEffect(() => {
@@ -216,12 +337,18 @@ export function AdminPortal() {
   const filtered = companies.filter((c) =>
     `${c.name} ${c.slug}`.toLowerCase().includes(query.toLowerCase()),
   );
-  const pastDue = companies.filter((c) => c.status !== "active").length;
+  const companiesPerPage = 25;
+  const companyPageCount = Math.max(1, Math.ceil(filtered.length / companiesPerPage));
+  const safeCompanyPage = Math.min(companyPage, companyPageCount - 1);
+  const visibleCompanies = filtered.slice(safeCompanyPage * companiesPerPage, (safeCompanyPage + 1) * companiesPerPage);
+  const inactiveCompanies = companies.filter((c) => c.status !== "active").length;
+  const monthlyAmounts = stats.revenueBasis === "subscription_mrr" && stats.monthlyRevenueByCurrency
+    ? Object.entries(stats.monthlyRevenueByCurrency) : null;
   const operational = {
     revenue: [
       "Подписки и оплаты",
-      "Выручка, тарифы и просроченные платежи",
-      `${stats.monthlyRevenue.toLocaleString("ru-RU")} ₸ по активным подпискам`,
+      "Расчётная стоимость действующих подписок",
+      "",
     ],
     orders: [
       "Заказы NFC",
@@ -234,11 +361,24 @@ export function AdminPortal() {
       "Starter · Growth · Pro",
     ],
   }[view] as string[] | undefined;
+  async function signOut() {
+    if (logoutPending.current) return;
+    logoutPending.current = true;
+    setLoggingOut(true);
+    setLogoutError("");
+    try {
+      await logout("platform");
+    } catch (error) {
+      setLogoutError(error instanceof Error ? error.message : "Не удалось выйти из аккаунта. Повторите попытку.");
+      logoutPending.current = false;
+      setLoggingOut(false);
+    }
+  }
   if (checkingSession) {
     return <main className="session-check" aria-busy="true" aria-live="polite"><span className="session-check-mark">T</span><strong>Проверяем доступ к Platform Console…</strong></main>;
   }
   if (!authorized) {
-    return <main className="session-check session-check-error"><strong>Доступ не подтверждён</strong><p>{notice?.text || "Войдите с учётной записью Platform Owner."}</p><div><a href="/login">Войти</a><button onClick={() => location.reload()}>Повторить</button></div></main>;
+    return <main className="session-check session-check-error"><strong>Не удалось загрузить панель</strong><p role="alert">{notice?.text || "Повторите загрузку."}</p><div><a href="/login">Войти</a><button onClick={() => { setCheckingSession(true); setNotice(null); void load(); }}>Повторить загрузку</button></div></main>;
   }
   return (
     <div className={`platform-shell ${styles.console}`}>
@@ -250,7 +390,7 @@ export function AdminPortal() {
             <small>Platform Console</small>
           </div>
         </div>
-        <nav>
+        <nav aria-label="Данные платформы">
           {nav.map(([id, Icon, label]) => (
             <button
               className={view === id ? "current" : ""}
@@ -263,18 +403,14 @@ export function AdminPortal() {
           ))}
         </nav>
         <button
+          type="button"
           className="platform-exit"
-          onClick={async () => {
-            await fetch(`${base}/auth/logout?aud=platform`, {
-              method: "POST",
-              credentials: "include",
-              headers: csrfHeaders("platform"),
-            });
-            window.location.replace("/login");
-          }}
+          disabled={loggingOut}
+          aria-busy={loggingOut}
+          onClick={() => void signOut()}
         >
           <LogOut />
-          Выйти
+          {loggingOut ? "Выходим…" : "Выйти"}
         </button>
       </aside>
       <main>
@@ -293,9 +429,10 @@ export function AdminPortal() {
           </div>
         </header>
         <section>
-          <ResultNotice notice={notice} />
-          {overviewId ? <PlatformCompanyWorkspace key={overviewId} companyId={overviewId} request={request} version={dataVersion} onBack={() => setOverviewId("")} onManage={() => setSelected(companies.find(c => c.id === overviewId) || null)} /> : <>
-          {(view === "overview" || view === "companies") && <PlatformAttention request={request} onOpen={setOverviewId} version={dataVersion} />}
+          {logoutError && <div className="ui-notice is-error" role="alert"><span>{logoutError}</span><button type="button" disabled={loggingOut} onClick={() => void signOut()}>Повторить выход</button></div>}
+          {!selected && <ResultNotice notice={notice} />}
+          {overviewId ? <PlatformCompanyWorkspace key={overviewId} companyId={overviewId} request={request} version={dataVersion} onBack={() => setOverviewId("")} onManage={() => manageCompany(companies.find(c => c.id === overviewId) || null)} /> : <>
+          {view === "overview" && <FounderOverview stats={stats} companies={companies} onOpen={setOverviewId} onShowCompanies={() => setView("companies")} />}
           {activityViews.includes(view) && <PlatformActivity
             companies={companies} companyId={companyScope} onCompany={setCompanyScope}
             mode={mode} onMode={changeMode} request={request} version={dataVersion}
@@ -308,7 +445,7 @@ export function AdminPortal() {
                   <Search />
                   <input
                     value={query}
-                    onChange={(e) => setQuery(e.target.value)}
+                    onChange={(e) => { setQuery(e.target.value); setCompanyPage(0); }}
                     placeholder="Найти компанию или slug"
                   />
                 </label>
@@ -323,26 +460,30 @@ export function AdminPortal() {
                     <tr>
                       <th>Компания</th>
                       <th>Slug</th>
-                      <th>Клиенты</th>
+                      <th>Гостевые карты</th>
                       <th>Тариф</th>
-                      <th>Статус</th>
+                      <th>Статус компании</th>
+                      <th>Подписка</th>
+                      <th>Действует до</th>
                       <th />
                     </tr>
                   </thead>
                   <tbody>
-                    {filtered.map((c) => (
+                    {visibleCompanies.map((c) => (
                       <tr key={c.id}>
                         <td>
                           <button onClick={() => setOverviewId(c.id)}>{c.name}</button>
                         </td>
                         <td>{c.slug}</td>
                         <td>{c.customers}</td>
-                        <td>{c.plan}</td>
+                        <td>{findPlan(c.plan)?.name || c.plan}</td>
                         <td>
                           <i className={c.status}>{companyStatusLabel(c.status)}</i>
                         </td>
+                        <td>{subscriptionStatusLabel(c.subscriptionStatus) || "Нет данных"}</td>
+                        <td>{c.periodEndsAt ? new Date(c.periodEndsAt).toLocaleDateString("ru-RU") : "Не указан"}</td>
                         <td>
-                          <button onClick={() => setSelected(c)}>
+                          <button onClick={() => manageCompany(c)}>
                             Управлять
                           </button>
                         </td>
@@ -352,6 +493,12 @@ export function AdminPortal() {
                 </table>
                 {filtered.length === 0 && <p>Компаний не найдено.</p>}
               </section>
+              {filtered.length > 0 && <nav className={styles.companyPagination} aria-label="Страницы компаний">
+                <span>{safeCompanyPage * companiesPerPage + 1}–{Math.min((safeCompanyPage + 1) * companiesPerPage, filtered.length)} из {filtered.length}</span>
+                <button type="button" aria-label="Предыдущая страница компаний" disabled={safeCompanyPage === 0} onClick={() => setCompanyPage(page => Math.max(0, page - 1))}><ChevronRight aria-hidden="true" /></button>
+                <button type="button" aria-label="Следующая страница компаний" disabled={safeCompanyPage >= companyPageCount - 1} onClick={() => setCompanyPage(page => Math.min(companyPageCount - 1, page + 1))}><ChevronRight aria-hidden="true" /></button>
+              </nav>}
+              <PlatformAttention request={request} onOpen={setOverviewId} version={dataVersion} />
             </>
           )}
           {view === "support" && (
@@ -359,7 +506,7 @@ export function AdminPortal() {
               <div className="platform-hero"><div><span>SECURE SUPPORT</span><h2>Центр поддержки компаний</h2><p>Вход в tenant только по причине, на ограниченное время и с полным аудитом.</p></div></div>
               <div className="platform-metrics">
                 <article><Headphones/><p>Активные сессии</p><strong>{supportSessions.filter(x=>x.active).length}</strong><small>Открыты сейчас</small></article>
-                <article><Building2/><p>Требуют внимания</p><strong>{pastDue}</strong><small>Заблокированы или приостановлены</small></article>
+                <article><Building2/><p>Требуют внимания</p><strong>{inactiveCompanies}</strong><small>Заблокированы или приостановлены</small></article>
                 <article><ShieldCheck/><p>Журналирование</p><strong>100%</strong><small>Каждое действие записывается</small></article>
                 <article><Activity/><p>История</p><strong>{supportSessions.length}</strong><small>Последние 100 сессий</small></article>
               </div>
@@ -401,13 +548,13 @@ export function AdminPortal() {
                   <Activity />
                   <p>Активные подписки</p>
                   <strong>{stats.activeSubscriptions}</strong>
-                  <small>По данным базы</small>
+                  <small>Действуют сейчас</small>
                 </article>
                 <article>
                   <Building2 />
                   <p>Компании</p>
                   <strong>{stats.companies}</strong>
-                  <small>Tenant-пространства</small>
+                  <small>Всего компаний</small>
                 </article>
                 <article>
                   <Users />
@@ -417,9 +564,20 @@ export function AdminPortal() {
                 </article>
                 <article>
                   <CircleDollarSign />
-                  <p>Контекст</p>
-                  <strong className="metric-context">{operational[2]}</strong>
-                  <small>По текущим данным</small>
+                  <p>{view === "revenue" ? "Расчётная сумма подписок / мес." : "Контекст"}</p>
+                  <strong className="metric-context">
+                    {view === "revenue"
+                      ? monthlyAmounts
+                        ? monthlyAmounts.length
+                          ? monthlyAmounts.map(([currency, amount]) => <span key={currency}>{amount.toLocaleString("ru-RU")} {currency}<br /></span>)
+                          : "Нет сумм для расчёта"
+                        : "Расчёт недоступен"
+                      : operational[2]}
+                  </strong>
+                  {view === "revenue" ? <>
+                    <small>Данные о полученных оплатах отсутствуют.</small>
+                    {(stats.monthlyRevenueExcludedSubscriptions ?? 0) > 0 && <small>Не включены подписки с нестандартным периодом: {stats.monthlyRevenueExcludedSubscriptions}.</small>}
+                  </> : <small>По текущим данным</small>}
                 </article>
               </div>
               {(view === "revenue" || view === "settings") && (
@@ -537,7 +695,7 @@ export function AdminPortal() {
       {selected && (
         <div
           className="platform-company-modal"
-          onMouseDown={(e) => e.target === e.currentTarget && setSelected(null)}
+          onMouseDown={(e) => !mutating && e.target === e.currentTarget && setSelected(null)}
         >
           <section ref={modalRef} role="dialog" aria-modal="true" aria-labelledby="admin-company-title">
             <header>
@@ -545,10 +703,10 @@ export function AdminPortal() {
                 <small>КОМПАНИЯ</small>
                 <h2 id="admin-company-title">{selected.name}</h2>
                 <p>
-                  {selected.slug} · {selected.plan}
+                  {selected.slug} · {findPlan(selected.plan)?.name || selected.plan}
                 </p>
               </div>
-              <button onClick={() => setSelected(null)} aria-label="Закрыть">
+              <button disabled={mutating} onClick={() => setSelected(null)} aria-label="Закрыть">
                 ×
               </button>
             </header>
@@ -558,45 +716,59 @@ export function AdminPortal() {
                 <strong>{selected.customers}</strong>
               </span>
               <span>
-                <small>Статус</small>
+                <small>Статус компании</small>
                 <strong>{companyStatusLabel(selected.status)}</strong>
               </span>
+              <span>
+                <small>Статус подписки</small>
+                <strong>{subscriptionStatusLabel(selected.subscriptionStatus) || "Нет данных"}</strong>
+              </span>
+              <span>
+                <small>Действует до</small>
+                <strong>{selected.periodEndsAt ? new Date(selected.periodEndsAt).toLocaleDateString("ru-RU") : "Не указан"}</strong>
+              </span>
             </div>
-            <label className="company-plan-select">
-              Тариф
-              <select
-                disabled={mutating}
-                value={
-                  plans.find(
-                    (p) => p.name.toLowerCase() === selected.plan.toLowerCase() || p.code === selected.plan.toLowerCase(),
-                  )?.code || ""
-                }
-                onChange={(e) => void changeCompanyPlan(e.target.value)}
-              >
-                <option value="" disabled>Тариф не выбран</option>
-                {plans
-                  .filter((p) => p.status === "active")
-                  .map((plan) => (
+            <ResultNotice notice={notice?.ok === false ? notice : null} />
+            <form onSubmit={event => { event.preventDefault(); void changeCompanyPlan(); }}>
+              <h3>Подписка</h3>
+              <label className="company-plan-select">
+                Тариф
+                <select disabled={mutating} value={subscriptionPlan} onChange={event => setSubscriptionPlan(event.target.value)} required>
+                  <option value="" disabled>Тариф не выбран</option>
+                  {plans.filter(plan => plan.status === "active").map(plan => (
                     <option value={plan.code} key={plan.code}>
-                      {plan.name} · {plan.monthlyPrice.toLocaleString("ru-RU")}{" "}
-                      ₸
+                      {plan.name} · {plan.monthlyPrice.toLocaleString("ru-RU")} {plan.currency} в месяц
                     </option>
                   ))}
-              </select>
-              <small>Смена тарифа потребует подтверждения</small>
-            </label>
+                </select>
+              </label>
+              <label className="company-plan-select">
+                Срок подписки
+                <select disabled={mutating} value={subscriptionPeriod} onChange={event => setSubscriptionPeriod(event.target.value)}>
+                  <option value="monthly">1 месяц</option>
+                  <option value="yearly">1 год</option>
+                </select>
+              </label>
+              <div className="company-admin-actions">
+                <button type="submit" disabled={mutating || !subscriptionPlan}>
+                  {selected.subscriptionStatus && ["active", "expired", "past_due"].includes(selected.subscriptionStatus) ? "Продлить подписку" : "Активировать подписку"}
+                </button>
+              </div>
+            </form>
+            <h3>Доступ компании</h3>
             <div className="company-admin-actions">
-              <button disabled={mutating} onClick={() => void changeStatus("active")}>
-                Активировать
+              <button disabled={mutating || selected.status === "active"} onClick={() => void changeStatus("active")}>
+                Разблокировать компанию
               </button>
               <button
                 className="danger"
-                disabled={mutating}
+                disabled={mutating || selected.status === "blocked"}
                 onClick={() => void changeStatus("blocked")}
               >
-                Заблокировать
+                Заблокировать компанию
               </button>
               <button
+                disabled={mutating}
                 onClick={() => {
                   setOverviewId(selected.id);
                   setSelected(null);

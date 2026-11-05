@@ -13,7 +13,7 @@ const overview = {
     id: "one",
     name: "Кофейня",
     slug: "coffee",
-    status: "active",
+    status: "blocked",
     createdAt: "2026-09-01T00:00:00Z",
   },
   owners: [
@@ -33,7 +33,12 @@ const overview = {
     currentPeriodEndsAt: "2026-11-01T00:00:00Z",
   },
   setup: { programConfigured: true, hasVisit: true },
-  metrics: { guests: 30, staff: 2, visitsToday: 7 },
+  metrics: { guests: 30, staff: 2, branches: 3, visitsToday: 7 },
+  capacity: [
+    { code: "customers", enabled: true, limit: 1000, used: 30, remaining: 970, state: "available", source: "plan", overrideEndsAt: null },
+    { code: "staff", enabled: true, limit: 10, used: 2, remaining: 8, state: "available", source: "plan", overrideEndsAt: null },
+    { code: "branches", enabled: true, limit: 3, used: 3, remaining: 0, state: "exhausted", source: "plan", overrideEndsAt: null },
+  ],
   recentVisits: [
     {
       id: "visit",
@@ -99,6 +104,11 @@ it("shows company contacts, funnel, support and reasoned audit in one workspace"
   ).toBeInTheDocument();
   expect(screen.getByText("Гостей пришло за 7 дней")).toBeInTheDocument();
   expect(screen.getByText(/не доказанный эффект/)).toBeInTheDocument();
+  expect(screen.getByText("филиала").parentElement).toHaveTextContent("3филиала");
+  expect(screen.getByRole("region", { name: "Тариф и лимиты компании" })).toHaveTextContent("Гости30 из 1 000");
+  expect(screen.getByRole("region", { name: "Тариф и лимиты компании" })).toHaveTextContent("Филиалы3 из 3Лимит исчерпан");
+  expect(screen.getByText("Последний визит: 1 окт. 2026 г., 15:00")).toBeInTheDocument();
+  expect(screen.getByText("Причина блокировки: По обращению владельца")).toBeInTheDocument();
   request.mockResolvedValue({ items: [], total: 0 });
   fireEvent.click(
     within(

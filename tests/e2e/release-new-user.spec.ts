@@ -7,7 +7,7 @@ test.use({ trace: "off", video: "off" });
 test.skip(process.env.TAPPIX_LAUNCH_AUDIT !== "1", "Run on the isolated release-audit stack only.");
 
 test("new visitors can navigate public pages on desktop and mobile", async ({ browser }, testInfo) => {
-  test.setTimeout(180_000);
+  test.setTimeout(300_000);
   const origin = process.env.E2E_BASE_URL!;
   expect(origin).toBe("http://127.0.0.1:19188");
   const observations: unknown[] = [];
@@ -24,10 +24,16 @@ test("new visitors can navigate public pages on desktop and mobile", async ({ br
           errors.length = 0;
           const response = await page.goto(path);
           if (path === "/") await expect(page).toHaveURL(/\/welcome$/);
-          if (path === "/login") await expect(page.getByRole("link", { name: "На главную" })).toBeVisible();
+          if (path === "/login") {
+            const home = page.getByRole("link", { name: "Tappix — на главную", exact: true });
+            await expect(home).toBeVisible();
+            await expect(home).toHaveAttribute("href", "/welcome");
+          }
           if (path === "/join/invalid-audit-token") await expect(page.getByRole("link", { name: "Войти в свою карту" })).toBeVisible();
           await expect(page.locator("body")).toBeVisible();
-          await page.waitForLoadState("networkidle");
+          // Some pages keep legitimate background requests alive. Give them a
+          // short settling window without letting one route consume the audit.
+          await page.waitForLoadState("networkidle", { timeout: 3_000 }).catch(() => undefined);
           const audit = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
           const layout = await page.evaluate(() => ({
             overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,

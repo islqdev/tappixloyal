@@ -158,6 +158,12 @@ func TestAdminCompanyOverviewPostgresBoundedHistoryAndCampaigns(t *testing.T) {
 		dashboardExec(t, db, `INSERT INTO visits(company_id,customer_id,branch_id,created_at,reversed_at) VALUES($1,$2,$3,$4,$5)`, dashboardTenant, dashboardCustomer, dashboardBranchA, tc.at, reversed)
 	}
 	data := adminCompanyOverviewRequest(t, &api{db: db}, dashboardTenant, 200)
+	if data["metrics"].(map[string]any)["branches"] != float64(1) {
+		t.Fatal("branch count missing from company overview")
+	}
+	if got := len(data["capacity"].([]any)); got != 5 {
+		t.Fatalf("capacity items=%d want 5", got)
+	}
 	for key, want := range map[string]int{"recentVisits": 10, "supportRequests": 10, "audit": 20, "campaigns": 10} {
 		if got := len(data[key].([]any)); got != want {
 			t.Fatalf("%s=%d want %d", key, got, want)

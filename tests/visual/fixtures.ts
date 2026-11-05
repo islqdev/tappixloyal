@@ -17,6 +17,12 @@ export const fixtures: Record<string, unknown> = {
   "/auth/me": { role: "company_owner", firstName: "Тестовый", lastName: "Владелец" },
   "/workspaces": [{ id: "visual-workspace", name: "Демонстрационная студия", slug: "visual-studio", role: "company_owner", plan: "Business", current: true }],
   "/branches": [{ id: "visual-branch", name: "Демонстрационный филиал на Центральной", address: "Тестовая улица", active: true }],
+  "/subscription": {
+    plan: "Business",
+    status: "active",
+    currentPeriodEndsAt: "2026-09-30T12:00:00Z",
+    remainingDays: 30,
+  },
   "/dashboard": {
     period: { label: "30 дней", from: "2026-08-01", to: "2026-08-30" },
     metrics: { visits: 120, customers: 60, returning: 45, rewards: 30 },

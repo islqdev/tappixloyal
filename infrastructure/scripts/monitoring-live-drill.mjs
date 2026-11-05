@@ -4,10 +4,13 @@ import { randomUUID, createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync, statSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { recordBackupStatus } from './backup-status.mjs';
+import { recordDiskStatus } from './disk-status.mjs';
 
 // An explicit opt-in is required: this drill sends real outage/recovery messages.
-if (process.argv[2] !== '--send-real-telegram') {
-  console.error('Use --send-real-telegram to test a disposable service with the configured operations chat.');
+const backupDrill=process.argv[2]==='--send-real-backup-telegram';
+if (!backupDrill && process.argv[2] !== '--send-real-telegram') {
+  console.error('Use --send-real-telegram or --send-real-backup-telegram for real TEST messages to the operations chat.');
   process.exit(1);
 }
 const root = resolve(import.meta.dirname, '../..');
@@ -20,7 +23,8 @@ const names = [];
 let networkAttempted = false;
 let cleaning = false;
 const report = { run, status: 'running', events: [], cleanupFailures: [], scope: 'Disposable HTTP service; not a production VPS, DNS or TLS outage' };
-const sources = ['alertmanager.yml', 'probe-alerts.yml', 'blackbox.yml'];
+if(backupDrill)report.scope='Disposable backup failure and synthetic stale/low-space metrics; real Telegram delivery. Rule holds shortened to 15s; production hold times covered by promtool tests. Not an offsite backup or real full disk.';
+const sources = backupDrill?['alertmanager.yml','backup-alerts.yml','disk-alerts.yml']:['alertmanager.yml', 'probe-alerts.yml', 'blackbox.yml'];
 const hash = name => createHash('sha256').update(readFileSync(join(config, name))).digest('hex');
 report.sourceHashes = Object.fromEntries(sources.map(name => [name, hash(name)]));
 mkdirSync(work, { recursive: true, mode: 0o700 });
@@ -109,7 +113,9 @@ try {
   }
   const original = readFileSync(join(config, 'alertmanager.yml'), 'utf8');
   assert(original.includes('Tappix | {{ .Status | toUpper }}'));
-  writeFileSync(join(work, 'alertmanager.yml'), original.replace('Tappix | {{ .Status | toUpper }}', 'Tappix | TEST DRILL | {{ .Status | toUpper }}'));
+  let receiver=original.replace('Tappix | {{ .Status | toUpper }}', 'Tappix | TEST DRILL | {{ .Status | toUpper }}');
+  if(backupDrill)receiver=receiver.replace('group_wait: 30s','group_wait: 5s').replace('group_interval: 5m','group_interval: 15s');
+  writeFileSync(join(work, 'alertmanager.yml'), receiver);
   writeFileSync(join(work, 'Caddyfile'), '{\n admin off\n auto_https off\n}\n:8080 {\n respond "Tappix drill healthy" 200\n}\n');
   const prom = {
     global: { scrape_interval: '15s', evaluation_interval: '15s', external_labels: { environment: 'test-drill' } },
@@ -122,18 +128,32 @@ try {
         { target_label: '__address__', replacement: 'blackbox:9115' },
       ] }],
   };
+  const metrics=join(work,'metrics');
+  if(backupDrill){
+    mkdirSync(metrics,{mode:0o700});
+    recordBackupStatus(metrics,'start');
+    recordBackupStatus(metrics,'success','enabled');
+    recordDiskStatus(metrics,{data:work});
+    prom.rule_files=['/etc/prometheus/backup-alerts.yml','/etc/prometheus/disk-alerts.yml'];
+    prom.scrape_configs=[{job_name:'tappix-backups',static_configs:[{targets:['backup-metrics:9100']}]}];
+    for(const file of ['backup-alerts.yml','disk-alerts.yml']){
+      writeFileSync(join(work,file),readFileSync(join(config,file),'utf8').replace(/for: \d+m/g,'for: 15s'));
+    }
+  }
   writeFileSync(join(work, 'prometheus.json'), JSON.stringify(prom, null, 2));
   networkAttempted = true;
   docker('network', 'create', '--label', `${label}=${run}`, run);
-  const target = start('target', 'caddy:2.10-alpine', ['caddy', 'run', '--config', '/etc/caddy/Caddyfile'], [[join(work, 'Caddyfile'), '/etc/caddy/Caddyfile']]);
+  const target = backupDrill?null:start('target', 'caddy:2.10-alpine', ['caddy', 'run', '--config', '/etc/caddy/Caddyfile'], [[join(work, 'Caddyfile'), '/etc/caddy/Caddyfile']]);
   const am = start('alertmanager', 'prom/alertmanager:v0.34.1', ['--config.file=/etc/alertmanager/alertmanager.yml', '--storage.path=/alertmanager', '--cluster.listen-address='], [
     [join(work, 'alertmanager.yml'), '/etc/alertmanager/alertmanager.yml'],
     ...['alert_telegram_token', 'alert_telegram_chat_id'].map(file => [join(secrets, file), `/run/secrets/${file}`]),
   ], 9093);
-  start('blackbox', 'prom/blackbox-exporter:v0.29.0', ['--config.file=/etc/blackbox/blackbox.yml'], [[join(config, 'blackbox.yml'), '/etc/blackbox/blackbox.yml']]);
+  if(backupDrill)start('backup-metrics','prom/node-exporter:v1.12.1@sha256:1b4e4438faca4dd7e001dd445d161a4a2091b0fededa84093b3a8dfeae1f1be0',
+    ['--collector.disable-defaults','--collector.textfile','--collector.textfile.directory=/metrics','--web.disable-exporter-metrics'],[[metrics,'/metrics']]);
+  else start('blackbox', 'prom/blackbox-exporter:v0.29.0', ['--config.file=/etc/blackbox/blackbox.yml'], [[join(config, 'blackbox.yml'), '/etc/blackbox/blackbox.yml']]);
   const pm = start('prometheus', 'prom/prometheus:v3.5.0', ['--config.file=/etc/prometheus/prometheus.json', '--storage.tsdb.path=/prometheus', '--storage.tsdb.retention.time=1h'], [
     [join(work, 'prometheus.json'), '/etc/prometheus/prometheus.json'],
-    [join(config, 'probe-alerts.yml'), '/etc/prometheus/probe-alerts.yml'],
+    ...(backupDrill?['backup-alerts.yml','disk-alerts.yml'].map(file=>[join(work,file),`/etc/prometheus/${file}`]):[[join(config, 'probe-alerts.yml'), '/etc/prometheus/probe-alerts.yml']]),
   ], 9090);
   async function query(expression) {
     const data = await (await request(`${pm}/api/v1/query?${new URLSearchParams({ query: expression })}`)).json();
@@ -153,6 +173,46 @@ try {
     return { attempted, failed, successful: attempted - failed };
   }
   await until(async () => (await request(`${am}/-/ready`)).ok, 'alertmanager-ready');
+  if(backupDrill){
+    await until(async()=> (await query('up{job="tappix-backups"}')).some(row=>row.value[1]==='1'),'metrics-ready');
+    const healthy=()=>{
+      recordBackupStatus(metrics,'start');
+      recordBackupStatus(metrics,'success','enabled');
+      recordDiskStatus(metrics,{data:work});
+    };
+    async function exercise(alerts,trigger,name){
+      const before=(await notifications()).successful;
+      trigger();
+      await until(async()=> (await query(`ALERTS{alertstate="firing",alertname=~"${alerts.join('|')}"}`)).length===alerts.length,`${name}-firing`,120000);
+      await until(async()=> (await notifications()).successful>=before+alerts.length,`${name}-telegram-firing`,90000);
+      healthy();
+      await until(async()=> (await query(`ALERTS{alertname=~"${alerts.join('|')}"}`)).length===0,`${name}-recovered`);
+      await until(async()=> (await notifications()).successful>=before+2*alerts.length,`${name}-telegram-resolved`,90000);
+    }
+    await exercise(['TappixBackupFailed'],()=>{
+      // Execute the actual backup wrapper with invalid disposable configuration.
+      // It must record failure without touching an application database.
+      let failed=false;
+      try{execFileSync('sh',[join(root,'infrastructure/scripts/backup-production.sh')],{
+        env:{...process.env,APP_ENV:'production',DATABASE_URL:'postgres://invalid:invalid@invalid.invalid/invalid',
+          BACKUP_DIR:join(work,'tappix-backups'),BACKUP_SCOPE:'full',BACKUP_METRICS_DIR:metrics,
+          BACKUP_OFFSITE_ENV_FILE:'',BACKUP_REQUIRE_OFFSITE:'false',TAPPIX_BACKUP_IMAGE:'',
+          BACKUP_UPLOADS_VOLUME:'',BACKUP_COMPOSE_PROJECT:'',BACKUP_DOCKER_NETWORK:''},
+        stdio:'ignore',timeout:30000});}catch{failed=true;}
+      assert(failed,'Disposable backup must fail');
+    },'failed-backup');
+    await exercise(['TappixBackupStale','TappixOffsiteBackupStale'],()=>{
+      const old=Math.floor(Date.now()/1000)-40*3600;
+      recordBackupStatus(metrics,'start','disabled',old);
+      recordBackupStatus(metrics,'success','enabled',old);
+    },'stale-backup');
+    await exercise(['TappixDiskSpaceLow','TappixDiskSpaceCritical'],()=>{
+      writeFileSync(join(metrics,'tappix-disk.prom'),
+        `tappix_disk_size_bytes{target="data"} 100\n`+
+        `tappix_disk_available_bytes{target="data"} 4\n`+
+        `tappix_disk_last_success_timestamp_seconds ${Math.floor(Date.now()/1000)}\n`);
+    },'disk-capacity');
+  }else{
   await until(() => probe(1), 'probe-healthy');
   assert.equal((await notifications()).successful, 0);
   docker('stop', '-t', '1', target);
@@ -167,6 +227,7 @@ try {
   await until(() => probe(1), 'probe-recovered');
   await until(async () => (await query('ALERTS{alertname="TappixEndpointDown"}')).length === 0, 'alert-cleared');
   await until(async () => (await notifications()).successful === 2, 'telegram-resolved-accepted', 390000);
+  }
   const final = await notifications();
   assert.equal(final.failed, 0, 'Telegram delivery failures occurred');
   for (const file of sources) assert.equal(hash(file), report.sourceHashes[file], 'Production config changed during drill');

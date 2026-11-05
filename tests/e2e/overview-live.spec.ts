@@ -67,7 +67,7 @@ test("live overview KPI, daily series and chart agree across filters", async ({ 
     await page.reload();
     await assertOverview(page, await response);
 
-    for (const period of ["Сегодня", "7 дней", "30 дней", "Месяц"]) {
+    for (const period of ["Сегодня", "7 дней", "30 дней", "Этот месяц"]) {
       response = dashboardResponse(page);
       await page.getByRole("radio", { name: period, exact: true }).click();
       await assertOverview(page, await response);

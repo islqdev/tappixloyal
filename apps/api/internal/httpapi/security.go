@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"strconv"
@@ -16,17 +17,23 @@ import (
 )
 
 func (a *api) setSessionCookies(w http.ResponseWriter, access, refresh, role string) {
-	secure := strings.EqualFold(strings.TrimSpace(os.Getenv("APP_ENV")), "production") || os.Getenv("COOKIE_SECURE") == "true"
-	prefix := sessionCookiePrefix(role)
 	refreshMaxAge := 30 * 24 * 60 * 60
 	if role == "customer" {
 		refreshMaxAge = 90 * 24 * 60 * 60
 	}
-	http.SetCookie(w, &http.Cookie{Name: prefix + "_access", Value: access, Path: "/", HttpOnly: true, Secure: secure, SameSite: http.SameSiteStrictMode, MaxAge: 15 * 60})
+	a.setAccessSessionCookies(w, access, role, 15*60, refreshMaxAge)
+	secure := strings.EqualFold(strings.TrimSpace(os.Getenv("APP_ENV")), "production") || os.Getenv("COOKIE_SECURE") == "true"
+	prefix := sessionCookiePrefix(role)
 	http.SetCookie(w, &http.Cookie{Name: prefix + "_refresh", Value: refresh, Path: "/api/v1/auth", HttpOnly: true, Secure: secure, SameSite: http.SameSiteStrictMode, MaxAge: refreshMaxAge})
+}
+
+func (a *api) setAccessSessionCookies(w http.ResponseWriter, access, role string, accessMaxAge, csrfMaxAge int) {
+	secure := strings.EqualFold(strings.TrimSpace(os.Getenv("APP_ENV")), "production") || os.Getenv("COOKIE_SECURE") == "true"
+	prefix := sessionCookiePrefix(role)
+	http.SetCookie(w, &http.Cookie{Name: prefix + "_access", Value: access, Path: "/", HttpOnly: true, Secure: secure, SameSite: http.SameSiteStrictMode, MaxAge: accessMaxAge})
 	csrf := make([]byte, 32)
 	_, _ = rand.Read(csrf)
-	http.SetCookie(w, &http.Cookie{Name: prefix + "_csrf", Value: base64.RawURLEncoding.EncodeToString(csrf), Path: "/", Secure: secure, SameSite: http.SameSiteStrictMode, MaxAge: refreshMaxAge})
+	http.SetCookie(w, &http.Cookie{Name: prefix + "_csrf", Value: base64.RawURLEncoding.EncodeToString(csrf), Path: "/", Secure: secure, SameSite: http.SameSiteStrictMode, MaxAge: csrfMaxAge})
 }
 
 func sessionCookiePrefix(role string) string {
@@ -49,15 +56,19 @@ func (a *api) clearSessionCookies(w http.ResponseWriter, audience string) {
 
 func csrfProtection(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions || r.Header.Get("Authorization") != "" || csrfExemptPath(r.URL.Path) {
+		if r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions || csrfExemptPath(r.URL.Path) {
 			next.ServeHTTP(w, r)
 			return
 		}
 		audience := "business"
-		if strings.HasPrefix(r.URL.Path, "/api/v1/customer/") || r.URL.Query().Get("aud") == "guest" {
-			audience = "guest"
-		} else if strings.HasPrefix(r.URL.Path, "/api/v1/admin/") || r.URL.Query().Get("aud") == "platform" {
+		if r.URL.Path == "/api/v1/auth/refresh" || r.URL.Path == "/api/v1/auth/logout" {
+			// These handlers select session cookies directly by audience.
+			audience = r.URL.Query().Get("aud")
+		} else if strings.HasPrefix(r.URL.Path, "/api/v1/admin/") || r.URL.Path == "/api/v1/audit" || r.URL.Query().Get("aud") == "platform" {
+			// Match authenticate's cookie selection order.
 			audience = "platform"
+		} else if strings.HasPrefix(r.URL.Path, "/api/v1/customer/") {
+			audience = "guest"
 		}
 		prefix := sessionCookiePrefix(audience)
 		_, accessErr := r.Cookie(prefix + "_access")
@@ -175,12 +186,12 @@ func (a *api) mfaEnable(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "INVALID_MFA_CODE", "Неверный код подтверждения")
 		return
 	}
-	result, err := a.db.Exec(r.Context(), `UPDATE users SET mfa_enabled=true,mfa_enabled_at=now() WHERE id=$1 AND mfa_enabled=false AND mfa_secret=$2`, claims.Subject, *secret)
+	result, err := a.db.Exec(r.Context(), `UPDATE users SET mfa_enabled=true,mfa_enabled_at=now(),auth_epoch=auth_epoch+1 WHERE id=$1 AND mfa_enabled=false AND mfa_secret=$2`, claims.Subject, *secret)
 	if err != nil || result.RowsAffected() == 0 {
 		fail(w, 500, "DATABASE_ERROR", "Не удалось включить MFA")
 		return
 	}
-	write(w, 200, envelope{Success: true, Data: map[string]bool{"enabled": true}})
+	a.finishMFAChange(w, r, true)
 }
 
 func (a *api) mfaDisable(w http.ResponseWriter, r *http.Request) {
@@ -196,12 +207,23 @@ func (a *api) mfaDisable(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "INVALID_MFA_CODE", "Неверный код подтверждения")
 		return
 	}
-	result, err := a.db.Exec(r.Context(), `UPDATE users SET mfa_enabled=false,mfa_secret=NULL,mfa_enabled_at=NULL WHERE id=$1 AND mfa_enabled=true AND mfa_secret=$2`, claims.Subject, *secret)
+	result, err := a.db.Exec(r.Context(), `UPDATE users SET mfa_enabled=false,mfa_secret=NULL,mfa_enabled_at=NULL,auth_epoch=auth_epoch+1 WHERE id=$1 AND mfa_enabled=true AND mfa_secret=$2`, claims.Subject, *secret)
 	if err != nil || result.RowsAffected() == 0 {
 		fail(w, 500, "DATABASE_ERROR", "Не удалось отключить MFA")
 		return
 	}
-	write(w, 200, envelope{Success: true, Data: map[string]bool{"enabled": false}})
+	a.finishMFAChange(w, r, false)
+}
+
+func (a *api) finishMFAChange(w http.ResponseWriter, r *http.Request, enabled bool) {
+	claims := identity(r)
+	// The committed database epoch is authoritative even if Redis cleanup fails
+	// or an in-flight refresh publishes its old snapshot after cleanup.
+	if err := a.revokeUserSessions(r, claims.Subject); err != nil {
+		slog.Warn("MFA session cache cleanup failed; database epoch enforces revocation")
+	}
+	a.clearSessionCookies(w, authAudience(claims.Role))
+	write(w, 200, envelope{Success: true, Data: map[string]bool{"enabled": enabled, "reauthenticationRequired": true}})
 }
 
 func identity(r *http.Request) tokenClaims {

@@ -209,7 +209,7 @@ export function PlatformActivity({
           {activity && ` · Обновлено ${date(activity.asOf)}`}
         </small>
       </div>
-      {!embedded && <nav className={styles.tabs} aria-label="Данные платформы">
+      {!embedded && <nav className={styles.tabs} aria-label="Режим статистики платформы">
         {(
           [
             ["activity", "Активность"],

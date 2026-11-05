@@ -84,6 +84,9 @@ export function SectionShell({
   const [menuOpen, setMenuOpen] = useState(false);
   const [switchingWorkspace, setSwitchingWorkspace] = useState(false);
   const [switchError, setSwitchError] = useState("");
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [logoutError, setLogoutError] = useState("");
+  const logoutPending = useRef(false);
   const [navOpen, setNavOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
   const [commandQuery, setCommandQuery] = useState("");
@@ -193,6 +196,19 @@ export function SectionShell({
       setSwitchingWorkspace(false);
     }
   }
+  async function signOut() {
+    if (logoutPending.current) return;
+    logoutPending.current = true;
+    setLoggingOut(true);
+    setLogoutError("");
+    try {
+      await logout();
+    } catch (error) {
+      setLogoutError(error instanceof Error ? error.message : "Не удалось выйти из аккаунта. Повторите попытку.");
+      logoutPending.current = false;
+      setLoggingOut(false);
+    }
+  }
   if (checkingSession) {
     return <main className="session-check" aria-busy="true" aria-live="polite"><span className="session-check-mark">T</span><strong>Проверяем доступ…</strong></main>;
   }
@@ -223,6 +239,7 @@ export function SectionShell({
             <div className="workspace-menu" role="menu">
               <small>Рабочие пространства</small>
               {switchError && <p role="alert">{switchError}</p>}
+              {logoutError && <p role="alert">{logoutError}</p>}
               {workspaces.map((workspace) => (
                 <button
                   role="menuitem"
@@ -252,11 +269,14 @@ export function SectionShell({
                 </Link>
               </>}
               <button
+                type="button"
                 className="workspace-logout"
-                onClick={() => void logout()}
+                disabled={loggingOut}
+                aria-busy={loggingOut}
+                onClick={() => void signOut()}
               >
                 <LogOut />
-                Выйти
+                {loggingOut ? "Выходим…" : "Выйти"}
               </button>
             </div>
           )}
@@ -281,7 +301,9 @@ export function SectionShell({
               <strong>{fullName}</strong>
               <small>{identity.role === "company_owner" ? "Владелец" : "Сотрудник"}</small>
             </div></>}
+            <button type="button" className="product-logout" aria-label="Выйти из аккаунта" title="Выйти из аккаунта" disabled={loggingOut} aria-busy={loggingOut} onClick={() => void signOut()}><LogOut aria-hidden="true"/><span>{loggingOut ? "Выходим…" : "Выйти"}</span></button>
           </div>}/>
+        {logoutError && <div className="ui-notice is-error" role="alert"><span>{logoutError}</span><button type="button" disabled={loggingOut} onClick={() => void signOut()}>Повторить выход</button></div>}
         <section id="main-content">{children}</section>
       </main>
       {navOpen && <button className="product-nav-scrim" aria-label="Закрыть меню" onClick={() => setNavOpen(false)}/>}

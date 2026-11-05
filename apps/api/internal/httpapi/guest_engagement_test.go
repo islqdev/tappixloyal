@@ -16,3 +16,21 @@ func TestCanonicalLoyaltyState(t *testing.T) {
 		t.Fatalf("unexpected discount state: %#v", discount)
 	}
 }
+
+func TestCanonicalLoyaltyStateStartsNextBoundStampCycleAfterRedemption(t *testing.T) {
+	available := canonicalLoyaltyState(
+		map[string]any{"loyaltyMode": "stamps", "stampsTarget": float64(6), "stampReward": "Кофе"},
+		0, 6, 0, stampCycleState{Bound: true, RewardAvailable: true},
+	)
+	if available["eligible"] != true || available["progress"] != 6 || available["remaining"] != 0 {
+		t.Fatalf("available reward must keep the completed cycle visible: %#v", available)
+	}
+
+	redeemed := canonicalLoyaltyState(
+		map[string]any{"loyaltyMode": "stamps", "stampsTarget": float64(6), "stampReward": "Кофе"},
+		0, 6, 0, stampCycleState{Bound: true, RewardAvailable: false},
+	)
+	if redeemed["eligible"] != false || redeemed["progress"] != 0 || redeemed["remaining"] != 6 || redeemed["completedCycles"] != 1 {
+		t.Fatalf("redeemed reward must start a fresh cycle: %#v", redeemed)
+	}
+}

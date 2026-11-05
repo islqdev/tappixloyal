@@ -1,4 +1,10 @@
-# Optional encrypted offsite database backups
+# Encrypted offsite backups
+
+Update 2026-10-20: the scheduled service now requires a coordinated **database
+and uploads bundle** and external storage. See [full backup and recovery](full-backups.md)
+for image/volume/network configuration and verification. Nothing is enabled until
+a host and external repository are provisioned. Database-only manual mode remains
+available explicitly for database maintenance, not complete disaster recovery.
 
 ## Backup Alerts
 
@@ -68,19 +74,14 @@ selected. This runbook does not claim disaster recovery readiness.
 
 ## Coverage and recovery boundary
 
-`infrastructure/scripts/backup-production.sh` creates a PostgreSQL custom-format
-dump and a SHA-256 sidecar. When explicitly enabled, `backup-offsite.mjs` sends
-only those two files through restic, which encrypts data and metadata before
-storage. It never copies the raw dump with a general-purpose uploader.
-
-**Database only:** uploaded files, Docker volumes, application assets outside
-PostgreSQL, production configuration, and recovery credentials are not included.
-The existing isolated PostgreSQL restore verifier checks migration history and
-14 critical tables; a passing database restore or candidate journey does not
-prove uploaded files are recoverable. A future file/volume backup needs its own
-inventory and restore drill. Files and the database need a coordinated write
-pause or consistent snapshot procedure to avoid restoring mismatched references.
-No volume snapshot feature is included here.
+`infrastructure/scripts/backup-production.sh` supports `BACKUP_SCOPE=full` (the
+scheduled service) or `database` (legacy manual default). Full mode packages the
+PostgreSQL custom-format dump, active referenced uploads and their SHA-256 manifest
+inside one `.tar`, plus a SHA-256 sidecar. Restic encrypts that pair before storage.
+Database-only mode still produces `.dump` plus checksum and excludes uploads.
+Neither mode copies production configuration, recovery keys or all Docker volumes.
+The isolated database verifier compares 17 critical tables when given an expected
+snapshot. The full verifier additionally checks upload hashes and database inventory.
 
 Local dumps remain unencrypted custom-format files with mode `0600`, in a
 directory tightened to `0700`. Restic provides offsite encryption; it does not
@@ -98,9 +99,11 @@ files, never nested directories or symlink targets.
 
 ## Interface and prerequisites
 
-- Without `BACKUP_OFFSITE_ENV_FILE`, the existing local-only job runs.
+- Without `BACKUP_OFFSITE_ENV_FILE`, only a manual job with
+  `BACKUP_REQUIRE_OFFSITE=false` (default) can run locally. The service requires true.
 - Setting it to an absolute private file path opts into configuration validation.
-- `BACKUP_OFFSITE_ENABLED=false` explicitly keeps the job local-only.
+- `BACKUP_OFFSITE_ENABLED=false` explicitly keeps a permitted manual job local-only;
+  it fails the scheduled service rather than reporting external success.
 - `BACKUP_OFFSITE_ENABLED=true` requires valid credentials and an accessible,
   already initialized repository before the dump starts. Missing configuration,
   restic, password, DNS, TLS, or repository access fails the whole job.
@@ -190,7 +193,9 @@ Environment=BACKUP_OFFSITE_ENV_FILE=/etc/tappix/backup.env
 Do not add the credential file as a systemd `EnvironmentFile`; the Node helper
 checks permissions and parses it without executing its contents. The service
 continues to load `/opt/tappix/.env.production` for the database connection.
-Then run one manual job and inspect its exit status before scheduling:
+Also configure the pinned full-backup image, upload volume/project and Docker
+network as described in [full-backups.md](full-backups.md). Then run one manual job
+and inspect its exit status before scheduling:
 
 ```sh
 sudo systemctl daemon-reload
@@ -217,8 +222,9 @@ Cron uses the host's timezone. Use only one scheduler. Calling the service keeps
 the existing environment loading, process-group termination, private temporary
 directory, restrictive umask, core-dump limit, and three-hour job timeout.
 There is no restart loop. Monitor failed units and overdue successful snapshots.
-Disabling the timer stops future scheduled jobs; remove the drop-in or explicitly
-set the private config to disabled only when local-only backups are intentional.
+Disabling the timer stops future scheduled jobs. Removing the external config or
+setting it disabled makes the scheduled service fail; it cannot silently switch
+to local-only success.
 
 ## Failure behavior and retention
 
@@ -267,10 +273,10 @@ using the existing verifier, which supports relocated archives:
 sh infrastructure/scripts/verify-production-backup.sh /private/restore/path/tappix-TIMESTAMP-SUFFIX.dump
 ```
 
-That verifier creates its own disposable database and checks only database
-content. Record snapshot ID, timestamps, verification result, recovery duration,
-and agreed RPO/RTO without recording credentials or customer data. Separately
-test file/upload recovery once a backup strategy for them exists.
+That verifier is for legacy database-only dumps. For a full `.tar`, use
+`verify-full-backup.mjs` as described in [full-backups.md](full-backups.md).
+Record snapshot ID, timestamps, verification result, recovery duration and agreed
+RPO/RTO without recording credentials or customer data.
 
 Implementation tests use fake Docker/restic executables and disposable fixtures:
 
@@ -290,7 +296,7 @@ files. CI/package registration is managed separately from these owned files.
 Pending: select host and independent storage; provision credentials and a strong
 recoverable password; manually initialize the repository; verify host runtime,
 network/TLS and systemd behavior; run an authorized off-host upload and separate
-recovery drill; set monitoring, RPO/RTO, remote retention and file backup policy.
+recovery drill; set monitoring, RPO/RTO, remote retention and storage cost limits.
 
 References: [restic repository setup and environment credentials](https://restic.readthedocs.io/en/stable/030_preparing_a_new_repo.html),
 [restic backups and exit status](https://restic.readthedocs.io/en/stable/040_backup.html),

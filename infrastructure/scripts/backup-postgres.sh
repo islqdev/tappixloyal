@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+umask 077
 
 backup_dir="${BACKUP_DIR:-./backups}"
 database="${POSTGRES_DB:-tappix}"

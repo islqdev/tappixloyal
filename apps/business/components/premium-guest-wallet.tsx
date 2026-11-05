@@ -26,7 +26,7 @@ import {
 import { QRCodeSVG } from "qrcode.react";
 import Image from "next/image";
 import { csrfHeaders } from "@/lib/csrf";
-import { sessionFetch } from "@/lib/session-fetch";
+import { drainResponse, sessionFetch } from "@/lib/session-fetch";
 import { useDialogFocusTrap } from "./use-dialog-focus-trap";
 import { TelegramConnect } from "./telegram-connect";
 import { CustomerEmailAccess } from "./customer-email-access";
@@ -34,7 +34,7 @@ import { WalletInstall } from "./wallet-install";
 import { GuestAvatarPicker } from "./guest-avatar-picker";
 import { GuestCardPicker } from "./guest-card-picker";
 import { GuestRewardCelebration, guestMilestone } from "./guest-reward-celebration";
-import { API_URL as base, assetUrl } from "@/lib/api";
+import { API_URL as base, assetUrl, revokeSession } from "@/lib/api";
 import styles from "./premium-guest-wallet.module.css";
 type Profile = {
   id: string;
@@ -91,6 +91,7 @@ type Wallet = {
     balancePoints: number;
     balanceValue: number;
     discountPercent?: number;
+    completedCycles?: number;
   };
   bonusValue: number;
   bonusExpiry: { date?: string; amount: number };
@@ -144,6 +145,9 @@ export function PremiumGuestWallet() {
     [cashierOpen, setCashierOpen] = useState(false);
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [refreshFailed, setRefreshFailed] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [logoutError, setLogoutError] = useState("");
+  const logoutPending = useRef(false);
   const loadingRequest = useRef<AbortController | null>(null);
   const refreshQueued = useRef(false);
   useEffect(() => {
@@ -179,6 +183,10 @@ export function PremiumGuestWallet() {
       if (controller.signal.aborted) return;
       // A transport failure must not hide a confirmed authentication failure.
       if (results.some(result => result.status === "fulfilled" && result.value.status === 401)) {
+        await Promise.all(results.map(result => result.status === "fulfilled"
+          ? drainResponse(result.value)
+          : Promise.resolve()));
+        if (controller.signal.aborted) return;
         refreshQueued.current = false;
         setAuthenticated(false);
         setProfile(null);
@@ -310,12 +318,27 @@ export function PremiumGuestWallet() {
     }
   }
   async function signOut() {
-    await guestFetch(`${base}/auth/logout?aud=guest`, { method: "POST" }).catch(
-      () => undefined,
-    );
-    setAuthenticated(false);
-    setProfile(null);
-    setWallet(null);
+    if (logoutPending.current) return;
+    logoutPending.current = true;
+    setLoggingOut(true);
+    setLogoutError("");
+    try {
+      await revokeSession("guest");
+      // A wallet refresh started before logout must not restore the old session.
+      refreshQueued.current = false;
+      loadingRequest.current?.abort();
+      setAuthenticated(false);
+      setProfile(null);
+      setWallet(null);
+      setHistory([]);
+      setRewards([]);
+      setCashierOpen(false);
+    } catch (error) {
+      setLogoutError(error instanceof Error ? error.message : "Не удалось выйти из аккаунта. Повторите попытку.");
+    } finally {
+      logoutPending.current = false;
+      setLoggingOut(false);
+    }
   }
   const grouped = useMemo(
     () =>
@@ -388,11 +411,16 @@ export function PremiumGuestWallet() {
   const nearestReward = usableRewards[0];
   // nextReward is a legacy, generic visit milestone, not a configured reward.
   const upcomingReward = mechanic === "stamps" && stampTarget > 0 && reward.trim()
+    && !nearestReward
     && (remaining > 0 || wallet.loyalty.eligible)
     ? { title: reward, detail: wallet.loyalty.eligible && remaining === 0
-      ? "Условия выполнены. Покажите карту сотруднику"
+      ? "Награда доступна. Покажите карту сотруднику"
       : remaining === 1 ? "Остался 1 визит" : `Осталось ${remaining} посещений` }
     : null;
+  const restartedStampCycle = mechanic === "stamps"
+    && (wallet.loyalty.completedCycles ?? 0) > 0
+    && stamps === 0
+    && !wallet.loyalty.eligible;
   const latestVisit = profile.lastVisit && Number.isFinite(Date.parse(profile.lastVisit)) ? new Date(profile.lastVisit) : null;
   const BusinessIcon = /коф|coffee/i.test(profile.company) ? Coffee : Store;
   // Tenant brand colors can be pale; use readable ink on solid cards.
@@ -413,7 +441,6 @@ export function PremiumGuestWallet() {
         </div>
         <span className={styles.headerCaption}>Карта гостя</span>
         <div className={styles.headerActions}>
-        <GuestCardPicker current={profile.id} />
         <button type="button" onClick={toggleTheme} aria-label={theme === "dark" ? "Включить светлую тему" : "Включить тёмную тему"}>
           {theme === "dark" ? <Sun aria-hidden="true" /> : <Moon aria-hidden="true" />}
         </button>
@@ -427,6 +454,11 @@ export function PremiumGuestWallet() {
         </button>
         </div>
       </header>
+      <GuestCardPicker key={profile.id} current={profile.id} />
+      {logoutError && <div className={styles.refreshNotice} role="alert">
+        <span>{logoutError}</span>
+        <button type="button" disabled={loggingOut} onClick={() => void signOut()}><LogOut aria-hidden="true" size={18} />Повторить выход</button>
+      </div>}
       {refreshFailed && <div className={styles.refreshNotice} role="status">
         <span>Не удалось обновить карту. Показаны последние загруженные данные.</span>
         <button type="button" onClick={() => void load(true)}><RefreshCw aria-hidden="true" size={18} />Повторить</button>
@@ -456,7 +488,12 @@ export function PremiumGuestWallet() {
                 <>
                   <p>Ваша следующая награда</p>
                   <h1>{reward.trim() || "Карта посещений"}</h1>
-                  <span className={styles.cardProgress}>{remaining > 0 ? remainingVisits(remaining) : wallet.loyalty.eligible ? "Условия выполнены" : `${stamps} из ${stampTarget} посещений`}</span>
+                  <span className={styles.cardProgress}>{remaining > 0 ? remainingVisits(remaining) : wallet.loyalty.eligible ? "Награда доступна" : `${stamps} из ${stampTarget} посещений`}</span>
+                  {restartedStampCycle && <div className={styles.cycleNotice} role="status">
+                    <strong>Награда получена</strong>
+                    <span>Новый цикл начат автоматически</span>
+                    <span>Ещё {remaining} посещений до следующей награды</span>
+                  </div>}
                   <div
                     className="customer-stamps"
                     style={{ gridTemplateColumns: `repeat(${Math.max(4, Math.min(6, stampTarget))}, minmax(0, 1fr))` }}
@@ -541,7 +578,7 @@ export function PremiumGuestWallet() {
               <section className={styles.nearestReward} aria-label="Ближайшая награда">
                 <Gift aria-hidden="true" />
                 <div>
-                  {nearestReward && <small>{nearestReward.status === "reserved" ? "Зарезервирована" : "Уже доступна"}</small>}
+                  {nearestReward && <small>{nearestReward.status === "reserved" ? "Зарезервирована" : "Награда доступна"}</small>}
                   <h2>{nearestReward?.name || (upcomingReward ? "Ваша награда" : "Наград пока нет")}</h2>
                   <p>{nearestReward
                     ? nearestReward.expiresAt
@@ -607,7 +644,7 @@ export function PremiumGuestWallet() {
               <ChevronRight />
             </button>
             <button className={styles.settingsAction} type="button" onClick={() => navigator.share?.({ title: `Карта ${profile.company}`, url: location.href })}><Share2 aria-hidden="true" />Поделиться картой</button>
-            <button className={styles.settingsAction} type="button" onClick={signOut}><LogOut aria-hidden="true" />Выйти</button>
+            <button className={styles.settingsAction} type="button" disabled={loggingOut} aria-busy={loggingOut} onClick={() => void signOut()}><LogOut aria-hidden="true" />{loggingOut ? "Выходим…" : "Выйти"}</button>
           </section>}
         {tab === "rewards" && (
           <section className="customer-page">
@@ -652,7 +689,7 @@ export function PremiumGuestWallet() {
                     <strong>{item.name}</strong>
                     <small>
                       {item.status === "redeemed"
-                        ? `Использована ${item.redeemedAt ? new Date(item.redeemedAt).toLocaleString("ru-RU") : ""}`
+                        ? `Награда получена ${item.redeemedAt ? new Date(item.redeemedAt).toLocaleString("ru-RU") : ""}`
                         : `Срок действия закончился ${item.expiresAt ? new Date(item.expiresAt).toLocaleDateString("ru-RU") : ""}`}
                     </small>
                   </div>

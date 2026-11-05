@@ -9,6 +9,30 @@ describe("public marketing access", () => {
     expect(unstable_doesMiddlewareMatch({ config, url: "/api/v1/customers" })).toBe(false);
     expect(unstable_doesMiddlewareMatch({ config, url: "/_next/static/chunks/main.js" })).toBe(false);
   });
+
+  test("validates image optimizer input before it reaches the Next.js handler", () => {
+    expect(unstable_doesMiddlewareMatch({
+      config,
+      url: "/_next/image?url=%2Fmarketing%2Fcafe-hero-v2.webp&w=640&q=75",
+    })).toBe(true);
+
+    const valid = proxy(new NextRequest(
+      "https://tappix.example/_next/image?url=%2Fmarketing%2Fcafe-hero-v2.webp&w=640&q=75",
+    ));
+    expect(valid.status).toBe(200);
+    expect(valid.headers.get("cache-control")).toBeNull();
+
+    for (const url of [
+      "https://tappix.example/_next/image?url=%2Fetc%2Fpasswd&w=32&q=75",
+      "https://tappix.example/_next/image?url=%2Fmarketing%2F..%2F..%2Fetc%2Fpasswd.png&w=32&q=75",
+      "https://tappix.example/_next/image?url=https%3A%2F%2Fevil.example%2Fimage.png&w=32&q=75",
+      "https://tappix.example/_next/image?url=%2Fmarketing%2Fcafe-hero-v2.webp%00.png&w=32&q=75",
+    ]) {
+      const response = proxy(new NextRequest(url));
+      expect(response.status).toBe(400);
+      expect(response.headers.get("cache-control")).toBe("private, no-store");
+    }
+  });
   test("serves the landing page and its images without a business session", () => {
     for (const path of ["/welcome", "/demo", "/marketing/cafe-checkout.jpg", "/marketing/wallet-demo.png", "/legal/privacy", "/legal/terms", "/legal/consent", "/legal/cookies"]) {
       const response = proxy(new NextRequest(`https://tappix.example${path}`));

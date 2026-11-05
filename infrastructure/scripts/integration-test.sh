@@ -12,8 +12,10 @@ curl() {
 	command curl "$@"
 }
 
-login=$(curl -fsS -X POST "$API_URL/auth/login" -H 'Content-Type: application/json' -d '{"email":"armat@tappix.kz","password":"Tappix2026!"}')
-token=$(printf '%s' "$login" | jq -r '.data.accessToken')
+owner_cookies="$fixture_dir/owner-cookies.txt"
+login=$(curl -fsS -c "$owner_cookies" -X POST "$API_URL/auth/login" -H 'Content-Type: application/json' -d '{"email":"armat@tappix.kz","password":"Tappix2026!"}')
+printf '%s' "$login" | jq -e '.success == true and (.data | has("accessToken") | not) and (.data | has("refreshToken") | not)' >/dev/null
+token=$(awk '$6 == "tappix_access" { print $7 }' "$owner_cookies")
 test -n "$token"
 curl -fsS -H "Authorization: Bearer $token" "$API_URL/dashboard" | jq -e '.data.repeatCustomers >= 0 and .data.rewardsIssued >= 0 and (.data.latestCustomers | type == "array")' >/dev/null
 curl -fsS "${API_URL%/api/v1}/metrics" | grep -q 'tappix_http_requests_total'
@@ -94,7 +96,15 @@ docker compose exec -T postgres psql -U tappix -d tappix -c "UPDATE customers SE
 campaign=$(curl -fsS -X POST -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d "{\"name\":\"Stage 3 email delivery\",\"subject\":\"$campaign_subject\",\"body\":\"Здравствуйте, {{name}}\",\"segment\":\"all\"}" "$API_URL/campaigns")
 campaign_id=$(printf '%s' "$campaign" | jq -r '.data.id')
 curl -fsS -H "Authorization: Bearer $token" "$API_URL/campaigns/$campaign_id/preview" | jq -e '.data.total >= 1' >/dev/null
-curl -fsS -X POST -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '{}' "$API_URL/campaigns/$campaign_id/send" | jq -e '.data.status == "sent" and .data.sent >= 1 and .data.failed == 0' >/dev/null
+curl -fsS -X POST -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '{}' "$API_URL/campaigns/$campaign_id/send" | jq -e '.data.status == "sending" and .data.queued >= 1' >/dev/null
+i=0
+campaign_status=sending
+while [ "$i" -lt 30 ] && [ "$campaign_status" = sending ]; do
+  sleep 1
+  campaign_status=$(curl -fsS -H "Authorization: Bearer $token" "$API_URL/campaigns" | jq -r --arg id "$campaign_id" '.data[] | select(.id==$id) | .status')
+  i=$((i+1))
+done
+test "$campaign_status" = sent
 curl -fsS "$MAILPIT_URL/api/v1/messages" | jq -e --arg subject "$campaign_subject" '.messages | any(.Subject == $subject)' >/dev/null
 assert_get_json campaign-automations /campaign-automations '.data | length == 6 and ([.[].triggerType] | sort) == (["birthday_bonus","bonus_expiry_3d","winback_30d","near_reward","reward_unlocked","nfc_registration"] | sort)'
 invalid_holdout=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$API_URL/campaigns" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '{"name":"Invalid holdout","subject":"Test","body":"Test","segment":"all","holdoutPercent":3}')
@@ -144,8 +154,10 @@ else
   test "$platform_blocked" = "401"
 fi
 
-docmed=$(curl -fsS -X POST "$API_URL/auth/login" -H 'Content-Type: application/json' -d '{"email":"owner@docmed.kz","password":"DocMed2026!"}')
-docmed_token=$(printf '%s' "$docmed" | jq -r '.data.accessToken')
+docmed_cookies="$fixture_dir/docmed-cookies.txt"
+docmed=$(curl -fsS -c "$docmed_cookies" -X POST "$API_URL/auth/login" -H 'Content-Type: application/json' -d '{"email":"owner@docmed.kz","password":"DocMed2026!"}')
+printf '%s' "$docmed" | jq -e '.success == true and (.data | has("accessToken") | not) and (.data | has("refreshToken") | not)' >/dev/null
+docmed_token=$(awk '$6 == "tappix_access" { print $7 }' "$docmed_cookies")
 dentline_customer=$(curl -fsS -H "Authorization: Bearer $token" "$API_URL/customers" | jq -r '.data.items[0].id')
 dentline_code=$(docker compose exec -T postgres psql -U tappix -d tappix -Atc "SELECT customer_code FROM customers WHERE id='$dentline_customer'")
 test "${#dentline_code}" = "6"
@@ -168,8 +180,10 @@ test "$cross_branch" = "404"
 # Manager approval: a large staff adjustment is queued, tenant-isolated and executed once by the owner.
 docker compose exec -T postgres psql -U tappix -d tappix -c "INSERT INTO users(id,company_id,branch_id,first_name,last_name,email,password_hash,role,status) VALUES('30000000-0000-0000-0000-000000000098',(SELECT id FROM companies WHERE slug='dentline'),'$branch_id','Approval','Staff','approval.staff@tappix.test',crypt('Approval2026!',gen_salt('bf')),'employee','active') ON CONFLICT(id) DO UPDATE SET company_id=excluded.company_id,branch_id=excluded.branch_id,email=excluded.email,password_hash=excluded.password_hash,role=excluded.role,status='active'" >/dev/null
 docker compose exec -T postgres psql -U tappix -d tappix -c "INSERT INTO company_memberships(company_id,user_id,role,status) VALUES((SELECT id FROM companies WHERE slug='dentline'),'30000000-0000-0000-0000-000000000098','staff','active') ON CONFLICT(company_id,user_id) DO UPDATE SET role='staff',status='active',updated_at=now()" >/dev/null
-staff_login=$(curl -fsS -X POST "$API_URL/auth/login" -H 'Content-Type: application/json' -d '{"email":"approval.staff@tappix.test","password":"Approval2026!"}')
-staff_token=$(printf '%s' "$staff_login" | jq -r '.data.accessToken')
+staff_cookies="$fixture_dir/staff-cookies.txt"
+staff_login=$(curl -fsS -c "$staff_cookies" -X POST "$API_URL/auth/login" -H 'Content-Type: application/json' -d '{"email":"approval.staff@tappix.test","password":"Approval2026!"}')
+printf '%s' "$staff_login" | jq -e '.success == true and (.data | has("accessToken") | not) and (.data | has("refreshToken") | not)' >/dev/null
+staff_token=$(awk '$6 == "tappix_access" { print $7 }' "$staff_cookies")
 staff_risk_list=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $staff_token" "$API_URL/risk-investigations")
 test "$staff_risk_list" = "403"
 approval_balance_before=$(curl -fsS -H "Authorization: Bearer $token" "$API_URL/customers/$dentline_customer" | jq -r '.data.totalPoints')
@@ -296,7 +310,9 @@ test "$worker_swept" = "2"
 # A release nobody can see in the reward's history is the defect this replaces,
 # and the worker has no acting user, so the history must attribute it to nobody.
 docker compose exec -T postgres psql -U tappix -d tappix -Atc "SELECT count(*) FROM reward_transactions WHERE reward_id IN ('$stale_dentline','$stale_docmed') AND operation='reservation_released' AND actor_id IS NULL" | grep -qx '2'
-restarted_token=$(curl -fsS -X POST "$API_URL/auth/login" -H 'Content-Type: application/json' -d '{"email":"armat@tappix.kz","password":"Tappix2026!"}' | jq -r '.data.accessToken')
+restarted_login=$(curl -fsS -c "$owner_cookies" -X POST "$API_URL/auth/login" -H 'Content-Type: application/json' -d '{"email":"armat@tappix.kz","password":"Tappix2026!"}')
+printf '%s' "$restarted_login" | jq -e '.success == true and (.data | has("accessToken") | not) and (.data | has("refreshToken") | not)' >/dev/null
+restarted_token=$(awk '$6 == "tappix_access" { print $7 }' "$owner_cookies")
 test -n "$restarted_token"
 curl -fsS -H "Authorization: Bearer $restarted_token" "$API_URL/rewards/$stale_dentline/transactions" | jq -e '.data | any(.operation == "reservation_released" and .actor == "System")' >/dev/null
 

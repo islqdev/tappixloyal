@@ -56,6 +56,21 @@
 .workspace button:hover {
   background: #f1f3f6;
 }
+.skeleton {
+  display: grid;
+  gap: 12px;
+  padding: 20px 0;
+}
+.skeleton span {
+  display: block;
+  height: 56px;
+  border-radius: 12px;
+  background: linear-gradient(90deg, #eef1f5 25%, #f8f9fb 50%, #eef1f5 75%);
+  background-size: 200% 100%;
+  animation: workspace-shimmer 1.2s linear infinite;
+}
+.skeleton span:first-child { width: 42%; }
+@keyframes workspace-shimmer { to { background-position: -200% 0; } }
 .workspace a {
   color: #4b38bb;
   overflow-wrap: anywhere;
@@ -154,6 +169,18 @@
   font-size: 13px;
   color: #566175;
 }
+.blockReason {
+  padding: 10px 12px;
+  border-radius: 10px;
+  color: #842029;
+  background: #fff1f2;
+}
+.capacity li {
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) auto;
+  gap: 4px 16px;
+}
+.capacity li small { grid-column: 1 / -1; }
 .tabs {
   display: flex;
   gap: 8px;

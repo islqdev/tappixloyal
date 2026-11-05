@@ -28,7 +28,7 @@ type deviceInput struct {
 }
 
 func (a *api) listEmployees(w http.ResponseWriter, r *http.Request) {
-	rows, err := a.db.Query(r.Context(), `SELECT u.id,u.first_name,u.last_name,u.email,u.role,u.status,u.last_login_at,u.branch_id,b.name FROM users u LEFT JOIN branches b ON b.id=u.branch_id WHERE u.company_id=$1 AND u.deleted_at IS NULL ORDER BY u.created_at`, companyID(r))
+	rows, err := a.db.Query(r.Context(), `SELECT u.id,u.first_name,u.last_name,u.email,u.role,u.status,u.last_login_at,b.id,b.name FROM users u LEFT JOIN branches b ON b.id=u.branch_id AND b.company_id=u.company_id AND b.deleted_at IS NULL WHERE u.company_id=$1 AND u.deleted_at IS NULL ORDER BY u.created_at`, companyID(r))
 	if err != nil {
 		fail(w, 500, "DATABASE_ERROR", "Не удалось загрузить сотрудников")
 		return
@@ -64,6 +64,10 @@ func (a *api) createEmployee(w http.ResponseWriter, r *http.Request) {
 		fail(w, 422, "VALIDATION_ERROR", "Укажите имя, email и пароль от 8 символов")
 		return
 	}
+	if in.BranchID != "" && !isUUID(in.BranchID) {
+		fail(w, 422, "VALIDATION_ERROR", "Некорректный филиал")
+		return
+	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(in.Password), bcrypt.DefaultCost)
 	if err != nil {
 		fail(w, 500, "PASSWORD_ERROR", "Не удалось обработать пароль")
@@ -79,6 +83,19 @@ func (a *api) createEmployee(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(r.Context())
+	if in.BranchID != "" {
+		// Hold ownership and deletion state stable until the employee is saved.
+		var branchID string
+		err = tx.QueryRow(r.Context(), `SELECT id FROM branches WHERE company_id=$1 AND id=$2 AND deleted_at IS NULL FOR SHARE`, companyID(r), in.BranchID).Scan(&branchID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			fail(w, 404, "BRANCH_NOT_FOUND", "Филиал не найден")
+			return
+		}
+		if err != nil {
+			fail(w, 500, "DATABASE_ERROR", "Не удалось проверить филиал")
+			return
+		}
+	}
 	var id string
 	err = tx.QueryRow(r.Context(), `INSERT INTO users(company_id,branch_id,first_name,last_name,email,password_hash,role,status) VALUES($1,$2,$3,$4,$5,$6,'employee','active') RETURNING id`, companyID(r), branch, strings.TrimSpace(in.FirstName), strings.TrimSpace(in.LastName), strings.TrimSpace(in.Email), string(hash)).Scan(&id)
 	if err != nil {
@@ -95,6 +112,44 @@ func (a *api) createEmployee(w http.ResponseWriter, r *http.Request) {
 	}
 	write(w, 201, envelope{Success: true, Data: map[string]string{"id": id}})
 }
+
+// Global identity changes must not grant one tenant control of another
+// tenant's member. The user lock also serializes membership FK insertions.
+func (a *api) employeeMutationTx(w http.ResponseWriter, r *http.Request) (pgx.Tx, bool) {
+	if !isUUID(r.PathValue("id")) {
+		fail(w, 404, "EMPLOYEE_NOT_FOUND", "Сотрудник не найден")
+		return nil, false
+	}
+	tx, err := a.db.Begin(r.Context())
+	if err != nil {
+		fail(w, 500, "DATABASE_ERROR", "Не удалось изменить сотрудника")
+		return nil, false
+	}
+	var id string
+	err = tx.QueryRow(r.Context(), `SELECT id FROM users WHERE company_id=$1 AND id=$2 AND role='employee' AND deleted_at IS NULL FOR UPDATE`, companyID(r), r.PathValue("id")).Scan(&id)
+	if err != nil {
+		_ = tx.Rollback(r.Context())
+		if errors.Is(err, pgx.ErrNoRows) {
+			fail(w, 404, "EMPLOYEE_NOT_FOUND", "Сотрудник не найден")
+		} else {
+			fail(w, 500, "DATABASE_ERROR", "Не удалось проверить сотрудника")
+		}
+		return nil, false
+	}
+	var shared bool
+	err = tx.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM company_memberships WHERE user_id=$1 AND company_id<>$2)`, id, companyID(r)).Scan(&shared)
+	if err != nil || shared {
+		_ = tx.Rollback(r.Context())
+		if err != nil {
+			fail(w, 500, "DATABASE_ERROR", "Не удалось проверить сотрудника")
+		} else {
+			fail(w, 409, "SHARED_ACCOUNT_MANAGED_BY_USER", "Общий аккаунт нельзя изменять или удалять из кабинета компании")
+		}
+		return nil, false
+	}
+	return tx, true
+}
+
 func (a *api) updateEmployee(w http.ResponseWriter, r *http.Request) {
 	var in employeeInput
 	if !decode(w, r, &in) {
@@ -107,15 +162,6 @@ func (a *api) updateEmployee(w http.ResponseWriter, r *http.Request) {
 	if in.Status != "active" && in.Status != "blocked" {
 		fail(w, 422, "VALIDATION_ERROR", "Статус должен быть active или blocked")
 		return
-	}
-	var branch any
-	if in.BranchID != "" {
-		var exists bool
-		if err := a.db.QueryRow(r.Context(), `SELECT exists(SELECT 1 FROM branches WHERE company_id=$1 AND id=$2 AND deleted_at IS NULL)`, companyID(r), in.BranchID).Scan(&exists); err != nil || !exists {
-			fail(w, 404, "BRANCH_NOT_FOUND", "Филиал не найден")
-			return
-		}
-		branch = in.BranchID
 	}
 	var hash any
 	if in.Password != "" {
@@ -130,7 +176,29 @@ func (a *api) updateEmployee(w http.ResponseWriter, r *http.Request) {
 		}
 		hash = string(encoded)
 	}
-	tag, err := a.db.Exec(r.Context(), `UPDATE users SET first_name=$3,last_name=$4,email=$5,branch_id=$6,status=$7,password_hash=coalesce($8,password_hash),updated_at=now() WHERE company_id=$1 AND id=$2 AND role='employee' AND deleted_at IS NULL`, companyID(r), r.PathValue("id"), strings.TrimSpace(in.FirstName), strings.TrimSpace(in.LastName), strings.TrimSpace(in.Email), branch, in.Status, hash)
+	tx, ok := a.employeeMutationTx(w, r)
+	if !ok {
+		return
+	}
+	defer tx.Rollback(r.Context())
+	var branch any
+	if in.BranchID != "" {
+		if !isUUID(in.BranchID) {
+			fail(w, 422, "VALIDATION_ERROR", "Некорректный филиал")
+			return
+		}
+		var id string
+		if err := tx.QueryRow(r.Context(), `SELECT id FROM branches WHERE company_id=$1 AND id=$2 AND deleted_at IS NULL FOR SHARE`, companyID(r), in.BranchID).Scan(&id); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				fail(w, 404, "BRANCH_NOT_FOUND", "Филиал не найден")
+			} else {
+				fail(w, 500, "DATABASE_ERROR", "Не удалось проверить филиал")
+			}
+			return
+		}
+		branch = id
+	}
+	tag, err := tx.Exec(r.Context(), `UPDATE users SET first_name=$3,last_name=$4,email=$5,branch_id=$6,status=$7::user_status,password_hash=coalesce($8,password_hash),auth_epoch=auth_epoch+CASE WHEN $7::user_status='blocked' AND status<>'blocked' THEN 1 ELSE 0 END,updated_at=now() WHERE company_id=$1 AND id=$2 AND role='employee' AND deleted_at IS NULL`, companyID(r), r.PathValue("id"), strings.TrimSpace(in.FirstName), strings.TrimSpace(in.LastName), strings.TrimSpace(in.Email), branch, in.Status, hash)
 	if err != nil {
 		fail(w, 409, "EMPLOYEE_EXISTS", "Сотрудник с таким email уже существует")
 		return
@@ -143,7 +211,14 @@ func (a *api) updateEmployee(w http.ResponseWriter, r *http.Request) {
 	if in.Status != "active" {
 		membershipStatus = "suspended"
 	}
-	_, _ = a.db.Exec(r.Context(), `UPDATE company_memberships SET status=$3,updated_at=now() WHERE company_id=$1 AND user_id=$2`, companyID(r), r.PathValue("id"), membershipStatus)
+	if _, err = tx.Exec(r.Context(), `UPDATE company_memberships SET status=$3,updated_at=now() WHERE company_id=$1 AND user_id=$2`, companyID(r), r.PathValue("id"), membershipStatus); err != nil {
+		fail(w, 500, "MEMBERSHIP_ERROR", "Не удалось изменить доступ сотрудника")
+		return
+	}
+	if err = tx.Commit(r.Context()); err != nil {
+		fail(w, 500, "DATABASE_ERROR", "Не удалось сохранить сотрудника")
+		return
+	}
 	write(w, 200, envelope{Success: true, Data: map[string]bool{"updated": true}})
 }
 func (a *api) deleteEmployee(w http.ResponseWriter, r *http.Request) {
@@ -152,12 +227,24 @@ func (a *api) deleteEmployee(w http.ResponseWriter, r *http.Request) {
 		fail(w, 409, "CANNOT_DELETE_SELF", "Нельзя удалить собственный аккаунт")
 		return
 	}
-	tag, err := a.db.Exec(r.Context(), `UPDATE users SET deleted_at=now(),status='blocked' WHERE company_id=$1 AND id=$2 AND role='employee' AND deleted_at IS NULL`, companyID(r), r.PathValue("id"))
+	tx, ok := a.employeeMutationTx(w, r)
+	if !ok {
+		return
+	}
+	defer tx.Rollback(r.Context())
+	tag, err := tx.Exec(r.Context(), `UPDATE users SET deleted_at=now(),status='blocked',auth_epoch=auth_epoch+1 WHERE company_id=$1 AND id=$2 AND role='employee' AND deleted_at IS NULL`, companyID(r), r.PathValue("id"))
 	if err != nil || tag.RowsAffected() == 0 {
 		fail(w, 404, "EMPLOYEE_NOT_FOUND", "Сотрудник не найден")
 		return
 	}
-	_, _ = a.db.Exec(r.Context(), `UPDATE company_memberships SET status='suspended',updated_at=now() WHERE company_id=$1 AND user_id=$2`, companyID(r), r.PathValue("id"))
+	if _, err = tx.Exec(r.Context(), `UPDATE company_memberships SET status='suspended',updated_at=now() WHERE company_id=$1 AND user_id=$2`, companyID(r), r.PathValue("id")); err != nil {
+		fail(w, 500, "MEMBERSHIP_ERROR", "Не удалось изменить доступ сотрудника")
+		return
+	}
+	if err = tx.Commit(r.Context()); err != nil {
+		fail(w, 500, "DATABASE_ERROR", "Не удалось сохранить сотрудника")
+		return
+	}
 	write(w, 200, envelope{Success: true, Data: map[string]bool{"archived": true}})
 }
 
@@ -166,15 +253,16 @@ func (a *api) getSubscription(w http.ResponseWriter, r *http.Request) {
 	var amount float64
 	var start time.Time
 	var end *time.Time
-	err := a.db.QueryRow(r.Context(), `SELECT id,plan_code,status,amount,currency,billing_period,starts_at,current_period_ends_at FROM subscriptions WHERE company_id=$1 AND status IN('trial','active','past_due') ORDER BY created_at DESC LIMIT 1`, companyID(r)).Scan(&id, &plan, &status, &amount, &currency, &period, &start, &end)
+	err := a.db.QueryRow(r.Context(), `SELECT id,plan_code,status,amount,currency,billing_period,starts_at,current_period_ends_at FROM subscriptions WHERE company_id=$1 ORDER BY created_at DESC LIMIT 1`, companyID(r)).Scan(&id, &plan, &status, &amount, &currency, &period, &start, &end)
 	if errors.Is(err, pgx.ErrNoRows) {
-		write(w, 200, envelope{Success: true, Data: map[string]any{"plan": "Start", "tier": "starter", "status": "trial", "amount": 0, "currency": "KZT", "modules": []string{"core"}}})
+		write(w, 200, envelope{Success: true, Data: map[string]any{"plan": "Start", "tier": "starter", "status": "expired", "amount": 0, "currency": "KZT", "modules": []string{"core"}}})
 		return
 	}
 	if err != nil {
 		fail(w, 500, "DATABASE_ERROR", "Не удалось загрузить подписку")
 		return
 	}
+	status = effectiveSubscriptionReadStatus(status, end, time.Now())
 	planCode := normalizeStoredPlanCode(plan)
 	planName := plan
 	_ = a.db.QueryRow(r.Context(), `SELECT name FROM plans_v2 WHERE code=$1`, planCode).Scan(&planName)
@@ -234,7 +322,16 @@ func (a *api) getSubscription(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *api) listDevices(w http.ResponseWriter, r *http.Request) {
-	rows, err := a.db.Query(r.Context(), `SELECT d.id,d.branch_id,b.name,d.kind,d.name,d.token,d.destination,d.is_active,d.scans_count,d.last_scanned_at FROM devices d JOIN branches b ON b.id=d.branch_id WHERE d.company_id=$1 ORDER BY d.created_at DESC`, companyID(r))
+	actor := identity(r)
+	rows, err := a.db.Query(r.Context(), `SELECT d.id,d.branch_id,b.name,d.kind,d.name,d.token,d.destination,d.is_active,d.scans_count,d.last_scanned_at
+		FROM devices d
+		JOIN branches b ON b.id=d.branch_id AND b.company_id=d.company_id AND b.deleted_at IS NULL
+		WHERE d.company_id=$1
+		  AND ($2 <> 'employee' OR d.branch_id=(
+			SELECT u.branch_id FROM users u
+			WHERE u.id=$3 AND u.company_id=$1 AND u.status='active' AND u.deleted_at IS NULL
+		  ))
+		ORDER BY d.created_at DESC`, companyID(r), actor.Role, actor.Subject)
 	if err != nil {
 		fail(w, 500, "DATABASE_ERROR", "Не удалось загрузить устройства")
 		return

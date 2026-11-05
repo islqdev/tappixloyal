@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 type automationUpdateInput struct {
@@ -14,6 +15,10 @@ type automationUpdateInput struct {
 	Message  string         `json:"message"`
 	Settings map[string]any `json:"settings"`
 	Active   *bool          `json:"active"`
+}
+
+func validMailHeaderValue(value string) bool {
+	return utf8.ValidString(value) && !strings.ContainsAny(value, "\r\n\x00")
 }
 
 func (a *api) listCampaignAutomations(w http.ResponseWriter, r *http.Request) {
@@ -60,6 +65,10 @@ func (a *api) updateCampaignAutomation(w http.ResponseWriter, r *http.Request) {
 		fail(w, 422, "MESSAGE_REQUIRED", "Введите текст сообщения")
 		return
 	}
+	if !validMailHeaderValue(in.Subject) {
+		fail(w, 422, "INVALID_SUBJECT", "Тема письма содержит недопустимые управляющие символы")
+		return
+	}
 	active := true
 	if in.Active != nil {
 		active = *in.Active
@@ -84,5 +93,5 @@ func (a *api) runCampaignAutomations(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "AUTOMATION_FAILED", "Не удалось выполнить триггерные рассылки")
 		return
 	}
-	write(w, 200, envelope{Success: true, Data: map[string]int{"birthdayBonuses": bonuses, "messagesSent": messages}})
+	write(w, http.StatusAccepted, envelope{Success: true, Data: map[string]int{"birthdayBonuses": bonuses, "messagesQueued": messages}})
 }

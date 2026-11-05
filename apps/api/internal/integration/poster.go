@@ -44,30 +44,40 @@ func (p *PosterAdapter) request(ctx context.Context, connection Connection, meth
 	query.Set("token", token)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.baseURL+"/"+method+"?"+query.Encode(), nil)
 	if err != nil {
-		return err
+		return errors.New("Poster request configuration is invalid")
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "Tappix-Poster/1.0")
 	response, err := p.client.Do(req)
 	if err != nil {
-		return err
+		// Client errors include the request URL, which contains the credential.
+		if errors.Is(err, context.DeadlineExceeded) {
+			return fmt.Errorf("Poster request timed out: %w", context.DeadlineExceeded)
+		}
+		if errors.Is(err, context.Canceled) {
+			return fmt.Errorf("Poster request canceled: %w", context.Canceled)
+		}
+		return errors.New("Poster request failed")
 	}
 	defer response.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(response.Body, 16<<20))
 	if err != nil {
-		return err
+		return errors.New("Poster response could not be read")
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return fmt.Errorf("Poster returned HTTP %d", response.StatusCode)
 	}
 	var envelope posterEnvelope
 	if err = json.Unmarshal(body, &envelope); err != nil {
-		return fmt.Errorf("invalid Poster response: %w", err)
+		return errors.New("invalid Poster response")
 	}
 	if envelope.Error != nil || len(envelope.Response) == 0 || string(envelope.Response) == "null" {
-		return fmt.Errorf("Poster API error: %v", envelope.Error)
+		return errors.New("Poster API error")
 	}
-	return json.Unmarshal(envelope.Response, target)
+	if err := json.Unmarshal(envelope.Response, target); err != nil {
+		return errors.New("invalid Poster response data")
+	}
+	return nil
 }
 
 func (p *PosterAdapter) Authorize(_ context.Context, input AuthorizationInput) error {

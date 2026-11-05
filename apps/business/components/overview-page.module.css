@@ -1,36 +1,171 @@
 .overview.overview {
-  --ov-radius-tile: 8px;
-  --ov-radius-control: 8px;
-  --ov-shadow-tile: none;
+  --ov-radius-tile: 16px;
+  --ov-radius-control: 10px;
+  --ov-shadow-tile: var(--shadow-sm);
+  width: 100%;
+  max-width: 1380px;
+  margin: 0 auto;
 }
 
 .overview * { letter-spacing: 0; }
 
-.actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.commandHeader {
+  display: flex;
+  min-height: 172px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 28px;
+  overflow: hidden;
+  border: 1px solid #202b3e;
+  border-radius: 18px;
+  background: var(--card-dark-ink);
+  padding: 26px 28px;
+  color: #fff;
+  box-shadow: 0 16px 38px rgb(15 23 42 / 13%);
+}
+
+.commandCopy {
+  min-width: 0;
+}
+
+.commandCopy > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: #c7d2fe;
+  font-size: 12px;
+  font-weight: 750;
+  letter-spacing: .07em;
+  text-transform: uppercase;
+}
+
+.commandCopy > span svg { width: 17px; }
+
+.commandCopy h2 {
+  margin: 13px 0 7px;
+  color: #fff;
+  font-size: clamp(26px, 3vw, 38px);
+  line-height: 1.08;
+  letter-spacing: -.035em;
+}
+
+.commandCopy p {
+  max-width: 620px;
+  margin: 0;
+  color: #b8c3d5;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.actions { display: flex; flex: none; flex-wrap: wrap; justify-content: flex-end; gap: 9px; }
 .actions a {
   display: inline-flex;
   align-items: center;
   gap: 8px;
   min-height: 44px;
   padding: 8px 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface);
-  color: var(--text);
+  border: 1px solid rgb(255 255 255 / 18%);
+  border-radius: 10px;
+  background: rgb(255 255 255 / 7%);
+  color: #fff;
   font-size: 14px;
   font-weight: 600;
   text-decoration: none;
 }
-.actions a:first-child { background: var(--text); color: var(--surface); }
+.actions a:first-child { border-color: #fff; background: #fff; color: #17202e; }
+.actions a:hover { border-color: rgb(255 255 255 / 38%); background: rgb(255 255 255 / 12%); }
+.actions a:first-child:hover { background: #eef0ff; color: var(--accent-hover); }
 .actions svg { width: 18px; height: 18px; flex: none; }
 .actions a:focus-visible, .details > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
-.details { border-top: 1px solid var(--border); }
-.details > summary { cursor: pointer; padding: 16px 0; min-height: 44px; font-weight: 600; }
-.overview :global(.apple-overview-filters) { padding: 8px 0; border: 0; border-radius: 0; background: transparent; }
-.overview :global(.apple-tile.is-kpi) { min-height: 164px; }
-.details :global(.apple-tile), .overview :global(.apple-tile.is-launch) { border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+.attention {
+  display: flex;
+  min-height: 82px;
+  align-items: center;
+  gap: 20px;
+  border: 1px solid color-mix(in srgb, var(--warning) 30%, var(--border));
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--warning-soft) 72%, var(--surface));
+  padding: 15px 18px;
+}
+.attentionTitle { display: flex; min-width: 180px; align-items: center; gap: 11px; }
+.attentionTitle > span { display: grid; width: 42px; height: 42px; flex: none; place-items: center; border-radius: 11px; background: color-mix(in srgb, var(--warning) 14%, var(--surface)); color: var(--warning); }
+.attentionTitle svg { width: 21px; }
+.attentionTitle div { display: grid; gap: 2px; }
+.attentionTitle small { color: var(--muted); font-size: 12px; font-weight: 700; text-transform: uppercase; }
+.attentionTitle strong { font-size: 17px; }
+.attentionItems { display: flex; min-width: 0; flex: 1; flex-wrap: wrap; gap: 8px; }
+.attentionItems a { display: flex; min-width: min(100%, 280px); min-height: 48px; flex: 1 1 280px; align-items: center; justify-content: space-between; gap: 12px; border-radius: 10px; background: var(--surface); padding: 8px 11px; color: var(--text); text-decoration: none; }
+.attentionItems a > span { display: grid; min-width: 0; gap: 2px; }
+.attentionItems a strong, .attentionItems a small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attentionItems a small, .attention > p { color: var(--muted); }
+.attentionItems svg { width: 18px; flex: none; }
+.attentionItems a:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+.attention > p { margin: 0; }
+.details {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+.details > summary {
+  min-height: 54px;
+  padding: 16px 18px;
+  color: var(--text);
+  font-weight: 700;
+  cursor: pointer;
+}
+.details[open] > summary { border-bottom: 1px solid var(--border); }
+.details > div { padding: 14px; }
+
+.overview :global(.apple-overview-filters) {
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+.overview :global(.apple-tile.is-kpi) {
+  position: relative;
+  min-height: 170px;
+  overflow: hidden;
+  transition: border-color var(--motion), box-shadow var(--motion);
+}
+.overview :global(.apple-tile.is-kpi)::after {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 3px;
+  background: var(--accent);
+  content: "";
+  opacity: 0;
+  transition: opacity var(--motion);
+}
+.overview :global(.apple-tile.is-kpi:hover) { border-color: color-mix(in srgb, var(--accent) 25%, var(--border)); box-shadow: var(--shadow); }
+.overview :global(.apple-tile.is-kpi:hover)::after { opacity: 1; }
+.overview :global(.apple-tile.is-launch) {
+  border-color: color-mix(in srgb, var(--accent) 18%, var(--border));
+  background: color-mix(in srgb, var(--accent-soft) 38%, var(--surface));
+}
+.details :global(.apple-tile) { box-shadow: none; }
+
+@media (max-width: 900px) {
+  .commandHeader { align-items: flex-start; flex-direction: column; }
+  .actions { width: 100%; justify-content: flex-start; }
+}
 
 @media (max-width: 430px) {
+  .commandHeader { align-items: stretch; padding: 22px 20px; }
+  .actions { justify-content: stretch; }
   .overview :global(.apple-tile.is-kpi) { padding: 12px; }
   .actions a { flex: 1 1 100%; }
+  .attention { align-items: stretch; flex-direction: column; }
+  .attentionTitle { min-width: 0; }
+  .attentionItems a { min-width: 0; flex-basis: 100%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .overview :global(.apple-tile.is-kpi),
+  .overview :global(.apple-tile.is-kpi)::after { transition: none; }
 }

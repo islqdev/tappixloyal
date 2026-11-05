@@ -1,12 +1,12 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
-	posintegration "github.com/tappix/platform/apps/api/internal/integration"
 )
 
 type partnershipInput struct {
@@ -112,6 +112,10 @@ func (a *api) createPartnershipOffer(w http.ResponseWriter, r *http.Request) {
 		fail(w, 422, "INVALID_OFFER", "Проверьте компании, награду и лимиты")
 		return
 	}
+	if in.RewardCompanyID != companyID(r) {
+		fail(w, http.StatusForbidden, "REWARD_COMPANY_FORBIDDEN", "Создавать предложения с бонусами может только компания, выдающая бонус")
+		return
+	}
 	claims, _ := r.Context().Value(identityKey).(tokenClaims)
 	var id string
 	var ends any
@@ -145,12 +149,9 @@ func (a *api) redeemPartnershipOffer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(r.Context())
-	var offerID, partnershipID, rewardCompanyID string
-	var points, maxPer int
-	var minPurchase float64
-	var maxRedemptions *int
-	err = tx.QueryRow(r.Context(), `SELECT o.id,o.partnership_id,o.reward_company_id,o.reward_points,o.minimum_source_purchase,o.max_redemptions,o.max_per_customer FROM partnership_offers o JOIN business_partnerships p ON p.id=o.partnership_id
-		WHERE lower(o.code)=lower($1) AND o.source_company_id=$2 AND o.is_active AND p.status='active' AND o.starts_at<=now() AND (o.ends_at IS NULL OR o.ends_at>now()) FOR UPDATE`, in.Code, companyID(r)).Scan(&offerID, &partnershipID, &rewardCompanyID, &points, &minPurchase, &maxRedemptions, &maxPer)
+	var rewardCompanyID string
+	err = tx.QueryRow(r.Context(), `SELECT o.reward_company_id FROM partnership_offers o JOIN business_partnerships p ON p.id=o.partnership_id
+		WHERE lower(o.code)=lower($1) AND o.source_company_id=$2 AND o.is_active AND p.status='active' AND o.starts_at<=now() AND (o.ends_at IS NULL OR o.ends_at>now()) FOR SHARE OF o,p`, in.Code, companyID(r)).Scan(&rewardCompanyID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		fail(w, 404, "OFFER_NOT_FOUND", "Промокод не найден или неактивен")
 		return
@@ -159,39 +160,44 @@ func (a *api) redeemPartnershipOffer(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "REDEMPTION_FAILED", "Не удалось проверить промокод")
 		return
 	}
-	var purchase float64
-	err = tx.QueryRow(r.Context(), `SELECT net_amount FROM sales_transactions WHERE company_id=$1 AND id=$2 AND original_transaction_id IS NULL AND status IN('completed','partially_refunded') AND NOT sandbox`, companyID(r), in.SourceTransactionID).Scan(&purchase)
-	if err != nil || purchase < minPurchase {
-		fail(w, 409, "PURCHASE_NOT_QUALIFIED", "Чек не найден или его сумма ниже минимальной")
+	if !requireActivePartnerCompanies(w, r, tx, companyID(r), rewardCompanyID) {
 		return
 	}
-	var balance int
-	err = tx.QueryRow(r.Context(), `SELECT total_points FROM customers WHERE company_id=$1 AND id=$2 AND deleted_at IS NULL FOR UPDATE`, rewardCompanyID, in.TargetCustomerID).Scan(&balance)
+	// Every existing offer has distinct source/reward companies. Partnership
+	// membership is not authority to credit another tenant; do not read its
+	// customers or grant the reward-side caller access to source receipts.
+	fail(w, http.StatusForbidden, "PARTNER_CROSS_COMPANY_CREDIT_DISABLED", "Межфирменное начисление бонусов отключено. Компания может изменять только свои карты")
+}
+
+func requireActivePartnerCompanies(w http.ResponseWriter, r *http.Request, tx pgx.Tx, source, reward string) bool {
+	active, err := lockActivePartnerCompanies(r.Context(), tx, source, reward)
 	if err != nil {
-		fail(w, 409, "TARGET_CUSTOMER_REQUIRED", "Клиент должен быть зарегистрирован у бизнеса, выдающего бонус")
-		return
+		fail(w, 500, "REDEMPTION_FAILED", "Не удалось проверить компании партнёрства")
+		return false
 	}
-	var totalCount, customerCount int
-	_ = tx.QueryRow(r.Context(), `SELECT count(*),count(*) FILTER(WHERE target_customer_id=$2) FROM partnership_redemptions WHERE offer_id=$1 AND status='rewarded'`, offerID, in.TargetCustomerID).Scan(&totalCount, &customerCount)
-	if (maxRedemptions != nil && totalCount >= *maxRedemptions) || customerCount >= maxPer {
-		fail(w, 409, "REDEMPTION_LIMIT_REACHED", "Лимит использования промокода исчерпан")
-		return
+	if !active {
+		fail(w, 409, "PARTNER_COMPANY_UNAVAILABLE", "Одна из компаний партнёрства недоступна")
+		return false
 	}
-	var ledgerID string
-	err = tx.QueryRow(r.Context(), `INSERT INTO bonus_ledger(company_id,customer_id,operation,amount,balance_after,description,idempotency_key) VALUES($1,$2,'credit',$3,$4,'Бонус от партнёра',$5) RETURNING id`, rewardCompanyID, in.TargetCustomerID, points, balance+points, "partner:"+offerID+":"+in.IdempotencyKey).Scan(&ledgerID)
-	if err == nil {
-		err = posintegration.IssueBonusLot(r.Context(), tx, rewardCompanyID, in.TargetCustomerID, ledgerID, "", points)
+	return true
+}
+
+func lockActivePartnerCompanies(ctx context.Context, tx pgx.Tx, source, reward string) (bool, error) {
+	// SHARE also blocks status-only updates; KEY SHARE would not. Keep both
+	// locks until commit, in stable order for reciprocal partner operations.
+	rows, err := tx.Query(ctx, `SELECT status='active' AND deleted_at IS NULL FROM companies WHERE id=$1 OR id=$2 ORDER BY id FOR SHARE`, source, reward)
+	if err != nil {
+		return false, err
 	}
-	if err == nil {
-		_, err = tx.Exec(r.Context(), `UPDATE customers SET total_points=$3,updated_at=now() WHERE company_id=$1 AND id=$2`, rewardCompanyID, in.TargetCustomerID, balance+points)
+	defer rows.Close()
+	count, allActive := 0, true
+	for rows.Next() {
+		var active bool
+		if err := rows.Scan(&active); err != nil {
+			return false, err
+		}
+		count++
+		allActive = allActive && active
 	}
-	var redemptionID string
-	if err == nil {
-		err = tx.QueryRow(r.Context(), `INSERT INTO partnership_redemptions(partnership_id,offer_id,source_company_id,reward_company_id,target_customer_id,source_transaction_id,bonus_ledger_id,reward_points,idempotency_key) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`, partnershipID, offerID, companyID(r), rewardCompanyID, in.TargetCustomerID, in.SourceTransactionID, ledgerID, points, in.IdempotencyKey).Scan(&redemptionID)
-	}
-	if err != nil || tx.Commit(r.Context()) != nil {
-		fail(w, 409, "REDEMPTION_FAILED", "Промокод уже применён или операция не выполнена")
-		return
-	}
-	write(w, 201, envelope{Success: true, Data: map[string]any{"redemptionId": redemptionID, "rewardCompanyId": rewardCompanyID, "points": points, "balance": balance + points}})
+	return count == 2 && allActive, rows.Err()
 }

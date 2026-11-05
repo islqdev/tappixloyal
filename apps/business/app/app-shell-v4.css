@@ -1,11 +1,11 @@
-body{background:var(--app-bg);color:var(--app-text)}
+body{color:var(--app-text)}
 button,a,input,select,textarea{transition:border-color var(--app-fast),background-color var(--app-fast),color var(--app-fast),box-shadow var(--app-fast),opacity var(--app-fast)}
 :where(button,a,input,select,textarea):focus-visible{outline:0;box-shadow:var(--app-focus)!important}
 :where(button,a)[disabled]{cursor:not-allowed;opacity:.48}
 
-.product-shell{grid-template-columns:256px minmax(0,1fr);background:var(--app-bg)}
-.product-sidebar{padding:16px 12px;background:#111827;border-right:1px solid #ffffff0d}
-.product-sidebar nav{gap:7px;margin-top:20px}
+.product-shell{grid-template-columns:256px minmax(0,1fr)}
+.product-sidebar{background:#111827;border-right:1px solid #ffffff0d}
+.product-sidebar nav{gap:7px}
 .product-nav-group{gap:3px}
 .product-nav-group>button{width:100%;min-height:38px;padding:0 10px;border:0;border-radius:9px;background:transparent;color:#94a3b8;display:flex;align-items:center;justify-content:space-between;font-size:11px;font-weight:750;letter-spacing:.06em;text-transform:uppercase;text-align:left}
 .product-nav-group>button:hover,.product-nav-group>button.has-current{background:#ffffff08;color:#f8fafc}
@@ -13,11 +13,11 @@ button,a,input,select,textarea{transition:border-color var(--app-fast),backgroun
 .product-nav-group.is-open>button svg{transform:rotate(90deg)}
 .product-nav-group>div{display:none;padding-top:2px}
 .product-nav-group.is-open>div{display:grid;gap:2px}
-.product-sidebar nav a{min-height:42px;padding:0 11px 0 13px;border-radius:9px;color:#aeb8c5;font-size:13px;font-weight:620}
-.product-sidebar nav a.current{background:#fff;color:#111827;box-shadow:none}
-.product-sidebar nav a.current:before{content:"";width:3px;height:18px;margin-left:-7px;border-radius:9px;background:var(--app-accent)}
+.product-sidebar nav a{padding:0 11px 0 13px;border-radius:9px;color:#aeb8c5;font-size:13px;font-weight:620}
+.product-sidebar nav a.current{box-shadow:none}
+.product-sidebar nav a.current:before{height:18px;margin-left:-7px;border-radius:9px;background:var(--app-accent)}
 .product-main>header{background:rgba(255,255,255,.94);border-color:var(--app-border);backdrop-filter:blur(14px)}
-.product-main>section{max-width:1440px;margin-inline:auto}
+.product-main>section{max-width:1440px}
 
 .v2-hero,.onboarding-card,.quick-card,.feed-card,.v2-metrics article,.dashboard-result,.dashboard-attention{border:1px solid var(--app-border)!important;border-radius:var(--app-radius-md)!important;background:var(--app-surface)!important;box-shadow:var(--app-shadow)!important}
 .v2-hero{background:linear-gradient(100deg,#111827,#1e293b)!important;color:#fff!important}

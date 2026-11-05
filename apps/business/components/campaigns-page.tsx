@@ -305,12 +305,12 @@ export function CampaignsPage() {
       return;
     setSaving(true);
     try {
-      const result = await api<{ sent: number; failed: number }>(
+      const result = await api<{ queued: number; holdout: number; status: string }>(
         `/campaigns/${id}/send`,
         { method: "POST", body: "{}" },
       );
       setPreview(null);
-      setMsg(`${telegram ? "Telegram API" : delivery?.mode === "test" ? "Тестовый Mailpit" : "SMTP"} принял: ${result.sent}. Ошибок: ${result.failed}. Получение сообщений не подтверждено.`);
+      setMsg(`Рассылка поставлена в защищённую очередь: ${result.queued}. Контрольная группа: ${result.holdout}. Статус доставки обновится автоматически.`);
       await load();
     } catch (requestError) {
       setMsg(
@@ -356,10 +356,10 @@ export function CampaignsPage() {
     try {
       const result = await api<{
         birthdayBonuses: number;
-        messagesSent: number;
+        messagesQueued: number;
       }>("/campaign-automations/run", { method: "POST", body: "{}" });
       setMsg(
-        `Проверка завершена: ${result.birthdayBonuses} бонусов, ${result.messagesSent} сообщений передано каналам`,
+        `Проверка завершена: ${result.birthdayBonuses} бонусов, ${result.messagesQueued} сообщений поставлено в очередь`,
       );
       await load();
     } catch (requestError) {

@@ -31,36 +31,12 @@ const adminCompanyStateSQL = `WITH scope AS (
  WHERE u.deleted_at IS NULL AND u.created_at <= $2
  AND NOT EXISTS(SELECT 1 FROM company_memberships m WHERE m.company_id=u.company_id AND m.user_id=u.id)
 ), state AS (
- SELECT c.*,s.id AS subscription_id,s.plan_code,s.status AS subscription_status,s.amount,s.currency,s.billing_period,
+ SELECT c.*,s.id AS subscription_id,s.plan_code,
+ CASE WHEN s.status IN('trial','active') AND s.current_period_ends_at<=$2 THEN 'expired' ELSE s.status::text END AS subscription_status,
+ s.amount,s.currency,s.billing_period,
  s.starts_at,s.current_period_ends_at,
  EXISTS(SELECT 1 FROM visits v WHERE v.company_id=c.id AND v.reversed_at IS NULL AND v.created_at <= $2) AS has_visit,
- (
-  CASE coalesce(cs.branding->'guestPortal'->>'loyaltyMode','')
-  WHEN 'stamps' THEN EXISTS(
-   SELECT 1 FROM reward_rules rr JOIN reward_definitions rd ON rd.id=rr.definition_id AND rd.company_id=rr.company_id
-   WHERE rr.company_id=c.id AND rr.id=cs.loyalty_reward_rule_id AND rd.id=cs.loyalty_reward_definition_id
-   AND rr.is_active AND rd.is_active AND rd.deleted_at IS NULL AND rr.event_type IN('visit_created','visit_milestone')
-   AND rr.threshold>0 AND (rd.inventory_total IS NULL OR rd.inventory_issued<rd.inventory_total))
-  WHEN 'points' THEN (jsonb_typeof(cs.branding->'guestPortal'->'cashbackPercent')='number'
-   AND cs.branding->'guestPortal'->'cashbackPercent' > '0'::jsonb
-   AND cs.branding->'guestPortal'->'cashbackPercent' <= '50'::jsonb)
-  WHEN 'discount' THEN (
-   (jsonb_typeof(cs.branding->'guestPortal'->'discountValue')='number'
-    AND cs.branding->'guestPortal'->'discountValue' > '0'::jsonb AND cs.branding->'guestPortal'->'discountValue' <= '90'::jsonb)
-   OR (jsonb_typeof(cs.branding->'guestPortal'->'discountStart')='number'
-    AND cs.branding->'guestPortal'->'discountStart' > '0'::jsonb AND cs.branding->'guestPortal'->'discountStart' <= '90'::jsonb))
-  ELSE false END
-  OR (coalesce(cs.branding->'guestPortal'->>'loyaltyMode','') IN('','points') AND EXISTS(
-   SELECT 1 FROM loyalty_rules lr WHERE lr.company_id=c.id AND lr.is_active
-   AND lr.event_type IN('visit_created','customer_registered')
-   AND (lr.starts_at IS NULL OR lr.starts_at <= $2) AND (lr.ends_at IS NULL OR lr.ends_at > $2)
-   AND jsonb_typeof(lr.actions->'amount')='number' AND lr.actions->'amount' > '0'::jsonb))
-  OR (coalesce(cs.branding->'guestPortal'->>'loyaltyMode','')='' AND EXISTS(
-   SELECT 1 FROM reward_rules rr JOIN reward_definitions rd ON rd.id=rr.definition_id AND rd.company_id=rr.company_id
-   WHERE rr.company_id=c.id AND rr.is_active AND rd.is_active AND rd.deleted_at IS NULL
-   AND rr.event_type IN('visit_created','visit_milestone') AND rr.threshold>0
-   AND (rd.inventory_total IS NULL OR rd.inventory_issued<rd.inventory_total)))
- ) IS TRUE AS program_configured
+ ` + loyaltyProgramReadySQL + ` AS program_configured
  FROM scope c LEFT JOIN company_settings cs ON cs.company_id=c.id
  LEFT JOIN LATERAL (
   SELECT sub.* FROM subscriptions sub WHERE sub.company_id=c.id AND sub.created_at <= $2 AND sub.starts_at <= $2
@@ -138,6 +114,7 @@ SELECT jsonb_build_object(
  'metrics',jsonb_build_object(
   'guests',(SELECT count(*) FROM customers g WHERE g.company_id=s.id AND g.deleted_at IS NULL AND g.created_at <= $2),
   'staff',(SELECT count(*) FROM members m WHERE m.company_id=s.id),
+  'branches',(SELECT count(*) FROM branches b WHERE b.company_id=s.id AND b.deleted_at IS NULL AND b.created_at <= $2),
   'visitsToday',(SELECT count(*) FROM visits v WHERE v.company_id=s.id AND v.reversed_at IS NULL AND v.created_at <= $2
    AND v.created_at >= (date_trunc('day',$2::timestamptz AT TIME ZONE 'Asia/Almaty') AT TIME ZONE 'Asia/Almaty'))),
  'recentVisits',coalesce((SELECT jsonb_agg(to_jsonb(v)||jsonb_build_object('customerName',nullif(v."customerName",'')) ORDER BY v."createdAt" DESC,v.id DESC) FROM recent_visits v),'[]'::jsonb),
@@ -203,13 +180,39 @@ func (a *api) adminCompanyOverview(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
+	tx, err := a.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		fail(w, 500, "DATABASE_ERROR", "Could not load company overview")
+		return
+	}
+	defer tx.Rollback(ctx)
 	var result json.RawMessage
-	err := a.db.QueryRow(ctx, adminCompanyOverviewSQL, id, time.Now().UTC(), campaignEmailTransport(envValue("SMTP_HOST", "mailpit"))).Scan(&result)
+	err = tx.QueryRow(ctx, adminCompanyOverviewSQL, id, time.Now().UTC(), campaignEmailTransport(envValue("SMTP_HOST", "mailpit"))).Scan(&result)
 	if errors.Is(err, pgx.ErrNoRows) {
 		fail(w, 404, "COMPANY_NOT_FOUND", "Company not found")
 		return
 	}
 	if err != nil {
+		fail(w, 500, "DATABASE_ERROR", "Could not load company overview")
+		return
+	}
+	capacity := make([]subscriptionCapacityItem, 0, 5)
+	for _, code := range []string{"customers", "staff", "branches", "smart_links", "messages_monthly"} {
+		snapshot, readErr := readEntitlement(ctx, tx, id, code)
+		if readErr != nil {
+			fail(w, 500, "DATABASE_ERROR", "Could not load company overview")
+			return
+		}
+		capacity = append(capacity, capacityFromEntitlement(code, snapshot))
+	}
+	var payload map[string]any
+	if err = json.Unmarshal(result, &payload); err != nil {
+		fail(w, 500, "DATABASE_ERROR", "Could not load company overview")
+		return
+	}
+	payload["capacity"] = capacity
+	result, err = json.Marshal(payload)
+	if err != nil || tx.Commit(ctx) != nil {
 		fail(w, 500, "DATABASE_ERROR", "Could not load company overview")
 		return
 	}

@@ -230,7 +230,7 @@ export function LoyaltyMetrics({ days = 30 }: { days?: number }) {
         <article className="apple-metric">
           <small>Удержание клиентов</small>
           <strong>{data.retentionRate.value.toLocaleString("ru-RU")}%</strong>
-          <Delta change={data.retentionRate.change} unit=" п.п." />
+          <Delta change={data.retentionRate.change} />
         </article>
 
         <article className="apple-metric">
