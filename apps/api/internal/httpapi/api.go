@@ -695,6 +695,9 @@ func (a *api) listBranches(w http.ResponseWriter, r *http.Request) {
 	write(w, 200, envelope{Success: true, Data: items})
 }
 func (a *api) listModules(w http.ResponseWriter, r *http.Request) {
+	var plan string
+	// As in moduleIncluded, an unavailable plan disables only optional modules.
+	_ = a.db.QueryRow(r.Context(), modulePlanSQL, companyID(r)).Scan(&plan)
 	rows, err := a.db.Query(r.Context(), `SELECT m.code,m.name,m.is_core,coalesce(cm.enabled,false) FROM modules m LEFT JOIN company_modules cm ON cm.module_code=m.code AND cm.company_id=$1 ORDER BY m.is_core DESC,m.name`, companyID(r))
 	if err != nil {
 		fail(w, 500, "DATABASE_ERROR", "Не удалось загрузить модули")
@@ -712,7 +715,7 @@ func (a *api) listModules(w http.ResponseWriter, r *http.Request) {
 		if code == "analytics" {
 			name = "Расширенная аналитика"
 		}
-		included := a.moduleIncluded(r.Context(), companyID(r), code)
+		included := moduleIncludedInPlan(plan, code)
 		requiredPlan := "Growth"
 		if code == "api" {
 			requiredPlan = "Pro"
