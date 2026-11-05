@@ -5,7 +5,7 @@ const api = vi.fn();
 const page = vi.fn();
 beforeEach(() => { api.mockReset(); page.mockReset(); });
 afterEach(() => vi.unstubAllGlobals());
-vi.mock("@/lib/api", () => ({ api: (path: string) => api(path), apiPage: (path: string, init?:RequestInit) => page(path,init) }));
+vi.mock("@/lib/api", () => ({ api: (path: string, init?:RequestInit) => api(path,init), apiPage: (path: string, init?:RequestInit) => page(path,init) }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("./section-shell", () => ({ SectionShell: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
 vi.mock("./use-confirm", () => ({ useConfirm: () => ({ ask: vi.fn(), dialog: null }) }));
@@ -32,6 +32,111 @@ test("shows one set of customer actions", async () => {
 });
 
 const customer = {id:"customer-1",firstName:"Мадина",lastName:"Тест",phone:"+77003333333",totalVisits:2,totalPoints:100,level:"basic",createdAt:"2026-09-24T00:00:00Z"};
+
+test.each(["bonuses", "visits"])("pages %s independently and keeps full-history statistics through retry", async kind => {
+ let fail = true;
+ const next = {limit:25,hasMore:true,nextCursor:"next/history"};
+ const history = {
+  bonuses:[{id:"b1",operation:"credit",amount:1,balanceAfter:1,description:"Операция первая",createdAt:customer.createdAt}],
+  visits:[{id:"v1",pointsAdded:1,branch:"Филиал первый",employee:"Сотрудник",createdAt:customer.createdAt}],
+  pagination:{bonuses:next,visits:next},
+  summary:{visitCount:105,lastVisitAt:customer.createdAt,averageIntervalDays:2},
+ };
+ api.mockImplementation(async(path:string)=>{
+  const url=new URL(path,"https://test");
+  if(url.pathname==="/customers/customer-1")return customer;
+  if(url.pathname.endsWith("/history")){
+   if(!url.searchParams.has("cursor"))return history;
+   if(fail)throw new Error("История недоступна");
+   return {bonuses:kind==="bonuses"?[{...history.bonuses[0],id:"b2",description:"Операция вторая"}]:[],visits:kind==="visits"?[{...history.visits[0],id:"v2",branch:"Филиал второй",createdAt:"2020-01-01T00:00:00Z"}]:[],pagination:{[kind]:{limit:25,hasMore:false}}};
+  }
+  if(path==="/branches"||path.endsWith("/risk"))return [];
+  throw new Error(`Unmocked ${path}`);
+ });
+ page.mockResolvedValue({data:[]});
+ render(<CustomerDetailPage id="customer-1"/>);
+ await screen.findByText("Операция первая");
+ expect(screen.getByText("раз в 2 дн.")).toBeVisible();
+ expect(screen.getByText("По всем 105 посещениям")).toBeVisible();
+ const label=kind==="visits"?"посещения":"операции";
+ fireEvent.click(screen.getByRole("button",{name:`Показать ещё ${label}`}));
+ await screen.findByText("История недоступна");
+ expect(screen.getByText("Операция первая")).toBeVisible();
+ expect(screen.getByText("Филиал первый")).toBeVisible();
+ fail=false;
+ fireEvent.click(screen.getByRole("button",{name:`Повторить загрузку ${kind==="visits"?"посещений":"операций"}`}));
+ await screen.findByText(kind==="visits"?"Филиал второй":"Операция вторая");
+ expect(screen.getByText("раз в 2 дн.")).toBeVisible();
+ expect(screen.getByText("Операция первая")).toBeVisible();
+ expect(screen.queryByRole("button",{name:`Показать ещё ${label}`})).toBeNull();
+ expect(api.mock.calls.filter(([path])=>String(path).includes("cursor=")).map(([path])=>path)).toEqual([`/customers/customer-1/history?section=${kind}&cursor=next%2Fhistory`,`/customers/customer-1/history?section=${kind}&cursor=next%2Fhistory`]);
+});
+
+test("history failure preserves the customer profile and retries independently",async()=>{
+ let fail=true;
+ api.mockImplementation(async(path:string)=>{
+  if(path==="/customers/customer-1")return customer;
+  if(path.endsWith("/history")){if(fail)throw new Error("История недоступна");return{bonuses:[],visits:[],summary:{visitCount:2,lastVisitAt:customer.createdAt,averageIntervalDays:0}}}
+  return [];
+ });
+ page.mockResolvedValue({data:[]});
+ render(<CustomerDetailPage id="customer-1"/>);
+ expect(await screen.findByDisplayValue(customer.firstName)).toBeVisible();
+ expect(screen.getAllByText("История недоступна")).toHaveLength(2);
+ fail=false;
+ fireEvent.click(screen.getByRole("button",{name:"Повторить загрузку посещений"}));
+ expect(await screen.findByText("Интервал меньше дня")).toBeVisible();
+ expect(screen.queryByText("История недоступна")).toBeNull();
+});
+
+test("retry after failed full history refresh replaces pages and summary instead of appending an obsolete cursor",async()=>{
+ let attempts=0;
+ api.mockImplementation(async(path:string,init?:RequestInit)=>{
+  if(path==="/customers/customer-1")return init?.method==="PATCH"?{updated:true}:customer;
+  if(path.includes("/history")){
+   attempts++;
+   if(attempts===2)throw new Error("Не обновилось");
+   return {bonuses:[{id:"b1",operation:"credit",amount:1,balanceAfter:1,description:attempts===1?"Старая запись":"Новая запись",createdAt:customer.createdAt}],visits:[],pagination:{bonuses:{limit:25,hasMore:true,nextCursor:"old-cursor"}},summary:{visitCount:attempts===1?105:106,lastVisitAt:customer.createdAt,averageIntervalDays:attempts===1?2:3}};
+  }
+  return [];
+ });
+ page.mockResolvedValue({data:[]});
+ render(<CustomerDetailPage id="customer-1"/>);
+ await screen.findByText("Старая запись");
+ fireEvent.click(screen.getByRole("button",{name:"Сохранить"}));
+ await screen.findAllByText("Не обновилось");
+ fireEvent.click(screen.getByRole("button",{name:"Повторить загрузку операций"}));
+ await screen.findByText("Новая запись");
+ expect(screen.queryByText("Старая запись")).toBeNull();
+ expect(screen.getByText("По всем 106 посещениям")).toBeVisible();
+ expect(screen.getByText("раз в 3 дн.")).toBeVisible();
+ expect(api.mock.calls.filter(([path])=>String(path).includes("/history")).map(([path])=>path)).toEqual(Array(3).fill("/customers/customer-1/history"));
+});
+
+test.each(["bonuses","visits"])("switching customers cancels an old %s history page",async kind=>{
+ let finish!:(data:unknown)=>void;
+ let signal:AbortSignal|undefined;
+ api.mockImplementation(async(path:string,init?:RequestInit)=>{
+  const url=new URL(path,"https://test");
+  const second=url.pathname.includes("customer-2");
+  if(/\/customers\/customer-[12]$/.test(url.pathname))return {...customer,firstName:second?"Новый клиент":"Прежний клиент"};
+  if(url.pathname.endsWith("/history")){
+   if(url.searchParams.has("cursor")){signal=init?.signal??undefined;return new Promise(resolve=>{finish=resolve})}
+   return {bonuses:[],visits:[],pagination:{[kind]:{limit:25,hasMore:true,nextCursor:second?"new":"old"}}};
+  }
+  return [];
+ });
+ page.mockResolvedValue({data:[]});
+ const view=render(<CustomerDetailPage id="customer-1"/>);
+ await screen.findByDisplayValue("Прежний клиент");
+ fireEvent.click(screen.getByRole("button",{name:kind==="visits"?"Показать ещё посещения":"Показать ещё операции"}));
+ view.rerender(<CustomerDetailPage id="customer-2"/>);
+ await screen.findByDisplayValue("Новый клиент");
+ expect(signal?.aborted).toBe(true);
+ finish({bonuses:kind==="bonuses"?[{id:"stale",operation:"credit",amount:1,description:"Чужая история",createdAt:customer.createdAt}]:[],visits:kind==="visits"?[{id:"stale",branch:"Чужая история",createdAt:customer.createdAt}]:[]});
+ await waitFor(()=>expect(screen.getByDisplayValue("Новый клиент")).toBeVisible());
+ expect(screen.queryByText("Чужая история")).toBeNull();
+});
 test("appends rewards and timeline only on request, keeps rows on failure and retries the cursor", async () => {
  api.mockImplementation((path:string)=>{
   if(path==="/customers/customer-1")return Promise.resolve(customer);

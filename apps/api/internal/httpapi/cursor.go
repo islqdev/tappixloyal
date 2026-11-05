@@ -55,12 +55,17 @@ func readPage(w http.ResponseWriter, r *http.Request) (pageRequest, bool) {
 
 // The extra row detects continuation without a count query. Data stays an array.
 func writePage(w http.ResponseWriter, items []map[string]any, limit int, timeKey string) {
-	meta := pageMeta{Pagination: pagination{Limit: limit, HasMore: len(items) > limit}}
-	if meta.Pagination.HasMore {
+	items, page := paginateItems(items, limit, timeKey)
+	write(w, 200, envelope{Success: true, Data: items, Meta: &pageMeta{Pagination: page}})
+}
+
+func paginateItems(items []map[string]any, limit int, timeKey string) ([]map[string]any, pagination) {
+	page := pagination{Limit: limit, HasMore: len(items) > limit}
+	if page.HasMore {
 		items = items[:limit]
 		last := items[len(items)-1]
 		data, _ := json.Marshal(pageCursor{Time: last[timeKey].(time.Time), ID: last["id"].(string)})
-		meta.Pagination.NextCursor = base64.RawURLEncoding.EncodeToString(data)
+		page.NextCursor = base64.RawURLEncoding.EncodeToString(data)
 	}
-	write(w, 200, envelope{Success: true, Data: items, Meta: &meta})
+	return items, page
 }

@@ -25,7 +25,11 @@ type CustomerHistory = {
     branch: string;
     employee: string;
   }[];
+  pagination?: Partial<Record<"bonuses" | "visits", Pagination>>;
+  summary?: { visitCount: number; lastVisitAt: string | null; averageIntervalDays: number | null };
 };
+type HistorySection = "bonuses" | "visits";
+type DetailSection = "rewards" | "timeline" | HistorySection;
 type CustomerReward = {
   id: string;
   name: string;
@@ -55,9 +59,35 @@ export function CustomerDetailPage({ id }: { id: string }) {
   const [branches, setBranches] = useState<Branch[]>([]);
   const [rewards, setRewards] = useState<CustomerReward[]>([]);
   const [timeline, setTimeline] = useState<CustomerTimelineEvent[]>([]);
-  const [pages, setPages] = useState<Record<"rewards" | "timeline", { pagination?: Pagination; loading: boolean; error: string }>>({rewards:{loading:false,error:""},timeline:{loading:false,error:""}});
+  const [pages, setPages] = useState<Record<DetailSection, { pagination?: Pagination; loading: boolean; error: string }>>({rewards:{loading:false,error:""},timeline:{loading:false,error:""},bonuses:{loading:false,error:""},visits:{loading:false,error:""}});
   const pageRequests = useRef<Partial<Record<"rewards" | "timeline", AbortController>>>({});
+  const historyRequests = useRef<Partial<Record<HistorySection | "initial", AbortController>>>({});
   const detailRequest = useRef<AbortController | null>(null);
+  async function loadHistory(kind?: HistorySection) {
+    if (kind && (historyRequests.current.initial || historyRequests.current[kind])) return;
+    if (!kind) {
+      Object.values(historyRequests.current).forEach(request=>request.abort());
+      historyRequests.current={};
+    }
+    const slot=kind??"initial";
+    const controller=new AbortController();
+    historyRequests.current[slot]=controller;
+    const sections:HistorySection[]=kind?[kind]:["bonuses","visits"];
+    setPages(current=>({...current,...Object.fromEntries(sections.map(section=>[section,{...current[section],pagination:kind?current[section].pagination:undefined,loading:true,error:""}]))}));
+    try {
+      const cursor=kind?pages[kind].pagination?.nextCursor:undefined;
+      const query=kind?`?section=${kind}${cursor?`&cursor=${encodeURIComponent(cursor)}`:""}`:"";
+      const result=await api<CustomerHistory>(`/customers/${id}/history${query}`,{signal:controller.signal});
+      if (controller.signal.aborted) return;
+      if (kind) setHistory(current=>({...current,[kind]:[...current[kind],...result[kind]]}));
+      else setHistory(result);
+      setPages(current=>({...current,...Object.fromEntries(sections.map(section=>[section,{pagination:result.pagination?.[section],loading:false,error:""}]))}));
+    } catch(error) {
+      if (!controller.signal.aborted) setPages(current=>({...current,...Object.fromEntries(sections.map(section=>[section,{...current[section],loading:false,error:error instanceof Error?error.message:"Не удалось загрузить историю"}]))}));
+    } finally {
+      if (historyRequests.current[slot]===controller) delete historyRequests.current[slot];
+    }
+  }
   async function loadPage(kind: "rewards" | "timeline", append = false) {
     if (append && pageRequests.current[kind]) return;
     pageRequests.current[kind]?.abort();
@@ -85,10 +115,11 @@ export function CustomerDetailPage({ id }: { id: string }) {
       if (pageRequests.current[kind]===controller) delete pageRequests.current[kind];
     }
   }
-  function pageControl(kind: "rewards" | "timeline") {
+  function pageControl(kind: DetailSection) {
     const page=pages[kind];
-    const label=kind==="rewards" ? "подарки" : "события";
-    return <>{page.error && <p role="alert">{page.error}</p>}{(page.loading || page.error || (page.pagination?.hasMore && page.pagination.nextCursor)) && <button type="button" disabled={page.loading} aria-busy={page.loading} onClick={()=>void loadPage(kind,!!page.pagination?.nextCursor)}>{page.loading ? "Загрузка…" : page.error ? `Повторить загрузку ${kind==="rewards" ? "подарков" : "событий"}` : `Показать ещё ${label}`}</button>}</>;
+    const labels={rewards:["подарки","подарков"],timeline:["события","событий"],bonuses:["операции","операций"],visits:["посещения","посещений"]};
+    const more=()=>kind==="bonuses"||kind==="visits"?loadHistory(page.pagination?.nextCursor?kind:undefined):loadPage(kind,!!page.pagination?.nextCursor);
+    return <>{page.error && <p role="alert">{page.error}</p>}{(page.loading || page.error || (page.pagination?.hasMore && page.pagination.nextCursor)) && <button type="button" disabled={page.loading} aria-busy={page.loading} onClick={()=>void more()}>{page.loading ? "Загрузка…" : page.error ? `Повторить загрузку ${labels[kind][1]}` : `Показать ещё ${labels[kind][0]}`}</button>}</>;
   }
   const [risks, setRisks] = useState<CustomerRisk[]>([]);
   const [msg, setMsg] = useState("");
@@ -100,16 +131,15 @@ export function CustomerDetailPage({ id }: { id: string }) {
     const init = {signal:controller.signal};
     void loadPage("rewards");
     void loadPage("timeline");
+    void loadHistory();
     try {
-      const [c, h, b, riskItems] = await Promise.all([
+      const [c, b, riskItems] = await Promise.all([
         api<Customer>(`/customers/${id}`,init),
-        api<CustomerHistory>(`/customers/${id}/history`,init),
         api<Branch[]>("/branches",init),
         api<CustomerRisk[]>(`/customers/${id}/risk`,init),
       ]);
       if (controller.signal.aborted) return;
       setValue(c);
-      setHistory(h);
       setBranches(b);
 
       setRisks(riskItems);
@@ -120,12 +150,14 @@ export function CustomerDetailPage({ id }: { id: string }) {
   };
   useEffect(() => {
     setValue(null);setRewards([]);setTimeline([]);setHistory({bonuses:[],visits:[]});setRisks([]);setMsg("");
-    setPages({rewards:{loading:false,error:""},timeline:{loading:false,error:""}});
+    setPages({rewards:{loading:false,error:""},timeline:{loading:false,error:""},bonuses:{loading:false,error:""},visits:{loading:false,error:""}});
     void load();
     return () => {
       detailRequest.current?.abort();
       Object.values(pageRequests.current).forEach(request=>request.abort());
       pageRequests.current={};
+      Object.values(historyRequests.current).forEach(request=>request.abort());
+      historyRequests.current={};
     };
   }, [id]);
   async function save(e: FormEvent) {
@@ -222,23 +254,12 @@ export function CustomerDetailPage({ id }: { id: string }) {
   const visitDates = history.visits
     .map((visit) => new Date(visit.createdAt).getTime())
     .sort((a, b) => b - a);
-  const daysSinceVisit = visitDates[0]
-    ? Math.floor((now - visitDates[0]) / 86400000)
+  const lastVisit=history.summary ? (history.summary.lastVisitAt?Date.parse(history.summary.lastVisitAt):null) : visitDates[0];
+  const daysSinceVisit = typeof lastVisit==="number"&&Number.isFinite(lastVisit)
+    ? Math.max(0,Math.floor((now-lastVisit)/86400000))
     : null;
-  const averageInterval =
-    visitDates.length > 1
-      ? Math.round(
-          visitDates
-            .slice(0, -1)
-            .reduce(
-              (sum, date, index) =>
-                sum + Math.abs(date - visitDates[index + 1]),
-              0,
-            ) /
-            (visitDates.length - 1) /
-            86400000,
-        )
-      : null;
+  const averageInterval = history.summary ? history.summary.averageIntervalDays
+    : visitDates.length>1 ? (visitDates[0]-visitDates[visitDates.length-1])/(visitDates.length-1)/86400000 : null;
   const customerSegment =
     value.totalVisits >= 10
       ? "Постоянный клиент"
@@ -298,14 +319,12 @@ export function CustomerDetailPage({ id }: { id: string }) {
         <article>
           <span>Средняя частота</span>
           <strong>
-            {averageInterval
-              ? `раз в ${averageInterval} дн.`
+            {averageInterval !== null
+              ? averageInterval < 1 ? "Интервал меньше дня" : `раз в ${Math.round(averageInterval)} дн.`
               : "Недостаточно данных"}
           </strong>
           <small>
-            {value.totalVisits >= 5
-              ? "Активность выше базовой"
-              : "Формируется после 2 визитов"}
+            {history.summary ? `По всем ${history.summary.visitCount} посещениям` : "По загруженным посещениям"}
           </small>
         </article>
         <article>
@@ -460,6 +479,8 @@ export function CustomerDetailPage({ id }: { id: string }) {
               <span>{x.balanceAfter} б.</span>
             </article>
           ))}
+          {pageControl("bonuses")}
+          {!history.bonuses.length&&!pages.bonuses.loading&&!pages.bonuses.error&&<p>Бонусных операций пока нет.</p>}
         </section>
         <section className="data-card">
           <h2>Посещения</h2>
@@ -474,6 +495,8 @@ export function CustomerDetailPage({ id }: { id: string }) {
               </div>
             </article>
           ))}
+          {pageControl("visits")}
+          {!history.visits.length&&!pages.visits.loading&&!pages.visits.error&&<p>Посещений пока нет.</p>}
         </section>
       </div>
       {bonus && (

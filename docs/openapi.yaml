@@ -20,8 +20,9 @@ info:
     not a snapshot. nextCursor is omitted when hasMore is false.
     Reward-definition limit/offset queries and X-Pagination-Limit/Offset headers
     remain supported; offset and cursor cannot be combined. Unspecified limit
-    is now bounded to 25. CustomerAdminHistory visits/bonuses retain the legacy
-    100-row caps; reward rules remain a separate unpaginated list.
+    is now bounded to 25. Owner customer history retains its bonuses/visits arrays
+    with data.pagination per section and an initial data.summary over all visits.
+    Its continuation must select section=bonuses or section=visits.
 servers:
   - url: http://localhost:8080/api/v1
 security: [{bearerAuth: []}]
@@ -102,7 +103,51 @@ paths:
     patch: {summary: Update customer, responses: {'200': {$ref: '#/components/responses/Success'}}}
     delete: {summary: Archive customer, responses: {'200': {$ref: '#/components/responses/Success'}}}
   /customers/{id}/history:
-    get: {summary: Customer visits and bonuses, parameters: [{$ref: '#/components/parameters/Id'}], responses: {'200': {$ref: '#/components/responses/Success'}}}
+    get:
+      summary: Page owner-visible customer visits and bonuses
+      description: |
+        Without section, returns first pages of both arrays and a summary computed
+        from all tenant/customer visits. Each array is bounded to 25 by default,
+        capped at 100, descending by (created_at,id). Fetch continuation only for
+        the selected section. The other array is empty in continuation responses;
+        append only the selected array and retain the original summary. A cursor
+        without section is invalid. Deleted/foreign customers return empty arrays.
+        This is a live view; refresh replaces both pages and summary.
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/PageLimit'}
+        - {$ref: '#/components/parameters/PageCursor'}
+        - {name: section, in: query, schema: {type: string, enum: [visits, bonuses]}}
+      responses:
+        '200':
+          description: Independent history pages and optional initial summary
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success: {const: true}
+                  data:
+                    type: object
+                    required: [visits, bonuses, pagination]
+                    properties:
+                      visits: {type: array, maxItems: 100, items: {type: object}}
+                      bonuses: {type: array, maxItems: 100, items: {type: object}}
+                      pagination:
+                        type: object
+                        properties:
+                          visits: {$ref: '#/components/schemas/Pagination'}
+                          bonuses: {$ref: '#/components/schemas/Pagination'}
+                      summary:
+                        type: object
+                        description: Present on initial/full requests only; never derived from a page.
+                        required: [visitCount, lastVisitAt, averageIntervalDays]
+                        properties:
+                          visitCount: {type: integer, minimum: 0}
+                          lastVisitAt: {type: [string, 'null'], format: date-time}
+                          averageIntervalDays: {type: [number, 'null'], minimum: 0, description: Span between first and last visit divided by count minus one; null before two visits.}
+        '422': {$ref: '#/components/responses/Error'}
   /customers/{id}/rewards:
     get:
       summary: Page tenant customer rewards
