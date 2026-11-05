@@ -1,12 +1,16 @@
 "use client";
 import Image from "next/image";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { FormEvent, useEffect, useState } from "react";
 import { ArrowLeft, ArrowUpRight, Eye, EyeOff, LockKeyhole } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { QRCodeSVG } from "qrcode.react";
 import { csrfHeaders } from "@/lib/csrf";
 import { API_URL as base } from "@/lib/api";
+
+const QRCodeSVG = dynamic(() => import("qrcode.react").then(module => module.QRCodeSVG), {
+  loading: () => <span role="status">Загружаем QR…</span>,
+});
 
 export function BusinessLogin() {
   const router = useRouter();

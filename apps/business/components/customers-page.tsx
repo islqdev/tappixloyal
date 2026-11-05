@@ -47,6 +47,10 @@ export function CustomersPage() {
     sort,
     order,
   }).toString();
+  function changeFilter(setValue: (value: string) => void, value: string) {
+    setValue(value);
+    setPage(1);
+  }
   const load = async (signal?: AbortSignal) => {
     const request = ++latestRequest.current;
     setLoading(true);
@@ -77,9 +81,11 @@ export function CustomersPage() {
     setFiltersReady(true);
   }, []);
   useEffect(() => {
-    const timer = window.setTimeout(() => setSearchQ(q.trim()), SEARCH_DEBOUNCE_MS);
+    const value = q.trim();
+    if (value === searchQ) return;
+    const timer = window.setTimeout(() => changeFilter(setSearchQ, value), SEARCH_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
-  }, [q]);
+  }, [q, searchQ]);
   useEffect(() => {
     if (!filtersReady) return;
     const controller = new AbortController();
@@ -87,10 +93,6 @@ export function CustomersPage() {
     sessionStorage.setItem("tappix_customer_filters", JSON.stringify({q:searchQ,level,segment,status,lastVisit,rewardState,registeredFrom,branch,birthday,minPoints,sort,order,page}));
     return () => controller.abort();
   }, [filtersReady, searchQ, level, segment,status,lastVisit,rewardState,registeredFrom,branch, birthday, minPoints, sort, order, page]);
-  useEffect(
-    () => setPage(1),
-    [searchQ, level, segment,status,lastVisit,rewardState,registeredFrom,branch, birthday, minPoints, sort, order],
-  );
   async function create(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const form = new FormData(e.currentTarget);
@@ -123,15 +125,15 @@ export function CustomersPage() {
   // Сортировка сюда не входит: она задана всегда и снять её нельзя.
   const branchName = branches.find((b) => b.id === branch)?.name ?? branch;
   const activeFilters = [
-    segment && { key: "segment", label: `Сегмент: ${({ new: "новые", active: "активные", loyal: "лояльные", at_risk: "требуют внимания", inactive: "неактивные" } as Record<string, string>)[segment] ?? segment}`, clear: () => setSegment("") },
-    branch && { key: "branch", label: `Филиал: ${branchName}`, clear: () => setBranch("") },
-    status && { key: "status", label: `Статус: ${status === "active" ? "активен" : "неактивен"}`, clear: () => setStatus("") },
-    level && { key: "level", label: `Уровень: ${customerLevelLabel(level)}`, clear: () => setLevel("") },
-    lastVisit && { key: "lastVisit", label: `Визит: ${({ "30d": "за 30 дней", "90d": "за 90 дней", older: "более 90 дней назад" } as Record<string, string>)[lastVisit] ?? lastVisit}`, clear: () => setLastVisit("") },
-    rewardState && { key: "rewardState", label: `Награда: ${rewardState === "close" ? "есть прогресс" : "доступна"}`, clear: () => setRewardState("") },
-    birthday && { key: "birthday", label: `День рождения: ${birthday === "today" ? "сегодня" : "в этом месяце"}`, clear: () => setBirthday("") },
-    registeredFrom && { key: "registeredFrom", label: `В программе с ${registeredFrom}`, clear: () => setRegisteredFrom("") },
-    minPoints && { key: "minPoints", label: `Бонусов от ${minPoints}`, clear: () => setMinPoints("") },
+    segment && { key: "segment", label: `Сегмент: ${({ new: "новые", active: "активные", loyal: "лояльные", at_risk: "требуют внимания", inactive: "неактивные" } as Record<string, string>)[segment] ?? segment}`, clear: () => changeFilter(setSegment, "") },
+    branch && { key: "branch", label: `Филиал: ${branchName}`, clear: () => changeFilter(setBranch, "") },
+    status && { key: "status", label: `Статус: ${status === "active" ? "активен" : "неактивен"}`, clear: () => changeFilter(setStatus, "") },
+    level && { key: "level", label: `Уровень: ${customerLevelLabel(level)}`, clear: () => changeFilter(setLevel, "") },
+    lastVisit && { key: "lastVisit", label: `Визит: ${({ "30d": "за 30 дней", "90d": "за 90 дней", older: "более 90 дней назад" } as Record<string, string>)[lastVisit] ?? lastVisit}`, clear: () => changeFilter(setLastVisit, "") },
+    rewardState && { key: "rewardState", label: `Награда: ${rewardState === "close" ? "есть прогресс" : "доступна"}`, clear: () => changeFilter(setRewardState, "") },
+    birthday && { key: "birthday", label: `День рождения: ${birthday === "today" ? "сегодня" : "в этом месяце"}`, clear: () => changeFilter(setBirthday, "") },
+    registeredFrom && { key: "registeredFrom", label: `В программе с ${registeredFrom}`, clear: () => changeFilter(setRegisteredFrom, "") },
+    minPoints && { key: "minPoints", label: `Бонусов от ${minPoints}`, clear: () => changeFilter(setMinPoints, "") },
   ].filter(Boolean) as { key: string; label: string; clear: () => void }[];
   // Счётчик у «Ещё фильтров» считает только то, что действительно лежит под
   // раскрытием: сегмент и филиал видны сверху и в него не входят.
@@ -141,6 +143,8 @@ export function CustomersPage() {
 
   function resetFilters() {
     setQ("");
+    setSearchQ("");
+    setPage(1);
     setLevel("");
     setSegment("");setStatus("");setLastVisit("");setRewardState("");setRegisteredFrom("");
     setBranch("");
@@ -180,7 +184,7 @@ export function CustomersPage() {
         <div className="crm-filters-primary">
           <label>
             Сегмент
-            <select value={segment} onChange={(e) => setSegment(e.target.value)}>
+            <select value={segment} onChange={(e) => changeFilter(setSegment, e.target.value)}>
               <option value="">Все сегменты</option>
               <option value="new">Новые</option>
               <option value="active">Активные</option>
@@ -191,7 +195,7 @@ export function CustomersPage() {
           </label>
           <label>
             Филиал
-            <select value={branch} onChange={(e) => setBranch(e.target.value)}>
+            <select value={branch} onChange={(e) => changeFilter(setBranch, e.target.value)}>
               <option value="">Все филиалы</option>
               {branches.map((b) => (
                 <option key={b.id} value={b.id}>{b.name}</option>
@@ -206,6 +210,7 @@ export function CustomersPage() {
                 const [v, d] = e.target.value.split(":");
                 setSort(v);
                 setOrder(d);
+                setPage(1);
               }}
             >
               <option value="createdAt:desc">Сначала новые</option>
@@ -231,7 +236,7 @@ export function CustomersPage() {
           <div className="crm-filters">
             <label>
               Статус
-              <select value={status} onChange={(e) => setStatus(e.target.value)}>
+              <select value={status} onChange={(e) => changeFilter(setStatus, e.target.value)}>
                 <option value="">Все</option>
                 <option value="active">Активен</option>
                 <option value="inactive">Неактивен</option>
@@ -239,7 +244,7 @@ export function CustomersPage() {
             </label>
             <label>
               Уровень
-              <select value={level} onChange={(e) => setLevel(e.target.value)}>
+              <select value={level} onChange={(e) => changeFilter(setLevel, e.target.value)}>
                 <option value="">Все уровни</option>
                 <option value="basic">Базовый</option>
                 <option value="silver">Серебряный</option>
@@ -249,7 +254,7 @@ export function CustomersPage() {
             </label>
             <label>
               Последний визит
-              <select value={lastVisit} onChange={(e) => setLastVisit(e.target.value)}>
+              <select value={lastVisit} onChange={(e) => changeFilter(setLastVisit, e.target.value)}>
                 <option value="">Любая дата</option>
                 <option value="30d">За 30 дней</option>
                 <option value="90d">За 90 дней</option>
@@ -258,7 +263,7 @@ export function CustomersPage() {
             </label>
             <label>
               Награда
-              <select value={rewardState} onChange={(e) => setRewardState(e.target.value)}>
+              <select value={rewardState} onChange={(e) => changeFilter(setRewardState, e.target.value)}>
                 <option value="">Любой прогресс</option>
                 <option value="close">Есть прогресс</option>
                 <option value="available">Награда доступна</option>
@@ -266,7 +271,7 @@ export function CustomersPage() {
             </label>
             <label>
               День рождения
-              <select value={birthday} onChange={(e) => setBirthday(e.target.value)}>
+              <select value={birthday} onChange={(e) => changeFilter(setBirthday, e.target.value)}>
                 <option value="">Любая дата</option>
                 <option value="today">Сегодня</option>
                 <option value="month">В этом месяце</option>
@@ -274,7 +279,7 @@ export function CustomersPage() {
             </label>
             <label>
               Дата вступления
-              <input type="date" value={registeredFrom} onChange={(e) => setRegisteredFrom(e.target.value)} />
+              <input type="date" value={registeredFrom} onChange={(e) => changeFilter(setRegisteredFrom, e.target.value)} />
             </label>
             <label>
               Бонусов от
@@ -282,7 +287,7 @@ export function CustomersPage() {
                 type="number"
                 min="0"
                 value={minPoints}
-                onChange={(e) => setMinPoints(e.target.value)}
+                onChange={(e) => changeFilter(setMinPoints, e.target.value)}
                 placeholder="0"
               />
             </label>

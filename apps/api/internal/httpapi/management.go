@@ -101,13 +101,22 @@ func (a *api) updateModule(w http.ResponseWriter, r *http.Request) {
 	write(w, 200, envelope{Success: true, Data: map[string]any{"code": code, "enabled": in.Enabled || core}})
 }
 
+const modulePlanSQL = `SELECT lower(plan_code) FROM subscriptions WHERE company_id=$1 AND status IN('trial','active','past_due') ORDER BY created_at DESC LIMIT 1`
+
 func (a *api) moduleIncluded(ctx context.Context, company, code string) bool {
 	if code == "core" || code == "crm" || code == "loyalty" || code == "reviews" {
 		return true
 	}
 	var plan string
-	if a.db.QueryRow(ctx, `SELECT lower(plan_code) FROM subscriptions WHERE company_id=$1 AND status IN('trial','active','past_due') ORDER BY created_at DESC LIMIT 1`, company).Scan(&plan) != nil {
+	if a.db.QueryRow(ctx, modulePlanSQL, company).Scan(&plan) != nil {
 		return false
+	}
+	return moduleIncludedInPlan(plan, code)
+}
+
+func moduleIncludedInPlan(plan, code string) bool {
+	if code == "core" || code == "crm" || code == "loyalty" || code == "reviews" {
+		return true
 	}
 	if plan == "business" {
 		plan = "growth"

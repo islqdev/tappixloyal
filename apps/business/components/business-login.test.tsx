@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
 import { BusinessLogin } from "./business-login";
@@ -47,7 +47,7 @@ it("requires a fresh login after enabling MFA instead of reusing enrollment cook
   fireEvent.change(await screen.findByLabelText("Код из приложения"), { target: { value: "123456" } });
   expect(screen.getByLabelText("Код из приложения").closest("form")).toHaveAttribute("method", "post");
   fireEvent.click(screen.getByRole("button", { name: "Включить MFA и продолжить" }));
-  expect(await screen.findByRole("status")).toHaveTextContent("Войдите снова");
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Войдите снова"));
   expect(screen.getByLabelText("Email")).toHaveValue("");
   expect(screen.getByLabelText("Пароль")).toHaveValue("");
   expect(screen.queryByLabelText("Код из приложения")).not.toBeInTheDocument();
