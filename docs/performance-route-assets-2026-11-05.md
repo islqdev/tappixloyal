@@ -59,3 +59,31 @@ run does not establish a statistically significant latency improvement.
 Approach: [Next.js CSS Modules](https://nextjs.org/docs/app/getting-started/css)
 and [lazy loading](https://nextjs.org/docs/app/guides/lazy-loading), checked
 2026-11-05. Root request rendering and CSP nonces are retained.
+
+## MFA QR generator loaded on demand
+
+The regular login page imported `qrcode.react` although it only renders a QR
+while enrolling a platform administrator in MFA. `next/dynamic` now loads that
+renderer when the enrollment form is shown. The manual enrollment secret and
+code input remain available while the QR renderer loads.
+
+On the same fixture capture, decoded login JavaScript decreased from 511356 B
+to 499874 B (-11482 B). Overview/welcome JS stayed unchanged; loyalty changed by
+39 B of bundler metadata. All 16 captured screenshots remained pixel-identical.
+The MFA enrollment/re-authentication regression test passes with asynchronous
+QR loading. This is an asset-size result, not a measured production INP gain.
+
+## Query plan measurement
+
+`TestSummaryPerformance` ran in a separate restored database named
+`tappix_performance_20261105`. It generated 100000 visits and 10000 customers,
+then issued 100 analytics reads with 10 concurrent readers. Results:
+`p50=109.46 ms`, `p95=131.82 ms`, `max=149.59 ms`. The EXPLAIN plan used
+`visits_branch_created_idx`; reading almost all customers used a sequential
+scan, which is appropriate for that fixture's selectivity. A window sort spilled
+about 4.9 MB to temporary storage. No extra index or global work_mem increase
+was applied: neither has a demonstrated benefit for this measured workload.
+
+The numbers measure the database/read module, excluding HTTP middleware,
+network and browser rendering. The disposable fixture cleaned up its generated
+tenant after the test.
