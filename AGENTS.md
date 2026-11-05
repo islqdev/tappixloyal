@@ -8,6 +8,8 @@
   for that push. Previous general permission to push does not override this rule.
 - Do not manually dispatch, rerun or otherwise start GitHub Actions without his
   explicit approval. Do not use remote CI as a substitute for local checks.
+- A PR merge that starts Actions also requires approval; do not enable auto-merge
+  as a workaround.
 - Keep unapproved changes committed locally and report what was checked and what
   still needs CI. Do not label canceled or unrun checks as passed.
 - Preserve the existing checks and quality gates; saving minutes is not permission
