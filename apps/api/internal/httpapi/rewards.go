@@ -241,7 +241,26 @@ func (a *api) deleteRewardDefinition(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *api) listRewardRules(w http.ResponseWriter, r *http.Request) {
-	rows, err := a.db.Query(r.Context(), `SELECT rr.id,rr.definition_id,rd.name,rr.event_type,rr.threshold,rr.progress_mode,rr.priority,rr.is_active,rr.created_at FROM reward_rules rr JOIN reward_definitions rd ON rd.id=rr.definition_id AND rd.company_id=rr.company_id WHERE rr.company_id=$1 ORDER BY rr.priority,rr.created_at`, companyID(r))
+	page, ok := readRewardRulePage(w, r)
+	if !ok {
+		return
+	}
+	if page.definitionID != nil {
+		var exists bool
+		if err := a.db.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM reward_definitions WHERE company_id=$1 AND id=$2 AND deleted_at IS NULL)`, companyID(r), page.definitionID).Scan(&exists); err != nil {
+			fail(w, 500, "DATABASE_ERROR", "Не удалось загрузить правила")
+			return
+		}
+		if !exists {
+			fail(w, 404, "REWARD_DEFINITION_NOT_FOUND", "Награда не найдена")
+			return
+		}
+	}
+	rows, err := a.db.Query(r.Context(), `SELECT rr.id,rr.definition_id,rd.name,rr.event_type,rr.threshold,rr.progress_mode,rr.priority,rr.is_active,rr.created_at FROM reward_rules rr JOIN reward_definitions rd ON rd.id=rr.definition_id AND rd.company_id=rr.company_id WHERE rr.company_id=$1
+ AND rd.deleted_at IS NULL
+ AND ($2::uuid IS NULL OR rr.definition_id=$2)
+ AND ($3::integer IS NULL OR (rr.priority,rr.created_at,rr.id)>($3,$4::timestamptz,$5::uuid))
+ ORDER BY rr.priority ASC,rr.created_at ASC,rr.id ASC LIMIT $6`, companyID(r), page.definitionID, page.priority, page.at, page.id, page.limit+1)
 	if err != nil {
 		fail(w, 500, "DATABASE_ERROR", "Не удалось загрузить правила")
 		return
@@ -263,7 +282,7 @@ func (a *api) listRewardRules(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "DATABASE_ERROR", "Не удалось загрузить правила")
 		return
 	}
-	write(w, 200, envelope{Success: true, Data: items})
+	writeRewardRulePage(w, items, page.limit)
 }
 func (a *api) createRewardRule(w http.ResponseWriter, r *http.Request) {
 	var in rewardRuleInput

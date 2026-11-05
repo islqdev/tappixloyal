@@ -23,6 +23,8 @@ info:
     is now bounded to 25. Owner customer history retains its bonuses/visits arrays
     with data.pagination per section and an initial data.summary over all visits.
     Its continuation must select section=bonuses or section=visits.
+    Reward-rule pages retain priority ASC, created_at ASC, id ASC and therefore
+    use a distinct cursor containing priority as well as time and UUID.
 servers:
   - url: http://localhost:8080/api/v1
 security: [{bearerAuth: []}]
@@ -167,6 +169,28 @@ paths:
         - {$ref: '#/components/parameters/PageCursor'}
         - {name: offset, in: query, schema: {type: integer, minimum: 0}}
       responses: {'200': {$ref: '#/components/responses/Page'}, '422': {$ref: '#/components/responses/Error'}}
+  /reward-rules:
+    get:
+      summary: Page reward rules, optionally for one reward definition
+      description: |
+        Returns the existing rule objects in a bounded data array with optional
+        meta.pagination. Order is priority ASC, created_at ASC, id ASC; the cursor
+        advances with strict tuple greater-than comparison. Its URL-safe unpadded
+        base64 JSON contains priority (int32), time (RFC3339), and id (UUID), at
+        most 512 encoded bytes. Keep definitionId when continuing a filtered list.
+        Every page is tenant-scoped and excludes deleted definitions. Foreign,
+        missing and deleted filtered definitions return the same 404. UI aggregate
+        counts describe loaded global rules; selected-definition pages have their
+        own cursor and do not change these counts. Neither list is automatically
+        drained. This read API does not change reward-engine evaluation order.
+      parameters:
+        - {$ref: '#/components/parameters/PageLimit'}
+        - {name: cursor, in: query, description: Opaque priority/time/UUID cursor from this rule list., schema: {type: string, maxLength: 512}}
+        - {name: definitionId, in: query, schema: {type: string, format: uuid}}
+      responses:
+        '200': {$ref: '#/components/responses/Page'}
+        '404': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
   /customers/{id}/bonus:
     post: {summary: Credit or debit points, parameters: [{$ref: '#/components/parameters/Id'}], responses: {'201': {$ref: '#/components/responses/Success'}, '409': {$ref: '#/components/responses/Error'}}}
   /visits:
