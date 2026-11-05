@@ -29,45 +29,42 @@ type provisionCompanyInput struct {
 }
 
 func (a *api) adminPlans(w http.ResponseWriter, r *http.Request) {
-	rows, err := a.db.Query(r.Context(), `SELECT code,name,monthly_price,currency,status FROM plans_v2 ORDER BY monthly_price`)
+	rows, err := a.db.Query(r.Context(), `
+		SELECT p.code,p.name,p.monthly_price,p.currency,p.status,
+		       e.code,e.enabled,e.limit_value
+		FROM plans_v2 p
+		LEFT JOIN plan_entitlements e ON e.plan_code=p.code
+		ORDER BY p.monthly_price,p.code,e.code`)
 	if err != nil {
 		fail(w, 500, "DATABASE_ERROR", "Не удалось загрузить тарифы")
 		return
 	}
 	defer rows.Close()
 	items := []map[string]any{}
+	itemsByCode := map[string]map[string]any{}
 	for rows.Next() {
 		var code, name, currency, status string
 		var price float64
-		if err := rows.Scan(&code, &name, &price, &currency, &status); err != nil {
+		var entitlementCode *string
+		var enabled *bool
+		var limit *int
+		if err := rows.Scan(&code, &name, &price, &currency, &status, &entitlementCode, &enabled, &limit); err != nil {
 			fail(w, 500, "DATABASE_ERROR", "Не удалось загрузить тарифы")
 			return
 		}
-		limits := map[string]any{}
-		erows, err := a.db.Query(r.Context(), `SELECT code,enabled,limit_value FROM plan_entitlements WHERE plan_code=$1 ORDER BY code`, code)
-		if err != nil {
-			fail(w, 500, "INTERNAL_ERROR", "Не удалось загрузить лимиты тарифа")
-			return
+		item, exists := itemsByCode[code]
+		if !exists {
+			item = map[string]any{"code": code, "name": name, "monthlyPrice": price, "currency": currency, "status": status, "entitlements": map[string]any{}}
+			itemsByCode[code] = item
+			items = append(items, item)
 		}
-		if erows != nil {
-			for erows.Next() {
-				var key string
-				var enabled bool
-				var limit *int
-				if err := erows.Scan(&key, &enabled, &limit); err != nil {
-					erows.Close()
-					fail(w, 500, "INTERNAL_ERROR", "Не удалось загрузить лимиты тарифа")
-					return
-				}
-				limits[key] = map[string]any{"enabled": enabled, "limit": limit}
-			}
-			erows.Close()
-			if erows.Err() != nil {
-				fail(w, 500, "INTERNAL_ERROR", "Не удалось загрузить лимиты тарифа")
+		if entitlementCode != nil {
+			if enabled == nil {
+				fail(w, 500, "DATABASE_ERROR", "Не удалось загрузить лимиты тарифа")
 				return
 			}
+			item["entitlements"].(map[string]any)[*entitlementCode] = map[string]any{"enabled": *enabled, "limit": limit}
 		}
-		items = append(items, map[string]any{"code": code, "name": name, "monthlyPrice": price, "currency": currency, "status": status, "entitlements": limits})
 	}
 	if rows.Err() != nil {
 		fail(w, 500, "DATABASE_ERROR", "Не удалось загрузить тарифы")
