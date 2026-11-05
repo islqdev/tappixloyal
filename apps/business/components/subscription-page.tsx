@@ -10,6 +10,7 @@ import { Notice } from "./management-shared";
 import { API_URL } from "@/lib/api";
 import { fallbackPlans, isCommerciallyVisibleModule, planPresentation, type PlanDefinition } from "@/lib/plans";
 import { SubscriptionCapacity } from "./subscription-capacity";
+import { LoadingPlaceholder } from "./loading-placeholder";
 
 type Subscription = {
   plan: string;
@@ -42,11 +43,18 @@ export function SubscriptionPage() {
   const [plans, setPlans] = useState<PlanDefinition[]>(fallbackPlans);
   const [annual, setAnnual] = useState(false);
   const [msg, setMsg] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    Promise.all([api<Subscription>("/subscription"),api<SubscriptionModule[]>("/modules")])
-      .then(([subscription,moduleItems])=>{setValue(subscription);setAnnual(subscription.billingPeriod==="yearly");setModules(moduleItems)})
-      .catch((e) => setMsg(e.message));
-  }, []);
+    const controller = new AbortController();
+    setLoading(true);
+    setMsg("");
+    Promise.all([api<Subscription>("/subscription", { signal: controller.signal }),api<SubscriptionModule[]>("/modules", { signal: controller.signal })])
+      .then(([subscription,moduleItems])=>{if (!controller.signal.aborted) {setValue(subscription);setAnnual(subscription.billingPeriod==="yearly");setModules(moduleItems)}})
+      .catch((error) => { if (!controller.signal.aborted) setMsg(error instanceof Error ? error.message : "Не удалось загрузить подписку"); })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [attempt]);
   useEffect(() => {
     fetch(`${API_URL}/public/plans`).then(response => response.json()).then(result => result.success && setPlans(result.data)).catch(() => {});
   }, []);
@@ -59,7 +67,8 @@ export function SubscriptionPage() {
       title="Подписка"
       subtitle="Тариф и доступные возможности"
     >
-      <Notice text={msg} />
+      {loading && <LoadingPlaceholder label="Загружаем подписку" cards />}
+      {!loading && msg && <div role="alert"><Notice text={msg} /><button type="button" onClick={() => setAttempt(value => value + 1)}>Повторить загрузку</button></div>}
       {value && (
         <>
           <div className="subscription-card current-plan-card">

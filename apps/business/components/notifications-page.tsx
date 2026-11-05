@@ -5,6 +5,7 @@ import { api } from "@/lib/api";
 import { deliveryStatusLabel } from "@/lib/labels";
 import { SectionShell } from "./section-shell";
 import { Notice } from "./management-shared";
+import { LoadingPlaceholder } from "./loading-placeholder";
 
 type Notification = {
   id: string;
@@ -18,12 +19,24 @@ export function NotificationsPage() {
   const [items, setItems] = useState<Notification[]>([]);
   const [open, setOpen] = useState(false);
   const [msg, setMsg] = useState("");
-  const load = () =>
-    api<Notification[]>("/notifications")
-      .then(setItems)
-      .catch((e) => setMsg(e.message));
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  async function load(signal?: AbortSignal) {
+    setLoading(true);
+    setLoadError("");
+    try {
+      const value = await api<Notification[]>("/notifications", { signal });
+      if (!signal?.aborted) setItems(value);
+    } catch (error) {
+      if (!signal?.aborted) setLoadError(error instanceof Error ? error.message : "Не удалось загрузить письма");
+    } finally {
+      if (!signal?.aborted) setLoading(false);
+    }
+  }
   useEffect(() => {
-    void load();
+    const controller = new AbortController();
+    void load(controller.signal);
+    return () => controller.abort();
   }, []);
   async function send(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -55,7 +68,9 @@ export function NotificationsPage() {
           Новое письмо
         </button>
       </div>
-      <div className="data-card">
+      {loading && <LoadingPlaceholder label="Загружаем письма" />}
+      {!loading && loadError && <div role="alert"><p>{loadError}</p><button type="button" onClick={() => void load()}>Повторить загрузку</button></div>}
+      {!loading && !loadError && <div className="data-card">
         <table>
           <thead>
             <tr>
@@ -92,7 +107,7 @@ export function NotificationsPage() {
             <strong>Писем пока нет</strong>
           </div>
         )}
-      </div>
+      </div>}
       {open && (
         <div className="sheet-bg">
           <form className="sheet" onSubmit={send}>

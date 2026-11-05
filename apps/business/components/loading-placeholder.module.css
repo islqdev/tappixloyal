@@ -1,0 +1,7 @@
+.rows, .cards { display: grid; gap: 12px; }
+.cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.rows span, .cards span { display: block; min-height: 58px; border-radius: 12px; background: var(--surface-subtle); animation: pulse 1.5s ease-in-out infinite; }
+.cards span { min-height: 220px; }
+@keyframes pulse { 50% { opacity: .55; } }
+@media (max-width: 700px) { .cards { grid-template-columns: 1fr; } .cards span { min-height: 120px; } }
+@media (prefers-reduced-motion: reduce) { .rows span, .cards span { animation: none; } }
