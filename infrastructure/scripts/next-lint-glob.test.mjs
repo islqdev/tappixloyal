@@ -111,3 +111,28 @@ test("the Next rule consuming glob results finds pages in a configured workspace
     rmSync(fixture, { recursive: true, force: true });
   }
 });
+
+test("TypeScript project-service glob selection preserves allowed and rejected files", () => {
+  const fixture = mkdtempSync(join(tmpdir(), "tappix-project-glob-"));
+  const parser = requireBusiness("@typescript-eslint/parser");
+  try {
+    mkdirSync(join(fixture, "src"));
+    writeFileSync(join(fixture, "tsconfig.json"), JSON.stringify({
+      compilerOptions: { strict: true }, include: ["src/**/*.ts"],
+    }));
+    writeFileSync(join(fixture, "src/inside.ts"), "export const inside = 1;");
+    const source = "export const value: number = 1;";
+    for (const name of ["outside.ts", "rejected.ts"]) writeFileSync(join(fixture, name), source);
+    const options = {
+      tsconfigRootDir: fixture,
+      projectService: { allowDefaultProject: ["outside.ts"] },
+    };
+    const result = parser.parseForESLint(source, { ...options, filePath: join(fixture, "outside.ts") });
+    assert.ok(result.services.program, "Allowed default-project files must retain typed lint services");
+    assert.throws(() => parser.parseForESLint(source, { ...options, filePath: join(fixture, "rejected.ts") }),
+      /not found by the project service/);
+  } finally {
+    parser.clearCaches();
+    rmSync(fixture, { recursive: true, force: true });
+  }
+});
