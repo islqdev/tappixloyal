@@ -479,8 +479,19 @@ func (a *api) createCustomer(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
-	if ok, limit := a.checkLimit(r.Context(), companyID(r), "customers"); !ok {
+	tx, err := a.db.Begin(r.Context())
+	if err != nil {
+		fail(w, 500, "DATABASE_ERROR", "Не удалось создать клиента")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	limit, err := checkCustomerCreationQuota(r.Context(), tx, companyID(r), "")
+	if errors.Is(err, errCustomerQuotaReached) {
 		fail(w, 409, "LIMIT_REACHED", fmt.Sprintf("Достигнут лимит клиентов: %d", limit.Used))
+		return
+	}
+	if err != nil {
+		fail(w, 500, "DATABASE_ERROR", "Не удалось проверить лимит клиентов")
 		return
 	}
 	in.FirstName = strings.TrimSpace(in.FirstName)
@@ -503,12 +514,16 @@ func (a *api) createCustomer(w http.ResponseWriter, r *http.Request) {
 		birthday = parsed
 	}
 	var c customer
-	err := a.db.QueryRow(r.Context(), `INSERT INTO customers(company_id,first_name,last_name,phone,email,birthday) VALUES($1,$2,$3,$4,nullif($5,''),$6) RETURNING id,first_name,last_name,phone,coalesce(email,''),birthday,total_points,total_visits,level,created_at`, companyID(r), in.FirstName, strings.TrimSpace(in.LastName), in.Phone, strings.TrimSpace(in.Email), birthday).Scan(&c.ID, &c.FirstName, &c.LastName, &c.Phone, &c.Email, &c.Birthday, &c.TotalPoints, &c.TotalVisits, &c.Level, &c.CreatedAt)
+	err = tx.QueryRow(r.Context(), `INSERT INTO customers(company_id,first_name,last_name,phone,email,birthday) VALUES($1,$2,$3,$4,nullif($5,''),$6) RETURNING id,first_name,last_name,phone,coalesce(email,''),birthday,total_points,total_visits,level,created_at`, companyID(r), in.FirstName, strings.TrimSpace(in.LastName), in.Phone, strings.TrimSpace(in.Email), birthday).Scan(&c.ID, &c.FirstName, &c.LastName, &c.Phone, &c.Email, &c.Birthday, &c.TotalPoints, &c.TotalVisits, &c.Level, &c.CreatedAt)
 	if err != nil {
 		if strings.Contains(err.Error(), "customers_company_phone_unique") {
 			fail(w, 409, "CUSTOMER_EXISTS", "Клиент с таким телефоном уже существует")
 			return
 		}
+		fail(w, 500, "DATABASE_ERROR", "Не удалось создать клиента")
+		return
+	}
+	if err = tx.Commit(r.Context()); err != nil {
 		fail(w, 500, "DATABASE_ERROR", "Не удалось создать клиента")
 		return
 	}

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -104,12 +105,30 @@ func (a *api) customerRegister(w http.ResponseWriter, r *http.Request) {
 	err = tx.QueryRow(r.Context(), `SELECT id,total_points FROM customers WHERE company_id=$1 AND phone=$2 AND deleted_at IS NULL FOR UPDATE`, company, in.Phone).Scan(&id, &points)
 	created := false
 	if errors.Is(err, pgx.ErrNoRows) {
-		if ok, limit := a.checkLimit(r.Context(), company, "customers"); !ok {
+		limit, quotaErr := checkCustomerCreationQuota(r.Context(), tx, company, "")
+		if errors.Is(quotaErr, errCustomerQuotaReached) {
 			fail(w, 409, "LIMIT_REACHED", fmt.Sprintf("Программа временно не принимает новые карты: лимит %d", limit.Used))
 			return
 		}
+		if quotaErr != nil {
+			fail(w, 500, "DATABASE_ERROR", "Не удалось проверить лимит клиентов")
+			return
+		}
 		created = true
-		welcome := a.pointsForEvent(r.Context(), company, "customer_registered", 0)
+		// Use the held transaction: another pool connection can be occupied by
+		// a creator waiting for our quota lock, even in a small pool.
+		var welcomeRaw string
+		err = tx.QueryRow(r.Context(), `SELECT coalesce(actions->>'amount','') FROM loyalty_rules WHERE company_id=$1 AND event_type='customer_registered' AND is_active ORDER BY priority LIMIT 1`, company).Scan(&welcomeRaw)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			fail(w, 500, "DATABASE_ERROR", "Не удалось загрузить условия регистрации")
+			return
+		}
+		// Match pointsForEvent's PostgreSQL int32 range and zero fallback without
+		// letting malformed or overflowing amounts abort the registration tx.
+		welcome := 0
+		if amount, parseErr := strconv.ParseInt(strings.TrimSpace(welcomeRaw), 10, 32); parseErr == nil && amount > 0 {
+			welcome = int(amount)
+		}
 		err = tx.QueryRow(r.Context(), `INSERT INTO customers(company_id,first_name,last_name,phone,birthday,gender,email,city,pin_hash,total_points) VALUES($1,$2,$3,$4,$5,nullif($6,''),nullif($7,''),nullif($8,''),$9,$10) RETURNING id`, company, strings.TrimSpace(in.FirstName), strings.TrimSpace(in.LastName), in.Phone, birthday, strings.TrimSpace(in.Gender), strings.TrimSpace(in.Email), strings.TrimSpace(in.City), string(hash), welcome).Scan(&id)
 		points = welcome
 		if err == nil && welcome > 0 {

@@ -181,6 +181,9 @@ func importPosterCustomers(ctx context.Context, db *pgxpool.Pool, adapter *posin
 			}
 			var customerID string
 			err = withPosterWrite(ctx, db, connection, func(tx pgx.Tx) error {
+				if _, err := checkCustomerCreationQuota(ctx, tx, connection.CompanyID, customer.Phone); err != nil {
+					return err
+				}
 				if err := tx.QueryRow(ctx, `INSERT INTO customers(company_id,first_name,last_name,phone) VALUES($1,$2,$3,$4)
   ON CONFLICT(company_id,phone) WHERE deleted_at IS NULL DO UPDATE SET updated_at=now() RETURNING id`, connection.CompanyID, customer.FirstName, customer.LastName, customer.Phone).Scan(&customerID); err != nil {
 					return err
