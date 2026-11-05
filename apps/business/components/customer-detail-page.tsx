@@ -1,8 +1,8 @@
 "use client";
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Clock3, Gift, ShieldCheck, ShieldAlert } from "lucide-react";
-import { api } from "@/lib/api";
+import { api, apiPage, type Pagination } from "@/lib/api";
 import { customerLevelLabel } from "@/lib/labels";
 import { SectionShell } from "./section-shell";
 import { Customer, Branch, Notice } from "./management-shared";
@@ -55,31 +55,78 @@ export function CustomerDetailPage({ id }: { id: string }) {
   const [branches, setBranches] = useState<Branch[]>([]);
   const [rewards, setRewards] = useState<CustomerReward[]>([]);
   const [timeline, setTimeline] = useState<CustomerTimelineEvent[]>([]);
+  const [pages, setPages] = useState<Record<"rewards" | "timeline", { pagination?: Pagination; loading: boolean; error: string }>>({rewards:{loading:false,error:""},timeline:{loading:false,error:""}});
+  const pageRequests = useRef<Partial<Record<"rewards" | "timeline", AbortController>>>({});
+  const detailRequest = useRef<AbortController | null>(null);
+  async function loadPage(kind: "rewards" | "timeline", append = false) {
+    if (append && pageRequests.current[kind]) return;
+    pageRequests.current[kind]?.abort();
+    const controller = new AbortController();
+    pageRequests.current[kind] = controller;
+    const cursor = append ? pages[kind].pagination?.nextCursor : undefined;
+    setPages(current => ({...current,[kind]:{...current[kind],loading:true,error:""}}));
+    try {
+      const path = `/customers/${id}/${kind}${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`;
+      if (kind === "rewards") {
+        const page = await apiPage<CustomerReward[]>(path,{signal:controller.signal});
+        if (controller.signal.aborted) return;
+        setRewards(current => append ? [...current,...page.data] : page.data);
+        setPages(current => ({...current,[kind]:{pagination:page.meta?.pagination,loading:false,error:""}}));
+      } else {
+        const page = await apiPage<CustomerTimelineEvent[]>(path,{signal:controller.signal});
+        if (controller.signal.aborted) return;
+        setTimeline(current => append ? [...current,...page.data] : page.data);
+        setPages(current => ({...current,[kind]:{pagination:page.meta?.pagination,loading:false,error:""}}));
+      }
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      setPages(current => ({...current,[kind]:{...current[kind],loading:false,error:error instanceof Error ? error.message : "Не удалось загрузить страницу"}}));
+    } finally {
+      if (pageRequests.current[kind]===controller) delete pageRequests.current[kind];
+    }
+  }
+  function pageControl(kind: "rewards" | "timeline") {
+    const page=pages[kind];
+    const label=kind==="rewards" ? "подарки" : "события";
+    return <>{page.error && <p role="alert">{page.error}</p>}{(page.loading || page.error || (page.pagination?.hasMore && page.pagination.nextCursor)) && <button type="button" disabled={page.loading} aria-busy={page.loading} onClick={()=>void loadPage(kind,!!page.pagination?.nextCursor)}>{page.loading ? "Загрузка…" : page.error ? `Повторить загрузку ${kind==="rewards" ? "подарков" : "событий"}` : `Показать ещё ${label}`}</button>}</>;
+  }
   const [risks, setRisks] = useState<CustomerRisk[]>([]);
   const [msg, setMsg] = useState("");
   const [bonus, setBonus] = useState<"credit" | "debit" | null>(null);
   const load = async () => {
+    detailRequest.current?.abort();
+    const controller = new AbortController();
+    detailRequest.current = controller;
+    const init = {signal:controller.signal};
+    void loadPage("rewards");
+    void loadPage("timeline");
     try {
-      const [c, h, b, g, events, riskItems] = await Promise.all([
-        api<Customer>(`/customers/${id}`),
-        api<CustomerHistory>(`/customers/${id}/history`),
-        api<Branch[]>("/branches"),
-        api<CustomerReward[]>(`/customers/${id}/rewards`),
-        api<CustomerTimelineEvent[]>(`/customers/${id}/timeline`),
-        api<CustomerRisk[]>(`/customers/${id}/risk`),
+      const [c, h, b, riskItems] = await Promise.all([
+        api<Customer>(`/customers/${id}`,init),
+        api<CustomerHistory>(`/customers/${id}/history`,init),
+        api<Branch[]>("/branches",init),
+        api<CustomerRisk[]>(`/customers/${id}/risk`,init),
       ]);
+      if (controller.signal.aborted) return;
       setValue(c);
       setHistory(h);
       setBranches(b);
-      setRewards(g);
-      setTimeline(events);
+
       setRisks(riskItems);
     } catch (e) {
+      if (controller.signal.aborted) return;
       setMsg(e instanceof Error ? e.message : "Ошибка");
     }
   };
   useEffect(() => {
+    setValue(null);setRewards([]);setTimeline([]);setHistory({bonuses:[],visits:[]});setRisks([]);setMsg("");
+    setPages({rewards:{loading:false,error:""},timeline:{loading:false,error:""}});
     void load();
+    return () => {
+      detailRequest.current?.abort();
+      Object.values(pageRequests.current).forEach(request=>request.abort());
+      pageRequests.current={};
+    };
   }, [id]);
   async function save(e: FormEvent) {
     e.preventDefault();
@@ -372,7 +419,8 @@ export function CustomerDetailPage({ id }: { id: string }) {
               )}
             </article>
           ))}
-          {!rewards.length && (
+          {pageControl("rewards")}
+          {!rewards.length && !pages.rewards.loading && !pages.rewards.error && (
             <div className="zero">
               <Gift />
               <strong>Подарков пока нет</strong>
@@ -389,7 +437,8 @@ export function CustomerDetailPage({ id }: { id: string }) {
             const netAmount=Number(event.properties.netAmount||0);
             return <article key={event.id}><span><Clock3/></span><div><strong>{labels[event.type]||event.type}</strong><small>{new Date(event.occurredAt).toLocaleString("ru-RU")}{event.branch?` · ${event.branch}`:""}</small>{detail&&<p>{String(detail)}</p>}</div>{amount>0?<b className={event.type==="bonus.spent"?"spent":""}>{event.type==="bonus.spent"?"−":"+"}{amount}</b>:netAmount>0?<b>{Math.round(netAmount).toLocaleString("ru-RU")} ₸</b>:null}</article>;
           })}
-          {!timeline.length&&<div className="zero"><Clock3/><strong>История начнётся с первого действия</strong><p>Регистрация, посещения, покупки, бонусы и награды появятся здесь по времени.</p></div>}
+          {pageControl("timeline")}
+          {!timeline.length&&!pages.timeline.loading&&!pages.timeline.error&&<div className="zero"><Clock3/><strong>История начнётся с первого действия</strong><p>Регистрация, посещения, покупки, бонусы и награды появятся здесь по времени.</p></div>}
         </section>
         <section className="data-card customer-risk-list">
           <header><div><h2>Контроль операций</h2><p>Автоматически остановленные повторы и превышения лимитов</p></div><ShieldAlert/></header>

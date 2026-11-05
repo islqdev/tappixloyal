@@ -47,7 +47,10 @@ export async function checkApiCompatibility(): Promise<ApiCompatibility> {
   }
 }
 
-export async function api<T>(path:string, init:RequestInit={}) {
+export type Pagination = { limit: number; hasMore: boolean; nextCursor?: string };
+export type ApiPage<T> = { data: T; meta?: { pagination?: Pagination } };
+
+async function request<T>(path:string, init:RequestInit={}): Promise<ApiPage<T>> {
 	const makeHeaders=()=>({...(init.body instanceof FormData?{}:{"Content-Type":"application/json"}),...csrfHeaders(),...init.headers});
 	let response: Response;
   try { response = await sessionFetch(API_URL, path, { ...init, headers: makeHeaders() }); }
@@ -63,7 +66,15 @@ export async function api<T>(path:string, init:RequestInit={}) {
     const error = result.error ?? {};
     throw new Error(ERROR_MESSAGES[error.code] ?? error.message ?? "Не удалось выполнить операцию.");
   }
-	return result.data as T;
+	return { data: result.data as T, ...(result.meta ? { meta: result.meta } : {}) };
+}
+
+export async function api<T>(path:string, init:RequestInit={}) {
+  return (await request<T>(path, init)).data;
+}
+
+export async function apiPage<T>(path:string, init:RequestInit={}) {
+  return request<T>(path, init);
 }
 
 export async function revokeSession(audience: "business" | "platform" | "guest" = "business") {

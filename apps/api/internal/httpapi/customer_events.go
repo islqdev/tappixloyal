@@ -45,9 +45,15 @@ func resolveEventBranch(r *http.Request, tx pgx.Tx, tenant, requested string) (s
 }
 
 func (a *api) customerTimeline(w http.ResponseWriter, r *http.Request) {
+	page, ok := readPage(w, r)
+	if !ok {
+		return
+	}
 	rows, err := a.db.Query(r.Context(), `SELECT e.id,e.event_type,e.occurred_at,coalesce(e.source,''),e.properties,coalesce(b.name,'')
 		FROM customer_events e LEFT JOIN branches b ON b.id=e.branch_id AND b.company_id=e.company_id
-		WHERE e.company_id=$1 AND e.customer_id=$2 ORDER BY e.occurred_at DESC,e.created_at DESC LIMIT 200`, companyID(r), r.PathValue("id"))
+		WHERE e.company_id=$1 AND e.customer_id=$2 AND EXISTS(SELECT 1 FROM customers c WHERE c.id=e.customer_id AND c.company_id=$1 AND c.deleted_at IS NULL)
+ AND ($3::timestamptz IS NULL OR (e.occurred_at,e.id)<($3,$4::uuid))
+ ORDER BY e.occurred_at DESC,e.id DESC LIMIT $5`, companyID(r), r.PathValue("id"), page.at, page.id, page.limit+1)
 	if err != nil {
 		fail(w, 500, "DATABASE_ERROR", "Не удалось загрузить события клиента")
 		return
@@ -68,5 +74,5 @@ func (a *api) customerTimeline(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "DATABASE_ERROR", "Не удалось загрузить события клиента")
 		return
 	}
-	write(w, 200, envelope{Success: true, Data: items})
+	writePage(w, items, page.limit, "occurredAt")
 }

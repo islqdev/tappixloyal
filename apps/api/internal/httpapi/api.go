@@ -37,6 +37,7 @@ type envelope struct {
 	Success bool      `json:"success"`
 	Data    any       `json:"data,omitempty"`
 	Error   *apiError `json:"error,omitempty"`
+	Meta    *pageMeta `json:"meta,omitempty"`
 }
 type apiError struct {
 	Code    string `json:"code"`

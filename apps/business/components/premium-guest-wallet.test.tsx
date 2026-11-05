@@ -24,10 +24,149 @@ describe("PremiumGuestWallet hierarchy", () => {
   function loadWallet(wallet: ReturnType<typeof fixture>, rewards: object[] = []) {
     vi.stubGlobal("fetch", vi.fn(async (url: string) => new Response(JSON.stringify({ success: true, data:
       url.endsWith("/me") ? { firstName: "Анна", company: "Dentline", companySlug: "dentline", points: 20, portal: { logoUrl: "/logo.png", backgroundUrl: "/photo.jpg" } }
-        : url.endsWith("/wallet") ? wallet : url.endsWith("/rewards") ? rewards : [],
+        : url.endsWith("/wallet") ? wallet : new URL(url).pathname.endsWith("/rewards") ? rewards : [],
     }), { status: 200 })));
     render(<PremiumGuestWallet />);
   }
+
+  test("pages rewards and ledger manually, retries without losing rows, and finds older active rewards on home", async () => {
+    let failRewards = true;
+    let failHistory = true;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      const path = url.pathname.replace("/api/v1", "");
+      const next = url.searchParams.has("cursor");
+      const pagination = {limit:25,hasMore:!next,nextCursor:next?undefined:"next/page"};
+      let data: unknown;
+      if(path==="/customer/me") data={id:"older-active",firstName:"Анна",points:0,visits:0,company:"Кофейня",companySlug:"older-active",portal:{}};
+      else if(path==="/customer/wallet") data=fixture("bonus");
+      else if(path==="/customer/rewards") {
+        if(url.searchParams.get("status")==="available|reserved") data=[{id:"active-old",name:"Давний активный подарок",status:"available"}];
+        else {
+          if(next && failRewards) return new Response("{}",{status:503});
+          data=[{id:`archive-${next?2:1}`,name:`Архивный подарок ${next?2:1}`,status:"redeemed"}];
+        }
+      } else if(path==="/customer/history") {
+        if(next && failHistory) return new Response("{}",{status:503});
+        data=[{operation:"credit",amount:1,balanceAfter:1,description:`Операция ${next?2:1}`,createdAt:"2026-11-01T12:00:00Z"}];
+      } else if(path==="/customer/cards") data=[];
+      else throw new Error(`Unmocked ${url}`);
+      return new Response(JSON.stringify({success:true,data,...((path==="/customer/rewards" || path==="/customer/history")?{meta:{pagination}}:{})}));
+    });
+    vi.stubGlobal("fetch",fetchMock);
+    render(<PremiumGuestWallet/>);
+    expect(await screen.findByText("Давний активный подарок")).toBeVisible();
+    expect(fetchMock.mock.calls.some(([input])=>new URL(String(input)).searchParams.has("cursor"))).toBe(false);
+    fireEvent.click(screen.getByRole("button",{name:"Награды"}));
+    await screen.findByText("Архивный подарок 1");
+    fireEvent.click(screen.getByRole("button",{name:"Показать ещё награды"}));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Не удалось загрузить страницу");
+    expect(screen.getByText("Архивный подарок 1")).toBeVisible();
+    failRewards=false;
+    fireEvent.click(screen.getByRole("button",{name:"Повторить загрузку наград"}));
+    await screen.findByText("Архивный подарок 2");
+    expect(screen.getByText("Давний активный подарок")).toBeVisible();
+    fireEvent.click(screen.getByRole("button",{name:"История"}));
+    await screen.findByText("Операция 1");
+    fireEvent.click(screen.getByRole("button",{name:"Показать ещё историю"}));
+    await screen.findByRole("alert");
+    failHistory=false;
+    fireEvent.click(screen.getByRole("button",{name:"Повторить загрузку истории"}));
+    await screen.findByText("Операция 2");
+    expect(screen.getByText("Операция 1")).toBeVisible();
+    expect(screen.queryByRole("button",{name:"Показать ещё историю"})).toBeNull();
+    expect(fetchMock.mock.calls.filter(([input])=>new URL(String(input)).searchParams.get("cursor")==="next/page")).toHaveLength(4);
+  });
+
+  test("active reward 26 has its own filtered continuation independent of the archive",async()=>{
+    let fail=true;
+    const fetchMock=vi.fn(async(input:RequestInfo|URL)=>{
+      const url=new URL(String(input));const path=url.pathname.replace("/api/v1","");
+      let data:unknown;let meta:unknown;
+      if(path==="/customer/me")data={id:"active-pages",firstName:"Анна",points:0,visits:0,company:"Кофейня",companySlug:"active-pages",portal:{}};
+      else if(path==="/customer/wallet")data=fixture("bonus");
+      else if(path==="/customer/rewards"&&url.searchParams.get("status")==="available|reserved"){
+        const next=url.searchParams.get("cursor");
+        if(next && fail)return new Response("{}",{status:503});
+        data=next?[{id:"active-26",name:"Активный подарок 26",status:"reserved"}]:Array.from({length:25},(_,i)=>({id:`active-${i+1}`,name:`Активный подарок ${i+1}`,status:"available"}));
+        meta={pagination:{limit:25,hasMore:!next,nextCursor:next?undefined:"active/next"}};
+      }else if(path==="/customer/rewards"){
+        data=[{id:"archive",name:"Архивный подарок",status:"redeemed"}];meta={pagination:{limit:25,hasMore:true,nextCursor:"archive/next"}};
+      }else if(path==="/customer/history"||path==="/customer/cards")data=[];
+      else throw new Error(`Unmocked ${url}`);
+      return new Response(JSON.stringify({success:true,data,meta}));
+    });
+    vi.stubGlobal("fetch",fetchMock);render(<PremiumGuestWallet/>);
+    await screen.findByRole("button",{name:"Награды"});
+    fireEvent.click(screen.getByRole("button",{name:"Награды"}));
+    expect(screen.queryByText("Активный подарок 26")).toBeNull();
+    fireEvent.click(screen.getByRole("button",{name:"Показать ещё доступные награды"}));
+    await screen.findByRole("alert");fail=false;
+    fireEvent.click(screen.getByRole("button",{name:"Повторить загрузку доступных наград"}));
+    expect(await screen.findByText("Активный подарок 26")).toBeVisible();
+    expect(screen.getByText("Активный подарок 1")).toBeVisible();
+    expect(fetchMock.mock.calls.filter(([input])=>new URL(String(input)).searchParams.get("cursor")==="active/next")).toHaveLength(2);
+    expect(fetchMock.mock.calls.some(([input])=>new URL(String(input)).searchParams.get("cursor")==="archive/next")).toBe(false);
+  });
+
+  test.each(["page-first","refresh-first"])("refresh blocks old cursor requests and ignores an existing stale page (%s)",async(order)=>{
+    let refreshing=false;
+    let finishRefresh!:()=>void;
+    let finishPage!:()=>void;
+    let pageSignal:AbortSignal|undefined;
+    const refreshGate=new Promise<void>(resolve=>{finishRefresh=resolve});
+    const pageGate=new Promise<void>(resolve=>{finishPage=resolve});
+    const fetchMock=vi.fn(async(input:RequestInfo|URL,init?:RequestInit)=>{
+      const url=new URL(String(input));const path=url.pathname.replace("/api/v1","");
+      const cursor=url.searchParams.get("cursor");
+      if(cursor){
+        if(cursor!=="old")throw new Error(`Unmocked ${url}`);
+        pageSignal=init?.signal??undefined;
+        await pageGate;
+        return new Response(JSON.stringify({success:true,data:[{id:"stale",name:"Устаревший подарок",status:"redeemed"}],meta:{pagination:{limit:25,hasMore:false}}}));
+      }
+      const snapshot=refreshing;
+      if(snapshot&&path!=="/customer/cards")await refreshGate;
+      let data:unknown;let meta:unknown;
+      if(path==="/customer/me")data={id:"race",firstName:"Анна",points:0,visits:0,company:"Кофейня",companySlug:"race",portal:{}};
+      else if(path==="/customer/wallet")data=fixture("bonus");
+      else if(path==="/customer/rewards"||path==="/customer/history"){
+        data=path==="/customer/rewards"&&!url.searchParams.has("status")?[{id:snapshot?"fresh":"old",name:snapshot?"Свежий подарок":"Прежний подарок",status:"redeemed"}]:[];
+        meta={pagination:{limit:25,hasMore:true,nextCursor:snapshot?"fresh":"old"}};
+      }else if(path==="/customer/cards")data=[];
+      else throw new Error(`Unmocked ${url}`);
+      return new Response(JSON.stringify({success:true,data,meta}));
+    });
+    vi.stubGlobal("fetch",fetchMock);
+    render(<PremiumGuestWallet/>);
+    fireEvent.click(await screen.findByRole("button",{name:"Награды"}));
+    fireEvent.click(screen.getByRole("button",{name:"Показать ещё награды"}));
+    expect(fetchMock.mock.calls.filter(([input])=>new URL(String(input)).searchParams.has("cursor"))).toHaveLength(1);
+    refreshing=true;
+    vi.spyOn(document,"visibilityState","get").mockReturnValue("visible");
+    fireEvent(window,new Event("focus"));
+    // Refresh aborts the existing request; no new pagination may use its old cursors.
+    fireEvent.click(screen.getByRole("button",{name:"Показать ещё доступные награды"}));
+    fireEvent.click(screen.getByRole("button",{name:"Показать ещё награды"}));
+    fireEvent.click(screen.getByRole("button",{name:"История"}));
+    fireEvent.click(screen.getByRole("button",{name:"Показать ещё историю"}));
+    const duringRefresh=fetchMock.mock.calls.filter(([input])=>new URL(String(input)).searchParams.has("cursor")).length;
+    if(order==="page-first"){
+      await act(async()=>finishPage());
+      expect(screen.queryByText("Устаревший подарок")).toBeNull();
+      await act(async()=>finishRefresh());
+    }else{
+      await act(async()=>finishRefresh());
+      await act(async()=>finishPage());
+    }
+    fireEvent.click(screen.getByRole("button",{name:"Карта гостя"}));
+    fireEvent.click(screen.getByRole("button",{name:"Награды"}));
+    expect(await screen.findByText("Свежий подарок")).toBeVisible();
+    expect(screen.queryByText("Прежний подарок")).toBeNull();
+    expect(screen.queryByText("Устаревший подарок")).toBeNull();
+    expect(pageSignal?.aborted).toBe(true);
+    expect(duringRefresh).toBe(1);
+  });
 
   test("confirmed sixth visit celebrates after closing QR and does not replay on refresh", async () => {
     let visits = 5;
@@ -63,17 +202,17 @@ describe("PremiumGuestWallet hierarchy", () => {
     expect(requests).toHaveBeenCalledTimes(initial);
     fireEvent.click(screen.getByRole("button", { name: "Показать QR" }));
     await act(() => vi.advanceTimersByTimeAsync(10_000));
-    expect(requests).toHaveBeenCalledTimes(initial + 4);
+    expect(requests).toHaveBeenCalledTimes(initial + 5);
     expect(screen.queryByRole("main", { name: "Загрузка карты" })).toBeNull();
     visibility.mockReturnValue("hidden");
     await act(() => vi.advanceTimersByTimeAsync(30_000));
-    expect(requests).toHaveBeenCalledTimes(initial + 4);
+    expect(requests).toHaveBeenCalledTimes(initial + 5);
     visibility.mockReturnValue("visible");
     fireEvent.click(screen.getByRole("button", { name: /^Закрыть$/ }));
     await act(() => vi.advanceTimersByTimeAsync(0));
-    expect(requests).toHaveBeenCalledTimes(initial + 8);
+    expect(requests).toHaveBeenCalledTimes(initial + 10);
     await act(() => vi.advanceTimersByTimeAsync(30_000));
-    expect(requests).toHaveBeenCalledTimes(initial + 8);
+    expect(requests).toHaveBeenCalledTimes(initial + 10);
   });
 
   test("QR close queues a fresh snapshot when an older refresh is still in flight", async () => {
@@ -371,7 +510,7 @@ describe("PremiumGuestWallet logout", () => {
     pauseRefresh = true;
     vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
     fireEvent(window, new Event("focus"));
-    expect(signals).toHaveLength(4);
+    expect(signals).toHaveLength(5);
     await userEvent.click(screen.getByRole("button", { name: "Выйти" }));
     expect(await screen.findByRole("heading", { name: "Откройте свою карту" })).toBeVisible();
     expect(signals.every(signal => signal.aborted)).toBe(true);
@@ -430,7 +569,7 @@ describe("PremiumGuestWallet loading failures", () => {
     render(<PremiumGuestWallet />);
     expect(await screen.findByRole("button", { name: "Получить код в Telegram" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Повторить" })).not.toBeInTheDocument();
-    expect(unauthorized).toHaveLength(4);
+    expect(unauthorized).toHaveLength(5);
     expect(unauthorized.every(response => response.bodyUsed)).toBe(true);
   });
 });

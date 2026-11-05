@@ -2,7 +2,26 @@ openapi: 3.1.0
 info:
   title: Tappix Loyalty Platform API
   version: 1.0.0
-  description: Multi-tenant REST API for Tappix business, customer and super-admin applications.
+  description: |
+    Multi-tenant REST API for Tappix business, customer and super-admin applications.
+
+    Pagination: reward definitions, customer rewards, customer timeline and guest
+    ledger history preserve their data arrays and add optional meta.pagination.
+    Each starts with a bounded page of 25 items; limit is positive and capped at
+    100. Fetch the next page only on user request with the opaque nextCursor,
+    retaining any filters. A LIMIT + 1 query determines hasMore without totals.
+    New clients accept older envelopes without meta as a single terminal page.
+    Descending order uses (created_at, id) for definitions and ledger history,
+    (issued_at, id) for rewards, and (occurred_at, id) for timeline events.
+    Cursors are URL-safe base64 JSON containing an RFC3339 timestamp and UUID,
+    at most 512 bytes encoded. Invalid cursors return 422 INVALID_CURSOR;
+    invalid limits return 422 INVALID_PAGINATION. Each page reapplies tenant
+    and customer scope; a cursor never grants access. Pagination is a live view,
+    not a snapshot. nextCursor is omitted when hasMore is false.
+    Reward-definition limit/offset queries and X-Pagination-Limit/Offset headers
+    remain supported; offset and cursor cannot be combined. Unspecified limit
+    is now bounded to 25. CustomerAdminHistory visits/bonuses retain the legacy
+    100-row caps; reward rules remain a separate unpaginated list.
 servers:
   - url: http://localhost:8080/api/v1
 security: [{bearerAuth: []}]
@@ -84,6 +103,25 @@ paths:
     delete: {summary: Archive customer, responses: {'200': {$ref: '#/components/responses/Success'}}}
   /customers/{id}/history:
     get: {summary: Customer visits and bonuses, parameters: [{$ref: '#/components/parameters/Id'}], responses: {'200': {$ref: '#/components/responses/Success'}}}
+  /customers/{id}/rewards:
+    get:
+      summary: Page tenant customer rewards
+      parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/PageLimit'}, {$ref: '#/components/parameters/PageCursor'}, {$ref: '#/components/parameters/RewardStatus'}]
+      responses: {'200': {$ref: '#/components/responses/Page'}, '422': {$ref: '#/components/responses/Error'}}
+  /customers/{id}/timeline:
+    get:
+      summary: Page tenant customer events
+      parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/PageLimit'}, {$ref: '#/components/parameters/PageCursor'}]
+      responses: {'200': {$ref: '#/components/responses/Page'}, '422': {$ref: '#/components/responses/Error'}}
+  /reward-definitions:
+    get:
+      summary: Page tenant reward catalog
+      description: Counts shown for loaded definitions describe that subset, not catalog totals. Legacy offset/limit is supported; do not combine offset with cursor.
+      parameters:
+        - {$ref: '#/components/parameters/PageLimit'}
+        - {$ref: '#/components/parameters/PageCursor'}
+        - {name: offset, in: query, schema: {type: integer, minimum: 0}}
+      responses: {'200': {$ref: '#/components/responses/Page'}, '422': {$ref: '#/components/responses/Error'}}
   /customers/{id}/bonus:
     post: {summary: Credit or debit points, parameters: [{$ref: '#/components/parameters/Id'}], responses: {'201': {$ref: '#/components/responses/Success'}, '409': {$ref: '#/components/responses/Error'}}}
   /visits:
@@ -399,6 +437,17 @@ paths:
       summary: Send a draft campaign to its current audience
       parameters: [{$ref: '#/components/parameters/Id'}]
       responses: {'200': {$ref: '#/components/responses/Success'}, '404': {$ref: '#/components/responses/Error'}, '409': {$ref: '#/components/responses/Error'}}
+  /customer/rewards:
+    get:
+      summary: Page signed-in guest rewards
+      description: The wallet requests status=available|reserved separately for active rewards, with its own manual continuation. This prevents archived pages from hiding older active rewards. Both the active list and archive list are bounded; neither is automatically drained.
+      parameters: [{$ref: '#/components/parameters/PageLimit'}, {$ref: '#/components/parameters/PageCursor'}, {$ref: '#/components/parameters/RewardStatus'}]
+      responses: {'200': {$ref: '#/components/responses/Page'}, '422': {$ref: '#/components/responses/Error'}}
+  /customer/history:
+    get:
+      summary: Page signed-in guest bonus ledger
+      parameters: [{$ref: '#/components/parameters/PageLimit'}, {$ref: '#/components/parameters/PageCursor'}]
+      responses: {'200': {$ref: '#/components/responses/Page'}, '422': {$ref: '#/components/responses/Error'}}
   /customer/register:
     post: {security: [], summary: Register through NFC or QR token, responses: {'201': {$ref: '#/components/responses/Success'}}}
   /customer/login:
@@ -421,6 +470,13 @@ components:
     apiKeyAuth: {type: apiKey, in: header, name: X-Tappix-API-Key}
   parameters:
     Id: {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+    PageLimit: {name: limit, in: query, description: Positive page size; values above 100 are capped., schema: {type: integer, minimum: 1, maximum: 100, default: 25}}
+    PageCursor: {name: cursor, in: query, description: Opaque continuation returned by the preceding page; at most 512 encoded bytes., schema: {type: string, maxLength: 512}}
+    RewardStatus:
+      name: status
+      in: query
+      description: Effective status includes expiry and expired reservations. Omit to list all statuses; retain the filter on every continuation.
+      schema: {type: string, enum: [available, reserved, 'available|reserved']}
     AnalyticsPeriod:
       name: period
       in: query
@@ -429,6 +485,24 @@ components:
     AnalyticsTo: {name: to, in: query, description: Inclusive local date required for custom; not after today; at most 366 calendar days., schema: {type: string, format: date}}
     AnalyticsBranch: {name: branchId, in: query, schema: {type: string, format: uuid}}
   schemas:
+    Pagination:
+      type: object
+      required: [limit, hasMore]
+      properties:
+        limit: {type: integer, minimum: 1, maximum: 100}
+        hasMore: {type: boolean}
+        nextCursor: {type: string, maxLength: 512, description: Present only when another page exists.}
+    PageMeta:
+      type: object
+      properties:
+        pagination: {$ref: '#/components/schemas/Pagination'}
+    PageEnvelope:
+      type: object
+      required: [success, data]
+      properties:
+        success: {type: boolean, const: true}
+        data: {type: array, items: {type: object, additionalProperties: true}}
+        meta: {$ref: '#/components/schemas/PageMeta'}
     SessionContext:
       type: object
       required: [identity, workspaces]
@@ -616,10 +690,11 @@ components:
     Envelope:
       type: object
       required: [success]
-      properties: {success: {type: boolean}, data: {}, error: {$ref: '#/components/schemas/APIError'}}
+      properties: {success: {type: boolean}, data: {}, meta: {$ref: '#/components/schemas/PageMeta'}, error: {$ref: '#/components/schemas/APIError'}}
     APIError:
       type: object
       properties: {code: {type: string}, message: {type: string}}
   responses:
+    Page: {description: Bounded array with optional pagination metadata., content: {application/json: {schema: {$ref: '#/components/schemas/PageEnvelope'}}}}
     Success: {description: Successful envelope, content: {application/json: {schema: {$ref: '#/components/schemas/Envelope'}}}}
     Error: {description: Error envelope, content: {application/json: {schema: {$ref: '#/components/schemas/Envelope'}}}}

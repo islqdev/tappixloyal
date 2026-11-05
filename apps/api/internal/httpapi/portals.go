@@ -342,8 +342,15 @@ func (a *api) updateCustomerProfile(w http.ResponseWriter, r *http.Request) {
 	write(w, 200, envelope{Success: true, Data: map[string]bool{"updated": true}})
 }
 func (a *api) customerHistory(w http.ResponseWriter, r *http.Request) {
+	page, ok := readPage(w, r)
+	if !ok {
+		return
+	}
 	claims, _ := r.Context().Value(identityKey).(tokenClaims)
-	rows, err := a.db.Query(r.Context(), `SELECT operation,amount,balance_after,description,created_at FROM bonus_ledger WHERE company_id=$1 AND customer_id=$2 ORDER BY created_at DESC LIMIT 100`, claims.CompanyID, claims.Subject)
+	rows, err := a.db.Query(r.Context(), `SELECT id,operation,amount,balance_after,description,created_at FROM bonus_ledger l WHERE company_id=$1 AND customer_id=$2
+ AND EXISTS(SELECT 1 FROM customers c WHERE c.id=l.customer_id AND c.company_id=$1 AND c.deleted_at IS NULL)
+ AND ($3::timestamptz IS NULL OR (l.created_at,l.id)<($3,$4::uuid))
+ ORDER BY created_at DESC,id DESC LIMIT $5`, claims.CompanyID, claims.Subject, page.at, page.id, page.limit+1)
 	if err != nil {
 		fail(w, 500, "DATABASE_ERROR", "Не удалось загрузить историю")
 		return
@@ -351,20 +358,20 @@ func (a *api) customerHistory(w http.ResponseWriter, r *http.Request) {
 	defer rows.Close()
 	items := []map[string]any{}
 	for rows.Next() {
-		var operation, description string
+		var id, operation, description string
 		var amount, balance int
 		var created time.Time
-		if err := rows.Scan(&operation, &amount, &balance, &description, &created); err != nil {
+		if err := rows.Scan(&id, &operation, &amount, &balance, &description, &created); err != nil {
 			fail(w, 500, "DATABASE_ERROR", "Не удалось загрузить историю")
 			return
 		}
-		items = append(items, map[string]any{"operation": operation, "amount": amount, "balanceAfter": balance, "description": description, "createdAt": created})
+		items = append(items, map[string]any{"id": id, "operation": operation, "amount": amount, "balanceAfter": balance, "description": description, "createdAt": created})
 	}
 	if rows.Err() != nil {
 		fail(w, 500, "DATABASE_ERROR", "Не удалось загрузить историю")
 		return
 	}
-	write(w, 200, envelope{Success: true, Data: items})
+	writePage(w, items, page.limit, "createdAt")
 }
 
 func (a *api) adminDashboard(w http.ResponseWriter, r *http.Request) {

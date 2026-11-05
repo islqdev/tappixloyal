@@ -42,7 +42,21 @@ type rewardRuleInput struct {
 }
 
 func (a *api) rewardsFor(w http.ResponseWriter, r *http.Request, customerID string) {
-	rows, err := a.db.Query(r.Context(), `SELECT cr.id,cr.name,cr.description,CASE WHEN cr.status IN ('available','reserved') AND cr.expires_at<=now() THEN 'expired' WHEN cr.status='reserved' AND cr.reserved_until<=now() THEN 'available' ELSE cr.status END,cr.issued_at,cr.expires_at,cr.reserved_until,cr.redeemed_at,coalesce(rd.reward_type,'gift'),coalesce(rd.value,0),cr.definition_id FROM customer_rewards cr LEFT JOIN reward_definitions rd ON rd.id=cr.definition_id WHERE cr.company_id=$1 AND cr.customer_id=$2 ORDER BY cr.issued_at DESC`, companyID(r), customerID)
+	page, ok := readPage(w, r)
+	if !ok {
+		return
+	}
+	status := r.URL.Query().Get("status")
+	if status != "" && status != "available" && status != "reserved" && status != "available|reserved" {
+		fail(w, 422, "INVALID_STATUS", "Некорректный статус")
+		return
+	}
+	rows, err := a.db.Query(r.Context(), `SELECT cr.id,cr.name,cr.description,CASE WHEN cr.status IN ('available','reserved') AND cr.expires_at<=now() THEN 'expired' WHEN cr.status='reserved' AND cr.reserved_until<=now() THEN 'available' ELSE cr.status END,cr.issued_at,cr.expires_at,cr.reserved_until,cr.redeemed_at,coalesce(rd.reward_type,'gift'),coalesce(rd.value,0),cr.definition_id FROM customer_rewards cr LEFT JOIN reward_definitions rd ON rd.id=cr.definition_id AND rd.company_id=cr.company_id
+ WHERE cr.company_id=$1 AND cr.customer_id=$2
+ AND EXISTS(SELECT 1 FROM customers c WHERE c.id=cr.customer_id AND c.company_id=$1 AND c.deleted_at IS NULL)
+ AND ($3::timestamptz IS NULL OR (cr.issued_at,cr.id)<($3,$4::uuid))
+ AND ($6::text='' OR (CASE WHEN cr.status IN ('available','reserved') AND cr.expires_at<=now() THEN 'expired' WHEN cr.status='reserved' AND cr.reserved_until<=now() THEN 'available' ELSE cr.status END)=ANY(string_to_array($6,'|')))
+ ORDER BY cr.issued_at DESC,cr.id DESC LIMIT $5`, companyID(r), customerID, page.at, page.id, page.limit+1, status)
 	if err != nil {
 		fail(w, 500, "DATABASE_ERROR", "Не удалось загрузить награды")
 		return
@@ -65,7 +79,7 @@ func (a *api) rewardsFor(w http.ResponseWriter, r *http.Request, customerID stri
 		fail(w, 500, "DATABASE_ERROR", "Не удалось загрузить награды")
 		return
 	}
-	write(w, 200, envelope{Success: true, Data: items})
+	writePage(w, items, page.limit, "issuedAt")
 }
 func (a *api) customerRewards(w http.ResponseWriter, r *http.Request) {
 	a.rewardsFor(w, r, r.PathValue("id"))
@@ -75,34 +89,26 @@ func (a *api) customerOwnRewards(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *api) listRewardDefinitions(w http.ResponseWriter, r *http.Request) {
-	limit, offset := 0, 0
-	if raw := r.URL.Query().Get("limit"); raw != "" {
-		parsed, e := strconv.Atoi(raw)
-		if e != nil || parsed < 1 {
-			fail(w, 422, "INVALID_PAGINATION", "limit должен быть положительным числом")
-			return
-		}
-		if parsed > 100 {
-			parsed = 100
-		}
-		limit = parsed
+	page, ok := readPage(w, r)
+	if !ok {
+		return
 	}
+	offset := 0
 	if raw := r.URL.Query().Get("offset"); raw != "" {
 		parsed, e := strconv.Atoi(raw)
-		if e != nil || parsed < 0 {
-			fail(w, 422, "INVALID_PAGINATION", "offset должен быть неотрицательным числом")
+		if e != nil || parsed < 0 || page.at != nil {
+			fail(w, 422, "INVALID_PAGINATION", "Некорректный offset или сочетание с cursor")
 			return
 		}
 		offset = parsed
 	}
-	query := `SELECT d.id,d.name,d.description,d.reward_type,d.value,d.validity_days,d.repeatable,d.cooldown_days,d.inventory_total,d.inventory_issued,d.confirmation_method,d.branch_ids,d.is_active,d.created_at,coalesce(rr.active_rules,0) FROM reward_definitions d LEFT JOIN (SELECT definition_id,count(*) AS active_rules FROM reward_rules WHERE is_active GROUP BY definition_id) rr ON rr.definition_id=d.id WHERE d.company_id=$1 AND d.deleted_at IS NULL ORDER BY d.created_at DESC,d.id DESC`
-	args := []any{companyID(r)}
-	if limit > 0 {
-		query += ` LIMIT $2 OFFSET $3`
-		args = append(args, limit, offset)
-		w.Header().Set("X-Pagination-Limit", strconv.Itoa(limit))
-		w.Header().Set("X-Pagination-Offset", strconv.Itoa(offset))
-	}
+	query := `SELECT d.id,d.name,d.description,d.reward_type,d.value,d.validity_days,d.repeatable,d.cooldown_days,d.inventory_total,d.inventory_issued,d.confirmation_method,d.branch_ids,d.is_active,d.created_at,coalesce(rr.active_rules,0)
+ FROM reward_definitions d LEFT JOIN (SELECT definition_id,count(*) AS active_rules FROM reward_rules WHERE is_active AND company_id=$1 GROUP BY definition_id) rr ON rr.definition_id=d.id
+ WHERE d.company_id=$1 AND d.deleted_at IS NULL AND ($2::timestamptz IS NULL OR (d.created_at,d.id)<($2,$3::uuid))
+ ORDER BY d.created_at DESC,d.id DESC LIMIT $4 OFFSET $5`
+	args := []any{companyID(r), page.at, page.id, page.limit + 1, offset}
+	w.Header().Set("X-Pagination-Limit", strconv.Itoa(page.limit))
+	w.Header().Set("X-Pagination-Offset", strconv.Itoa(offset))
 	rows, err := a.db.Query(r.Context(), query, args...)
 	if err != nil {
 		fail(w, 500, "DATABASE_ERROR", "Не удалось загрузить каталог наград")
@@ -127,7 +133,7 @@ func (a *api) listRewardDefinitions(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "DATABASE_ERROR", "Не удалось загрузить каталог наград")
 		return
 	}
-	write(w, 200, envelope{Success: true, Data: items})
+	writePage(w, items, page.limit, "createdAt")
 }
 func remainingInventory(total *int, issued int) any {
 	if total == nil {

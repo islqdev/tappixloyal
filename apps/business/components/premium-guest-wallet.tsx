@@ -34,7 +34,7 @@ import { WalletInstall } from "./wallet-install";
 import { GuestAvatarPicker } from "./guest-avatar-picker";
 import { GuestCardPicker } from "./guest-card-picker";
 import { GuestRewardCelebration, guestMilestone } from "./guest-reward-celebration";
-import { API_URL as base, assetUrl, revokeSession } from "@/lib/api";
+import { API_URL as base, assetUrl, revokeSession, type Pagination } from "@/lib/api";
 import styles from "./premium-guest-wallet.module.css";
 type Profile = {
   id: string;
@@ -133,6 +133,7 @@ export function PremiumGuestWallet() {
     [wallet, setWallet] = useState<Wallet | null>(null),
     [history, setHistory] = useState<Entry[]>([]),
     [rewards, setRewards] = useState<CustomerReward[]>([]),
+    [activeRewards, setActiveRewards] = useState<CustomerReward[]>([]),
     [rewardsCheckedAt, setRewardsCheckedAt] = useState(0),
     [authenticated, setAuthenticated] = useState(false),
     [mode, setMode] = useState<"telegram" | "code">("telegram"),
@@ -143,6 +144,40 @@ export function PremiumGuestWallet() {
     [loadFailed, setLoadFailed] = useState(false),
     [tab, setTab] = useState<"home" | "rewards" | "history" | "settings">("home"),
     [cashierOpen, setCashierOpen] = useState(false);
+  const [pages, setPages] = useState<Record<"rewards" | "history" | "active", { pagination?: Pagination; loading: boolean; error: string }>>({rewards:{loading:false,error:""},history:{loading:false,error:""},active:{loading:false,error:""}});
+  const pageRequests = useRef<Partial<Record<"rewards" | "history" | "active", AbortController>>>({});
+  async function loadPage(kind: "rewards" | "history" | "active") {
+    if (loadingRequest.current || pageRequests.current[kind]) return;
+    const cursor=pages[kind].pagination?.nextCursor;
+    if (!cursor) return;
+    const controller=new AbortController();
+    pageRequests.current[kind]=controller;
+    setPages(current=>({...current,[kind]:{...current[kind],loading:true,error:""}}));
+    try {
+      const path=kind==="active" ? `/customer/rewards?status=available%7Creserved&cursor=${encodeURIComponent(cursor)}` : `/customer/${kind}?cursor=${encodeURIComponent(cursor)}`;
+      const response=await sessionFetch(base,path,{signal:controller.signal},"guest");
+      if (response.status===401) {
+        await drainResponse(response);
+        if (!controller.signal.aborted) {setAuthenticated(false);setProfile(null);setWallet(null);}
+        return;
+      }
+      const result=await response.json();
+      if (!response.ok || result?.success!==true || !Array.isArray(result.data)) throw new Error("Не удалось загрузить страницу");
+      if (controller.signal.aborted) return;
+      if (kind==="rewards") setRewards(current=>[...current,...result.data]);
+      else if (kind==="active") setActiveRewards(current=>[...current,...result.data]);
+      else setHistory(current=>[...current,...result.data]);
+      setPages(current=>({...current,[kind]:{pagination:result.meta?.pagination,loading:false,error:""}}));
+    } catch {
+      if (!controller.signal.aborted) setPages(current=>({...current,[kind]:{...current[kind],loading:false,error:"Не удалось загрузить страницу"}}));
+    } finally {
+      if (pageRequests.current[kind]===controller) delete pageRequests.current[kind];
+    }
+  }
+  function pageControl(kind: "rewards" | "history" | "active") {
+    const page=pages[kind];
+    return <>{page.error && <p role="alert">{page.error}</p>}{(page.loading || page.error || (page.pagination?.hasMore && page.pagination.nextCursor)) && <button type="button" disabled={page.loading} aria-busy={page.loading} onClick={()=>void loadPage(kind)}>{page.loading ? "Загрузка…" : page.error ? `Повторить загрузку ${kind==="rewards" ? "наград" : kind==="active" ? "доступных наград" : "истории"}` : `Показать ещё ${kind==="rewards" ? "награды" : kind==="active" ? "доступные награды" : "историю"}`}</button>}</>;
+  }
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [refreshFailed, setRefreshFailed] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
@@ -167,6 +202,9 @@ export function PremiumGuestWallet() {
       if (background) refreshQueued.current = true;
       return;
     }
+    Object.values(pageRequests.current).forEach(request=>request.abort());
+    pageRequests.current={};
+    setPages(current=>({rewards:{...current.rewards,loading:false},history:{...current.history,loading:false},active:{...current.active,loading:false}}));
     const controller = new AbortController();
     loadingRequest.current = controller;
     if (!background) {
@@ -179,6 +217,7 @@ export function PremiumGuestWallet() {
         sessionFetch(base, "/customer/wallet", { signal: controller.signal }, "guest"),
         sessionFetch(base, "/customer/history", { signal: controller.signal }, "guest"),
         sessionFetch(base, "/customer/rewards", { signal: controller.signal }, "guest"),
+        sessionFetch(base, "/customer/rewards?status=available%7Creserved", { signal: controller.signal }, "guest"),
       ]);
       if (controller.signal.aborted) return;
       // A transport failure must not hide a confirmed authentication failure.
@@ -198,11 +237,11 @@ export function PremiumGuestWallet() {
         if (!result.value.ok) throw new Error("Wallet request failed");
         return result.value;
       });
-      const [p, w, a, rewardData] = await Promise.all(responses.map(response => response.json()));
+      const [p, w, a, rewardData, activeData] = await Promise.all(responses.map(response => response.json()));
       if (controller.signal.aborted) return;
-      if (![p, w, a, rewardData].every(result => result?.success === true)
+      if (![p, w, a, rewardData, activeData].every(result => result?.success === true)
         || !p.data?.portal || !w.data?.loyalty || !w.data?.level || !w.data?.nextReward
-        || !Array.isArray(a.data) || !Array.isArray(rewardData.data)) {
+        || !Array.isArray(a.data) || !Array.isArray(rewardData.data) || !Array.isArray(activeData.data)) {
         throw new Error("Incomplete wallet response");
       }
       setAuthenticated(true);
@@ -210,7 +249,8 @@ export function PremiumGuestWallet() {
       setWallet(w.data);
       setHistory(a.data);
       setRewards(rewardData.data);
-      setRewardsCheckedAt(Date.now());
+      setActiveRewards(activeData.data);
+      setPages({rewards:{pagination:rewardData.meta?.pagination,loading:false,error:""},history:{pagination:a.meta?.pagination,loading:false,error:""},active:{pagination:activeData.meta?.pagination,loading:false,error:""}});
       setRefreshFailed(false);
       try {
         if (p.data.companySlug) localStorage.setItem(COMPANY_KEY, p.data.companySlug);
@@ -231,6 +271,9 @@ export function PremiumGuestWallet() {
       }
     }
   }, []);
+  useEffect(() => {
+    setRewardsCheckedAt(Date.now());
+  }, [rewards, activeRewards]);
   function closeCashier() {
     setCashierOpen(false);
     void load(true);
@@ -239,6 +282,7 @@ export function PremiumGuestWallet() {
   useEffect(() => {
     void load();
     return () => {
+      Object.values(pageRequests.current).forEach(request=>request.abort());
       loadingRequest.current?.abort();
       loadingRequest.current = null;
       refreshQueued.current = false;
@@ -326,12 +370,14 @@ export function PremiumGuestWallet() {
       await revokeSession("guest");
       // A wallet refresh started before logout must not restore the old session.
       refreshQueued.current = false;
+      Object.values(pageRequests.current).forEach(request=>request.abort());
       loadingRequest.current?.abort();
       setAuthenticated(false);
       setProfile(null);
       setWallet(null);
       setHistory([]);
       setRewards([]);
+      setActiveRewards([]);
       setCashierOpen(false);
     } catch (error) {
       setLogoutError(error instanceof Error ? error.message : "Не удалось выйти из аккаунта. Повторите попытку.");
@@ -400,7 +446,7 @@ export function PremiumGuestWallet() {
     reward = wallet.loyalty.rewardTitle,
     discount = wallet.loyalty.discountPercent || 0,
     discountMax = wallet.loyalty.target;
-  const usableRewards = rewards
+  const usableRewards = [...new Map([...activeRewards,...rewards].map(item=>[item.id,item])).values()]
     .filter(item => (item.status === "available" || item.status === "reserved")
       && (!item.expiresAt || Date.parse(item.expiresAt) > rewardsCheckedAt))
     .sort((a, b) => {
@@ -669,6 +715,7 @@ export function PremiumGuestWallet() {
                   </div>
                 </article>
               ))}
+            {pageControl("active")}
             {upcomingReward && <article className="customer-reward-card">
               <Gift />
               <div>
@@ -695,6 +742,7 @@ export function PremiumGuestWallet() {
                   </div>
                 </article>
               ))}
+            {pageControl("rewards")}
             {!usableRewards.length && !upcomingReward && (
               <div className="customer-empty">
                 <Gift />
@@ -746,6 +794,7 @@ export function PremiumGuestWallet() {
                 </p>
               </div>
             )}
+            {pageControl("history")}
           </section>
         )}
       </div>
