@@ -174,7 +174,9 @@ func TestSubscriptionCapacityExpiredMissingAndQueryFailure(t *testing.T) {
 		}
 	}
 	f.exec(t, `INSERT INTO subscriptions(company_id,plan_code,status,amount) VALUES($1,'pro','active',0)`, f.companies[0])
-	f.exec(t, `ALTER TABLE notifications RENAME TO capacity_hidden_notifications`)
+	// Keep the fixture relation present: renaming the table could resolve a
+	// public.notifications fallback through search_path in a migrated test DB.
+	f.exec(t, `ALTER TABLE notifications RENAME COLUMN created_at TO capacity_hidden_created_at`)
 	w := f.call("GET", "/api/v1/subscription/capacity", token, "", "")
 	tenantGuestStatus(t, w, http.StatusInternalServerError)
 	var response map[string]any
@@ -187,8 +189,8 @@ func TestSubscriptionCapacityExpiredMissingAndQueryFailure(t *testing.T) {
 	if allowed, _ := f.a.checkLimit(t.Context(), f.companies[0], "messages_monthly"); allowed {
 		t.Error("failed usage query allowed more resources")
 	}
-	f.exec(t, `ALTER TABLE capacity_hidden_notifications RENAME TO notifications`)
-	f.exec(t, `ALTER TABLE customers RENAME TO capacity_hidden_customers`)
+	f.exec(t, `ALTER TABLE notifications RENAME COLUMN capacity_hidden_created_at TO created_at`)
+	f.exec(t, `ALTER TABLE customers RENAME COLUMN deleted_at TO capacity_hidden_deleted_at`)
 	if allowed, _ := f.a.checkLimit(t.Context(), f.companies[0], "customers"); allowed {
 		t.Error("failed customer usage query allowed new customers")
 	}
