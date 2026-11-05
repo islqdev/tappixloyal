@@ -7,12 +7,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -91,70 +93,148 @@ func fanoutOutbox(ctx context.Context, db *pgxpool.Pool) error {
 	return tx.Commit(ctx)
 }
 
+// Execution (including claim/validation/body reads) and finalization are bounded
+// separately. The lease exceeds their combined budget; it is never renewed.
+// Fencing protects database state after a pause/crash. A receiver may still have
+// accepted a request whose acknowledgement was lost, so delivery is at least once.
+const (
+	webhookJobTimeout    = 30 * time.Second
+	webhookFinishTimeout = 5 * time.Second
+	webhookLeaseDuration = 45 * time.Second
+)
+
+var errWebhookClaimLost = errors.New("webhook delivery claim expired or superseded")
+
+type webhookDeliveryClaim struct {
+	id, companyID, endpointID, targetURL, eventType, eventID, token string
+	payload                                                         json.RawMessage
+	encrypted                                                       []byte
+	attempts, maxAttempts                                           int
+}
+
+func claimNextWebhook(ctx context.Context, db *pgxpool.Pool) (*webhookDeliveryClaim, error) {
+	// Exhausted claims must become terminal even if the endpoint was subsequently
+	// paused/deleted. SKIP LOCKED and a batch cap keep concurrent sweepers bounded.
+	_, err := db.Exec(ctx, `UPDATE webhook_deliveries SET status='dead',processed_at=clock_timestamp(),
+		lease_token=NULL,lease_until=NULL,last_error='webhook attempt limit reached',response_body=NULL
+		WHERE id IN (SELECT id FROM webhook_deliveries WHERE direction='outbound' AND attempts>=max_attempts
+		AND (status IN ('pending','failed') OR (status='processing' AND (lease_until IS NULL OR lease_until<=clock_timestamp())))
+		ORDER BY next_attempt_at FOR UPDATE SKIP LOCKED LIMIT 50)`)
+	if err != nil {
+		return nil, errors.New("webhook exhausted claim cleanup failed")
+	}
+	var claim webhookDeliveryClaim
+	err = db.QueryRow(ctx, `UPDATE webhook_deliveries d
+		SET status='processing',attempts=d.attempts+1,lease_token=gen_random_uuid(),
+		lease_until=clock_timestamp()+make_interval(secs=>$1),processed_at=NULL
+		FROM webhook_endpoints e WHERE d.id=(
+			SELECT d2.id FROM webhook_deliveries d2
+			JOIN webhook_endpoints e2 ON e2.id=d2.endpoint_id AND e2.company_id=d2.company_id
+			JOIN companies c ON c.id=d2.company_id AND c.status='active' AND c.deleted_at IS NULL
+			WHERE d2.direction='outbound' AND d2.attempts<d2.max_attempts
+			AND ((d2.status IN ('pending','failed') AND d2.next_attempt_at<=clock_timestamp())
+			 OR (d2.status='processing' AND (d2.lease_until IS NULL OR d2.lease_until<=clock_timestamp())))
+			AND e2.direction='outbound' AND e2.status='active' AND e2.deleted_at IS NULL
+			ORDER BY d2.next_attempt_at,d2.id FOR UPDATE OF d2 SKIP LOCKED LIMIT 1)
+		AND e.id=d.endpoint_id AND e.company_id=d.company_id
+		RETURNING d.id,d.company_id,d.endpoint_id,e.url,e.encrypted_secret,d.event_type,d.event_id,d.payload,
+		d.attempts,d.max_attempts,d.lease_token`, webhookLeaseDuration.Seconds()).Scan(
+		&claim.id, &claim.companyID, &claim.endpointID, &claim.targetURL, &claim.encrypted,
+		&claim.eventType, &claim.eventID, &claim.payload, &claim.attempts, &claim.maxAttempts, &claim.token)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, errors.New("webhook delivery claim failed")
+	}
+	return &claim, nil
+}
+
 func deliverNextWebhook(ctx context.Context, db *pgxpool.Pool, key []byte, client *http.Client) error {
-	var deliveryID, companyID, endpointID, targetURL, eventType, eventID string
-	var payload json.RawMessage
-	var encrypted []byte
-	var attempts, maxAttempts int
-	err := db.QueryRow(ctx, `UPDATE webhook_deliveries d SET status='processing'
-		FROM webhook_endpoints e WHERE d.id=(SELECT d2.id FROM webhook_deliveries d2 JOIN webhook_endpoints e2 ON e2.id=d2.endpoint_id
-		WHERE d2.direction='outbound' AND d2.status IN ('pending','failed') AND d2.next_attempt_at<=now() AND e2.status='active'
-		ORDER BY d2.next_attempt_at FOR UPDATE OF d2 SKIP LOCKED LIMIT 1)
-		AND e.id=d.endpoint_id
-		RETURNING d.id,d.company_id,d.endpoint_id,e.url,e.encrypted_secret,d.event_type,d.event_id,d.payload,d.attempts,d.max_attempts`).Scan(
-		&deliveryID, &companyID, &endpointID, &targetURL, &encrypted, &eventType, &eventID, &payload, &attempts, &maxAttempts)
-	if err != nil {
-		return nil
+	jobCtx, cancel := context.WithTimeout(ctx, webhookJobTimeout)
+	defer cancel()
+	claim, err := claimNextWebhook(jobCtx, db)
+	if err != nil || claim == nil {
+		return err
 	}
-	secret, err := decryptIntegrationSecret(key, encrypted)
-	if err != nil {
-		return failWebhookDelivery(ctx, db, deliveryID, companyID, endpointID, attempts, maxAttempts, 0, "secret decryption failed")
+	finish := func(responseStatus int, message string) error {
+		// Persist a cancellation/timeout failure even when jobCtx has expired.
+		finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), webhookFinishTimeout)
+		defer cancel()
+		return finishWebhookDelivery(finishCtx, db, claim, responseStatus, message)
 	}
-	if err = validateOutboundURL(ctx, targetURL); err != nil {
-		return failWebhookDelivery(ctx, db, deliveryID, companyID, endpointID, attempts, maxAttempts, 0, err.Error())
+	secret, err := decryptIntegrationSecret(key, claim.encrypted)
+	if err != nil {
+		return finish(0, "webhook secret decryption failed")
+	}
+	if err = validateOutboundURL(jobCtx, claim.targetURL); err != nil {
+		return finish(0, "webhook URL rejected")
 	}
 	timestamp := fmt.Sprintf("%d", time.Now().Unix())
 	mac := hmac.New(sha256.New, secret)
 	_, _ = mac.Write([]byte(timestamp + "."))
-	_, _ = mac.Write(payload)
+	_, _ = mac.Write(claim.payload)
 	signature := hex.EncodeToString(mac.Sum(nil))
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(jobCtx, http.MethodPost, claim.targetURL, bytes.NewReader(claim.payload))
 	if err != nil {
-		return failWebhookDelivery(ctx, db, deliveryID, companyID, endpointID, attempts, maxAttempts, 0, err.Error())
+		return finish(0, "webhook request creation failed")
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "Tappix-Webhooks/1.0")
-	req.Header.Set("X-Tappix-Event", eventType)
-	req.Header.Set("X-Tappix-Event-ID", eventID)
+	req.Header.Set("X-Tappix-Event", claim.eventType)
+	req.Header.Set("X-Tappix-Event-ID", claim.eventID)
+	// Stable across all claims of this endpoint delivery. Receivers must opt in
+	// to deduplication; this does not guarantee external exactly-once effects.
+	req.Header.Set("Idempotency-Key", claim.id)
 	req.Header.Set("X-Tappix-Timestamp", timestamp)
 	req.Header.Set("X-Tappix-Signature", "sha256="+signature)
 	response, err := client.Do(req)
 	if err != nil {
-		return failWebhookDelivery(ctx, db, deliveryID, companyID, endpointID, attempts, maxAttempts, 0, err.Error())
+		// *url.Error includes the target URL (possibly query credentials).
+		return finish(0, "webhook request failed")
 	}
 	defer response.Body.Close()
-	responseBody, _ := io.ReadAll(io.LimitReader(response.Body, 16<<10))
+	// Never persist arbitrary receiver bodies: they may echo credentials.
+	if _, err = io.Copy(io.Discard, io.LimitReader(response.Body, 16<<10)); err != nil {
+		return finish(response.StatusCode, "webhook response read failed")
+	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return failWebhookDelivery(ctx, db, deliveryID, companyID, endpointID, attempts, maxAttempts, response.StatusCode, string(responseBody))
+		return finish(response.StatusCode, fmt.Sprintf("webhook endpoint returned HTTP %d", response.StatusCode))
 	}
-	_, err = db.Exec(ctx, `UPDATE webhook_deliveries SET status='succeeded',attempts=attempts+1,response_status=$2,response_body=$3,processed_at=now(),last_error=NULL WHERE id=$1 AND company_id=$4`, deliveryID, response.StatusCode, string(responseBody), companyID)
-	if err == nil {
-		_, err = db.Exec(ctx, `UPDATE webhook_endpoints SET failure_count=0,last_delivery_at=now(),last_success_at=now(),last_error=NULL,updated_at=now() WHERE id=$1 AND company_id=$2`, endpointID, companyID)
-	}
-	return err
+	return finish(response.StatusCode, "")
 }
 
-func failWebhookDelivery(ctx context.Context, db *pgxpool.Pool, deliveryID, companyID, endpointID string, attempts, maxAttempts, responseStatus int, message string) error {
-	nextAttempts := attempts + 1
-	status := "failed"
-	if nextAttempts >= maxAttempts {
-		status = "dead"
+func finishWebhookDelivery(ctx context.Context, db *pgxpool.Pool, claim *webhookDeliveryClaim, responseStatus int, message string) error {
+	status := "succeeded"
+	if message != "" {
+		status = "failed"
+		if claim.attempts >= claim.maxAttempts {
+			status = "dead"
+		}
 	}
-	_, err := db.Exec(ctx, `UPDATE webhook_deliveries SET status=$2,attempts=$3,response_status=nullif($4,0),last_error=$5,
-		next_attempt_at=now()+make_interval(secs=>least(3600,power(2,$3)::integer)),processed_at=CASE WHEN $2='dead' THEN now() ELSE NULL END
-		WHERE id=$1 AND company_id=$6`, deliveryID, status, nextAttempts, responseStatus, truncate(message, 4000), companyID)
-	if err == nil {
-		_, err = db.Exec(ctx, `UPDATE webhook_endpoints SET failure_count=failure_count+1,last_delivery_at=now(),last_error=$3,status=CASE WHEN failure_count+1>=20 THEN 'error' ELSE status END,updated_at=now() WHERE id=$1 AND company_id=$2`, endpointID, companyID, truncate(message, 4000))
+	// One statement fences BOTH the delivery result and endpoint counters. A
+	// stale worker cannot change either, even if a newer claim has completed.
+	var endpointID string
+	err := db.QueryRow(ctx, `WITH finished AS (
+		UPDATE webhook_deliveries SET status=$5::varchar,response_status=nullif($6,0),response_body=NULL,last_error=nullif($7,''),
+		lease_token=NULL,lease_until=NULL,
+		next_attempt_at=CASE WHEN $5='failed' THEN clock_timestamp()+make_interval(secs=>least(3600,power(2,least(attempts,12))::integer)) ELSE next_attempt_at END,
+		processed_at=CASE WHEN $5 IN ('succeeded','dead') THEN clock_timestamp() ELSE NULL END
+		WHERE id=$1 AND company_id=$2 AND endpoint_id=$3 AND direction='outbound'
+		AND status='processing' AND lease_token=$4::uuid AND lease_until>clock_timestamp()
+		RETURNING endpoint_id,company_id)
+		UPDATE webhook_endpoints e SET
+		failure_count=CASE WHEN $5='succeeded' THEN 0 ELSE failure_count+1 END,
+		last_delivery_at=clock_timestamp(),last_success_at=CASE WHEN $5='succeeded' THEN clock_timestamp() ELSE last_success_at END,
+		last_error=nullif($7,''),status=CASE WHEN $5<>'succeeded' AND failure_count+1>=20 THEN 'error' ELSE status END,
+		updated_at=clock_timestamp()
+		FROM finished f WHERE e.id=f.endpoint_id AND e.company_id=f.company_id RETURNING e.id`,
+		claim.id, claim.companyID, claim.endpointID, claim.token, status, responseStatus, message).Scan(&endpointID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errWebhookClaimLost
 	}
-	return err
+	if err != nil {
+		return errors.New("webhook delivery finalization failed")
+	}
+	return nil
 }
