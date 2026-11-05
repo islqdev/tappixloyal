@@ -25,6 +25,7 @@
     "test:e2e": "playwright test",
     "test:visual": "sh infrastructure/scripts/visual-test.sh",
     "test:visual:update": "sh infrastructure/scripts/visual-test.sh --update-snapshots=all",
+    "test:performance:weak-device": "node tests/performance/weak-device.cjs",
     "test:load": "node tests/load/run.js",
     "test:security": "sh infrastructure/scripts/security-test.sh",
     "test:deployment-security": "node --test infrastructure/scripts/bootstrap-superadmin.test.mjs infrastructure/scripts/restore-postgres.test.mjs infrastructure/scripts/build-context.test.mjs infrastructure/scripts/production-preflight.test.mjs infrastructure/scripts/deploy-production.test.mjs infrastructure/scripts/validate-production-dsn.test.mjs infrastructure/scripts/verify-production-backup.test.mjs infrastructure/scripts/check-production-network.test.mjs infrastructure/scripts/backup-offsite.test.mjs infrastructure/scripts/backup-status.test.mjs infrastructure/scripts/deterministic-analytics-cleanup.test.mjs tests/load/session-cookie.test.mjs",

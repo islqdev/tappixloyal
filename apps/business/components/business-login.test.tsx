@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
 import { BusinessLogin } from "./business-login";
 
@@ -12,6 +13,12 @@ it("keeps branded public navigation and connection available on the login screen
   expect(screen.getByRole("link", { name: "На главную" })).toHaveAttribute("href", "/welcome");
   expect(screen.getByRole("link", { name: "Подключить Tappix" })).toHaveAttribute("href", "/welcome/pricing");
   expect(screen.getByRole("navigation", { name: "Навигация" })).toBeVisible();
+});
+
+it("keeps credentials out of the URL before client hydration", () => {
+  const host = document.createElement("div");
+  host.innerHTML = renderToStaticMarkup(<BusinessLogin />);
+  expect(host.querySelector('input[name="password"]')?.closest("form")).toHaveAttribute("method", "post");
 });
 
 it("requests the authenticator code without advertising a development bypass", async () => {
@@ -38,6 +45,7 @@ it("requires a fresh login after enabling MFA instead of reusing enrollment cook
   fireEvent.change(screen.getByLabelText("Пароль"), { target: { value: "test-password" } });
   fireEvent.click(screen.getByRole("button", { name: "Продолжить" }));
   fireEvent.change(await screen.findByLabelText("Код из приложения"), { target: { value: "123456" } });
+  expect(screen.getByLabelText("Код из приложения").closest("form")).toHaveAttribute("method", "post");
   fireEvent.click(screen.getByRole("button", { name: "Включить MFA и продолжить" }));
   expect(await screen.findByRole("status")).toHaveTextContent("Войдите снова");
   expect(screen.getByLabelText("Email")).toHaveValue("");
