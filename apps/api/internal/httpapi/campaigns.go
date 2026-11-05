@@ -187,20 +187,30 @@ func (a *api) sendCampaign(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	holdout := 0
+	customerIDs := make([]string, 0, len(audience))
+	recipients := make([]string, 0, len(audience))
+	recipientStatuses := make([]string, 0, len(audience))
+	experimentGroups := make([]string, 0, len(audience))
 	for _, x := range audience {
 		recipientStatus, group := "queued", "treatment"
 		if campaignHoldout(holdoutSeed, x["id"], holdoutPercent) {
 			holdout++
 			recipientStatus, group = "held_out", "holdout"
 		}
-		if _, err = tx.Exec(r.Context(), `INSERT INTO campaign_recipients(company_id,campaign_id,customer_id,recipient,status,experiment_group,available_at)
-			VALUES($1,$2,$3,$4,$5,$6,now())
-			ON CONFLICT(campaign_id,customer_id) DO UPDATE SET recipient=excluded.recipient,status=excluded.status,
-			experiment_group=excluded.experiment_group,error=NULL,sent_at=NULL,attempts=0,available_at=now(),started_at=NULL`,
-			companyID(r), id, x["id"], x["recipient"], recipientStatus, group); err != nil {
-			fail(w, 503, "CAMPAIGN_UNAVAILABLE", "Не удалось поставить рассылку в очередь")
-			return
-		}
+		customerIDs = append(customerIDs, x["id"])
+		recipients = append(recipients, x["recipient"])
+		recipientStatuses = append(recipientStatuses, recipientStatus)
+		experimentGroups = append(experimentGroups, group)
+	}
+	_, err = tx.Exec(r.Context(), `INSERT INTO campaign_recipients(company_id,campaign_id,customer_id,recipient,status,experiment_group,available_at)
+		SELECT $1,$2,source.customer_id::uuid,source.recipient,source.status,source.experiment_group,now()
+		FROM unnest($3::text[],$4::text[],$5::text[],$6::text[]) AS source(customer_id,recipient,status,experiment_group)
+		ON CONFLICT(campaign_id,customer_id) DO UPDATE SET recipient=excluded.recipient,status=excluded.status,
+		experiment_group=excluded.experiment_group,error=NULL,sent_at=NULL,attempts=0,available_at=now(),started_at=NULL`,
+		companyID(r), id, customerIDs, recipients, recipientStatuses, experimentGroups)
+	if err != nil {
+		fail(w, 503, "CAMPAIGN_UNAVAILABLE", "Не удалось поставить рассылку в очередь")
+		return
 	}
 	if err = tx.Commit(r.Context()); err != nil {
 		fail(w, 503, "CAMPAIGN_UNAVAILABLE", "Не удалось поставить рассылку в очередь")
