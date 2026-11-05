@@ -36,7 +36,9 @@ npm run build
 npm run test:integration
 ```
 
-Команда `npm test` последовательно запускает все проверки; для интеграционного этапа Docker-стек должен быть запущен и миграции применены. Workflow `.github/workflows/ci.yml` выполняет эти проверки автоматически для push и pull request.
+Команда `npm test` последовательно запускает все проверки; для интеграционного этапа Docker-стек должен быть запущен и миграции применены. Workflow `.github/workflows/ci.yml` запускается для pull request и push в `main`/`chore/predeploy-*`. Действия, расходующие минуты Actions, требуют разрешения Армата согласно [правилу репозитория](AGENTS.md).
+
+Сводная версия и локальные проверки: [кандидат релиза от 5 ноября](docs/releases/prelaunch-2026-11-05.md).
 
 Производительность: [проверка 31 пункта](docs/performance-checklist-31-2026-11-05.md),
 [замеры JS/CSS и обновлённого QA](docs/performance-route-assets-2026-11-05.md),
