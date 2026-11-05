@@ -1,6 +1,6 @@
 # Coordinated database and upload backups
 
-Status 2026-10-20: code prepared and tested on disposable local resources. No
+Status 2026-11-05: code prepared and tested on disposable local resources. No
 external repository, production machine, paid service or timer has been enabled.
 This is not evidence that client data already has off-host protection.
 
@@ -129,6 +129,15 @@ volume with synthetic data. It checks exact database fingerprints, uploaded byte
 file inventory, busy-lock failure and missing-file failure. Go unit tests cover
 corruption, traversal, symlinks, byte limits and refusing an existing destination.
 CI has a dedicated `full-backup` job; no production or cloud secrets are required.
+
+On 2026-11-05 the local full-backup test passed with migrations through 59. It
+restored exact table fingerprints and PNG bytes, rejected a mismatched file
+inventory, a missing attachment and a dirty migration, and verified both supported
+migration-ledger formats. The source was disposable PostgreSQL plus a synthetic
+upload volume. The network/recovery/offsite safeguards suite also passed 76 tests;
+one optional real-restic local-repository test was skipped because no restic
+binary was configured. These results do not verify any external storage account,
+production attachment inventory or recovery after losing the original host.
 
 Design references checked 2026-10-20: [PostgreSQL synchronized snapshots](https://www.postgresql.org/docs/17/app-pgdump.html)
 and [restic backup snapshots](https://restic.readthedocs.io/en/stable/040_backup.html).
